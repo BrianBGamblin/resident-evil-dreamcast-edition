@@ -31,7 +31,7 @@
 #define MAX_BANKS       81              // 1..80
 #define RAM_BANK_MAX    (192 * 1024)    // bytes of PCM
 #define RAM_TOTAL_MAX   (2 * 1024 * 1024)
-#define WINDOW_BYTES    (16 * 1024)     // disc window of a streamed bank
+#define WINDOW_BYTES    (32 * 1024)     // disc window of a streamed bank (two per bank)
 #define STREAM_BUFFER   8192            // bytes handed to the AICA per refill
 #define MIX_FRAMES_MAX  (STREAM_BUFFER / 4)
 
@@ -61,12 +61,19 @@ struct Bank {
     BYTE*    window;           // WINDOW_BYTES
     uint32_t winStart;         // first frame held
     uint32_t winFrames;        // frames held
+    BYTE*    next;             // the window read ahead by the sound thread
+    uint32_t nextStart;
+    uint32_t nextFrames;
+    bool     nextValid;
 };
 
 Bank s_banks[MAX_BANKS];
 uint32_t s_ramTotal = 0;
 
 mutex_t s_lock = MUTEX_INITIALIZER;
+// Held while the sound thread reads a window from the disc outside s_lock, so
+// a bank cannot be closed under the read.
+mutex_t s_ioLock = MUTEX_INITIALIZER;
 snd_stream_hnd_t s_stream = SND_STREAM_INVALID;
 int s_suspended = 0;
 
@@ -120,7 +127,15 @@ void MixBank(Bank& b, int32_t* out, int frames)
             index = b.pos;
         } else {
             if (b.pos < b.winStart || b.pos >= b.winStart + b.winFrames) {
-                if (!LoadWindow(b, b.pos)) { b.playing = false; b.status = 0; return; }
+                if (b.nextValid && b.pos >= b.nextStart && b.pos < b.nextStart + b.nextFrames) {
+                    // the window read ahead: swap it in, no disc access here
+                    BYTE* w = b.window; b.window = b.next; b.next = w;
+                    b.winStart = b.nextStart;
+                    b.winFrames = b.nextFrames;
+                    b.nextValid = false;
+                } else if (!LoadWindow(b, b.pos)) {
+                    b.playing = false; b.status = 0; return;
+                }
             }
             base = b.window;
             index = b.pos - b.winStart;
@@ -183,9 +198,56 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     return s_out;
 }
 
+// Read ahead for the streamed banks, without holding s_lock during the disc
+// read: the game thread calls SetVol/PlaySound every frame and must not wait
+// for the drive. A playing bank gets the window after its current one; an idle
+// bank gets its first window, so PlaySound starts without a disc read.
+void Prefetch(void)
+{
+    for (int i = 1; i < MAX_BANKS; ++i) {
+        mutex_lock(&s_ioLock);
+        mutex_lock(&s_lock);
+        Bank& b = s_banks[i];
+        bool want = false;
+        uint32_t target = 0;
+        if (b.active && b.fd != FILEHND_INVALID && b.next != NULL && b.totalFrames > 0) {
+            if (b.playing) {
+                target = b.winStart + b.winFrames;
+                if (target >= b.totalFrames) target = 0;
+                want = b.loop || target != 0;
+            } else {
+                want = !(b.winFrames > 0 && b.winStart == 0);
+            }
+            if (want && b.nextValid && b.nextStart == target) want = false;
+        }
+        file_t fd = b.fd;
+        BYTE* buf = b.next;
+        const uint32_t frameBytes = (uint32_t)(b.bytesPerSample * b.channels);
+        uint32_t frames = want ? WINDOW_BYTES / frameBytes : 0;
+        if (want && target + frames > b.totalFrames) frames = b.totalFrames - target;
+        const uint32_t offset = b.dataOffset + target * frameBytes;
+        if (want) b.nextValid = false;
+        mutex_unlock(&s_lock);
+
+        if (want) {
+            ssize_t got = -1;
+            if (fs_seek(fd, (off_t)offset, SEEK_SET) >= 0) got = fs_read(fd, buf, frames * frameBytes);
+            mutex_lock(&s_lock);
+            if (got > 0 && b.active && b.next == buf) {
+                b.nextStart = target;
+                b.nextFrames = (uint32_t)got / frameBytes;
+                b.nextValid = b.nextFrames > 0;
+            }
+            mutex_unlock(&s_lock);
+        }
+        mutex_unlock(&s_ioLock);
+    }
+}
+
 void* PollThread(void*)
 {
     for (;;) {
+        Prefetch();
         snd_stream_poll(s_stream);
         thd_sleep(10);
     }
@@ -206,6 +268,7 @@ void FreeBank(Bank& b)
     if (b.pcm != NULL) { s_ramTotal -= b.pcmBytes; free(b.pcm); }
     if (b.fd != FILEHND_INVALID) fs_close(b.fd);
     free(b.window);
+    free(b.next);
     memset(&b, 0, sizeof(b));
     b.fd = FILEHND_INVALID;
 }
@@ -275,9 +338,11 @@ void DirectSound::Reload(void)  { s_suspended = 0; }
 void DirectSound::DestroySound(int bank)
 {
     if (bank <= 0 || bank >= MAX_BANKS) return;
+    mutex_lock(&s_ioLock);
     mutex_lock(&s_lock);
     FreeBank(s_banks[bank]);
     mutex_unlock(&s_lock);
+    mutex_unlock(&s_ioLock);
 }
 
 int DirectSound::NewDirectSoundBuffer(DWORD*) { return 1; }
@@ -380,7 +445,8 @@ int DirectSound::CreateSound(const char* wavName)
         fs_close(fd);
     } else {
         nb.window = (BYTE*)malloc(WINDOW_BYTES);
-        if (nb.window == NULL) { fs_close(fd); return 0; }
+        nb.next = (BYTE*)malloc(WINDOW_BYTES);
+        if (nb.window == NULL || nb.next == NULL) { free(nb.window); free(nb.next); fs_close(fd); return 0; }
         nb.fd = fd;
     }
 
@@ -399,6 +465,7 @@ int DirectSound::CreateSound(const char* wavName)
     if (bank == 0) {
         free(nb.pcm);
         free(nb.window);
+        free(nb.next);
         if (nb.fd != FILEHND_INVALID) fs_close(nb.fd);
         return 0;
     }
