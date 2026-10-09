@@ -1,0 +1,41 @@
+#!/bin/sh
+# make_disc.sh - package the built ELF + game data into a bootable disc image.
+#   powershell -File dc\dsdk.ps1 "A:\DC Projects\RE1-GODA\port\dc\make_disc.sh"
+# Game data is never committed: it comes from ../assets (the GOG tree plus the
+# Director's Cut overlay built from the PS1 disc). Movies are left off for now
+# (no decoder on the Dreamcast yet).
+#   DC=1   also put the Director's Cut overlay (assets/DC) on the disc
+set -e
+cd "$(dirname "$0")/.."
+BD=/opt/dreamsdk/tools/bdreams/tools
+K=/opt/toolchains/dc/kos
+A=../assets
+R=../cd_root
+D=../disc_out
+mkdir -p $R $D
+sh-elf-objcopy -R .stack -O binary build/dc/re1.elf $D/re1.bin
+"$BD/scramble.exe" $D/re1.bin $R/1ST_READ.BIN
+# only copy a data tree when its source changed
+stamp() { echo "$1 $(du -s "$1" | cut -f1)"; }
+if [ "$(cat $R/.usa.stamp 2>/dev/null)" != "$(stamp "$A/USA")" ]; then
+    rm -rf $R/USA && mkdir -p $R/USA
+    for d in "$A"/USA/*; do
+        [ "$(basename "$d")" = "Movie" ] || cp -r "$d" $R/USA/
+    done
+    stamp "$A/USA" > $R/.usa.stamp
+fi
+if [ -n "$DC" ]; then
+    if [ "$(cat $R/.dc.stamp 2>/dev/null)" != "$(stamp "$A/DC")" ]; then
+        rm -rf $R/DC && cp -r "$A/DC" $R/DC
+        stamp "$A/DC" > $R/.dc.stamp
+    fi
+else
+    rm -rf $R/DC $R/.dc.stamp
+fi
+cp dc/config.ini $R/config.ini
+PATH=/mingw64/bin:$PATH "$K/utils/makeip/makeip.exe" -f -g "RESIDENT EVIL" -c "CAPCOM" $D/IP.BIN > /dev/null
+"$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -o $D/re1.iso $R
+"$BD/cdi4dc.exe" $D/re1.iso $D/re1.cdi > /dev/null
+echo "DISC SECTORS $(( $(stat -c %s $D/re1.iso) / 2048 )) of about 348300 usable"
+rm -f $D/re1.iso
+du -sh $R; ls -la $D
