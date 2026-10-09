@@ -36,7 +36,12 @@ cp dc/config.ini $R/config.ini
 # test input script staged by go.ps1 (disc_out/input.txt); absent = no script on the disc
 if [ -f $D/input.txt ]; then cp $D/input.txt $R/input.txt; else rm -f $R/input.txt; fi
 PATH=/mingw64/bin:$PATH "$K/utils/makeip/makeip.exe" -f -g "RESIDENT EVIL" -c "CAPCOM" $D/IP.BIN > /dev/null
-"$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -o $D/re1.iso $R
+# The disc's own file index (dc/disc_index.py): a placeholder first on the disc, filled in once
+# mkisofs has decided where everything goes. The game reads it once and never reads a directory.
+dd if=/dev/zero of=$R/dcindex.bin bs=16 count=$(( $(find $R | wc -l) + 80 )) 2>/dev/null
+echo "$R/dcindex.bin 2000000" > $D/sort.tmp
+"$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -sort $D/sort.tmp -o $D/re1.iso $R
+/mingw64/bin/python dc/disc_index.py $D/re1.iso
 "$BD/cdi4dc.exe" $D/re1.iso $D/re1.cdi > /dev/null
 echo "DISC SECTORS $(( $(stat -c %s $D/re1.iso) / 2048 )) of about 348300 usable"
 rm -f $D/re1.iso

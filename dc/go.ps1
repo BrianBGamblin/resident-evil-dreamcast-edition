@@ -4,10 +4,12 @@
 # -Keys is the disc's input script (src/platform/dreamcast/input.cpp): "<seconds> <button> [hold]".
 #   It needs no keyboard focus on the emulator. No -Keys = no script on the disc.
 # -DirCut puts the Director's Cut overlay on the disc.
-param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut)
+# -Prof builds in the sampling profiler; read the result with dc\prof_report.ps1.
+param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut, [switch]$Prof)
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $discOut = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'disc_out'
-powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1"
+if ($Prof) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Prof }
+else { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" }
 if ($LASTEXITCODE -ne 0) {
     Get-Content "$here\..\build\dc\build.log" | Where-Object { $_ -match ': (fatal )?error:|undefined reference|multiple definition' } |
         Select-Object -First 20 | ForEach-Object { $_.Substring(0, [Math]::Min(240, $_.Length)) }

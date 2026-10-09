@@ -104,6 +104,18 @@ void* plat_file_read_all(const char* path, size_t* outSize)
     return buffer;
 }
 
+// Every fopen in the program lands here (linked with -Wl,--wrap=fopen).
+// newlib's default stream buffer is 1 KB, so a file read through fread costs
+// one disc command per kilobyte, and each command blocks for at least a timer
+// tick: a 500 KB file took seconds. A 32 KB buffer makes it 16 sectors a go.
+extern "C" FILE* __real_fopen(const char* path, const char* mode);
+extern "C" FILE* __wrap_fopen(const char* path, const char* mode)
+{
+    FILE* f = __real_fopen(path, mode);
+    if (f != NULL) setvbuf(f, NULL, _IOFBF, 32 * 1024);
+    return f;
+}
+
 // Main RAM is one flat readable region: 16 MB at 0x8c000000.
 size_t plat_readable_bytes(const void* p)
 {

@@ -25,13 +25,25 @@ static const int kFrameIntervalMs = 33;
 #define GAME_STACK_SIZE (512 * 1024)
 
 void plat_input_poll(void);
+#ifdef RE1_DC_PROF
+void prof_start(kthread_t* target);
+#endif
+
+// Our copy of the KOS disc driver (kos_fs_iso9660.c).
+extern "C" int dc_cdlog_live;
+extern "C" unsigned dc_index_entries(void);
 
 static void* game_main(void*)
 {
     crashlog_install();
 
+#ifdef RE1_DC_CDLOG
+    dc_cdlog_live = 1;   // print every file open
+#endif
+
     ConfigFile_EnsureExists();
     ConfigFile_Load();
+    printf("[DISC] file index: %u entries\n", dc_index_entries());
 
     g_hWnd = (HWND)1;
 
@@ -106,6 +118,9 @@ int main(int argc, char** argv)
     attr.stack_size = GAME_STACK_SIZE;
     attr.label = "game";
     kthread_t* t = thd_create_ex(&attr, game_main, NULL);
+#ifdef RE1_DC_PROF
+    prof_start(t);
+#endif
     thd_join(t, NULL);
     return 0;
 }

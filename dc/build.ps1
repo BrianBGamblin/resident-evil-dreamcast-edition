@@ -3,7 +3,8 @@
 # -Sweep compiles every object and keeps going past errors (ninja -k 0), without linking.
 # All paths in build.ninja are relative to the repo root, so the space in "DC Projects" never
 # reaches the compiler.
-param([switch]$Sweep, [switch]$Clean)
+# -Prof builds in the sampling profiler (src/platform/dreamcast/prof.cpp).
+param([switch]$Sweep, [switch]$Clean, [switch]$Prof)
 $port = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $tc = 'C:/DreamSDK/opt/toolchains/dc'
 $ninja = 'C:\DreamSDK\mingw64\bin\ninja.exe'
@@ -23,11 +24,13 @@ $common = "$arch -O2 -g -w -fno-PIC -fomit-frame-pointer -ffunction-sections -fd
     "-isystem $tc/kos/include -isystem $tc/kos/kernel/arch/dreamcast/include " +
     "-isystem $tc/kos/addons/include -isystem $tc/kos-ports/include"
 
+if ($Prof) { $common += ' -DRE1_DC_PROF -DRE1_DC_CDLOG' }   # CDLOG: print every file open
+
 $n = @()
-$n += "cxx = $tc/sh-elf/bin/sh-elf-g++.exe"
+$n += "cxx =$tc/sh-elf/bin/sh-elf-g++.exe"
 $n += "cc = $tc/sh-elf/bin/sh-elf-gcc.exe"
 $n += "cflags = $common"
-$n += "ldflags = $arch -Wl,--gc-sections -Wl,-Map=$out/re1.map -T$tc/kos/utils/ldscripts/shlelf.xc -nostdlib -L$tc/kos/lib/dreamcast -L$tc/kos/addons/lib/dreamcast -L$tc/kos-ports/lib"
+$n += "ldflags = $arch -Wl,--gc-sections -Wl,--wrap=fopen -Wl,-Map=$out/re1.map -T$tc/kos/utils/ldscripts/shlelf.xc -nostdlib -L$tc/kos/lib/dreamcast -L$tc/kos/addons/lib/dreamcast -L$tc/kos-ports/lib"
 $n += 'rule cxx'
 $n += '  command = $cxx $cflags -std=gnu++17 -fno-rtti -MMD -MF $out.d -c $in -o $out'
 $n += '  depfile = $out.d'
