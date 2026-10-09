@@ -1,0 +1,737 @@
+// MarniDX_PVR.cpp - Dreamcast PowerVR implementation of the MarniDX interface.
+//
+// Counterpart of MarniDX.cpp (Direct3D 11) and MarniDX_GL.cpp (OpenGL): same
+// class, same globals, same opaque MarniHandle table.
+//
+// The game draws in painter's order with the depth test mostly off. The PVR is
+// a deferred renderer that resolves visibility per pixel by depth, so painter's
+// order is expressed as depth: every draw call gets a slightly larger 1/w than
+// the one before it. Draws that ask for a real depth test (the 3D models) share
+// one band of that range and are placed inside it by their own z.
+//
+// Known gap: because 1/w carries the draw order, the PVR's perspective
+// correction has nothing to work with and textures are interpolated affinely
+// (as on the PlayStation).
+//
+// Draws are collected per list during the frame and submitted in Present(),
+// because KOS wants each list opened once: opaque first, then translucent.
+#include "MarniDX.h"
+
+#include <kos.h>
+#include <dc/pvr.h>
+
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// DisplayModeInfo / D3DRendererInfo live with the rest of the shared types.
+#include "../game/Types.h"
+
+#define MARNI_MAX_TEXTURES 2048
+
+#define SCREEN_W 640
+#define SCREEN_H 480
+
+#define Z_START      1.0f
+#define Z_STEP       (1.0f / 8192.0f)   // between two consecutive 2D draws
+#define Z_BAND       0.5f               // depth range shared by a run of 3D draws
+
+#define LIST_OP 0
+#define LIST_TR 1
+#define PENDING_FREE_MAX 256
+
+// ---------------------------------------------------------------------------
+// Backend state
+// ---------------------------------------------------------------------------
+
+struct DrawList {
+    pvr_vertex_t* buf = nullptr;   // 32-byte records: headers and vertices
+    int count = 0;
+    int cap = 0;
+
+    // State of the last header written, so consecutive draws share one.
+    bool hasHeader = false;
+    MarniHandle tex = 0;
+    int sampler = 0, blend = 0, depthTest = 0, depthWrite = 0;
+
+    pvr_vertex_t* Reserve(int n) {
+        if (count + n > cap) {
+            int newCap = cap ? cap * 2 : 2048;
+            while (newCap < count + n) newCap *= 2;
+            pvr_vertex_t* grown = (pvr_vertex_t*)memalign(32, (size_t)newCap * 32);
+            if (grown == nullptr) return nullptr;
+            if (buf != nullptr) { memcpy(grown, buf, (size_t)count * 32); free(buf); }
+            buf = grown;
+            cap = newCap;
+        }
+        pvr_vertex_t* out = buf + count;
+        count += n;
+        return out;
+    }
+
+    void Reset() { count = 0; hasHeader = false; }
+};
+
+struct MarniDX::Impl {
+    int  width  = 0;
+    int  height = 0;
+    bool ready  = false;
+
+    MarniHandle whiteHandle = MARNI_NULL_HANDLE;
+    MarniHandle fontHandle  = MARNI_NULL_HANDLE;
+    int fontW = 0, fontH = 0;
+
+    struct TexSlot {
+        pvr_ptr_t ptr = nullptr;
+        int w = 0, h = 0;          // size the game uploaded
+        int potW = 0, potH = 0;    // size in video memory
+        int fmt = 0;               // PVR_TXRFMT_*
+    } slots[MARNI_MAX_TEXTURES];
+
+    DrawList lists[2];
+
+    float curZ = Z_START;
+    float bandBase = Z_START;
+    bool  inBand = false;
+
+    // Video memory released by DestroyTexture may still be referenced by draws
+    // already collected (or by the frame the PVR is rendering), so it is freed
+    // two Present() calls later.
+    pvr_ptr_t freeNow[PENDING_FREE_MAX];
+    int freeNowCount = 0;
+    pvr_ptr_t freeNext[PENDING_FREE_MAX];
+    int freeNextCount = 0;
+
+    void ReleaseSlot(MarniHandle h) {
+        if (h == MARNI_NULL_HANDLE || h >= MARNI_MAX_TEXTURES) return;
+        if (slots[h].ptr != nullptr) {
+            if (freeNextCount < PENDING_FREE_MAX) freeNext[freeNextCount++] = slots[h].ptr;
+            else pvr_mem_free(slots[h].ptr);
+        }
+        slots[h] = TexSlot();
+    }
+
+    void ResetFrame() {
+        lists[LIST_OP].Reset();
+        lists[LIST_TR].Reset();
+        curZ = Z_START;
+        bandBase = Z_START;
+        inBand = false;
+    }
+};
+
+static MarniDX* g_pDX = nullptr;
+
+MarniDX* Marni_DX() { return g_pDX; }
+
+// ---------------------------------------------------------------------------
+// Internal draw
+// ---------------------------------------------------------------------------
+
+static inline uint32_t PackColor(float r, float g, float b, float a)
+{
+    int ir = (int)(r * 255.0f), ig = (int)(g * 255.0f);
+    int ib = (int)(b * 255.0f), ia = (int)(a * 255.0f);
+    if (ir < 0) ir = 0; else if (ir > 255) ir = 255;
+    if (ig < 0) ig = 0; else if (ig > 255) ig = 255;
+    if (ib < 0) ib = 0; else if (ib > 255) ib = 255;
+    if (ia < 0) ia = 0; else if (ia > 255) ia = 255;
+    return ((uint32_t)ia << 24) | ((uint32_t)ir << 16) | ((uint32_t)ig << 8) | (uint32_t)ib;
+}
+
+static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle tex,
+                        MarniSampler sampler, MarniBlend blend,
+                        bool depthTest, bool depthWrite)
+{
+    if (dl->hasHeader && dl->tex == tex && dl->sampler == (int)sampler &&
+        dl->blend == (int)blend && dl->depthTest == (int)depthTest &&
+        dl->depthWrite == (int)depthWrite) {
+        return;
+    }
+
+    pvr_vertex_t* rec = dl->Reserve(1);
+    if (rec == nullptr) return;
+
+    const MarniDX::Impl::TexSlot& s = p->slots[tex];
+    int filter = (sampler == MARNI_SAMPLER_POINT) ? PVR_FILTER_NEAREST : PVR_FILTER_BILINEAR;
+
+    pvr_poly_cxt_t cxt;
+    pvr_poly_cxt_txr(&cxt, (list == LIST_OP) ? PVR_LIST_OP_POLY : PVR_LIST_TR_POLY,
+                     s.fmt | PVR_TXRFMT_NONTWIDDLED, s.potW, s.potH, s.ptr, filter);
+
+    cxt.gen.culling = PVR_CULLING_NONE;
+    cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+    // 2D draws write their order; a depth-tested draw writes only when asked.
+    cxt.depth.write = (!depthTest || depthWrite) ? PVR_DEPTHWRITE_ENABLE
+                                                 : PVR_DEPTHWRITE_DISABLE;
+    cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
+    cxt.txr.env = PVR_TXRENV_MODULATEALPHA;
+
+    if (list == LIST_OP) {
+        cxt.gen.alpha = PVR_ALPHA_DISABLE;
+        cxt.txr.alpha = PVR_TXRALPHA_DISABLE;
+        cxt.blend.src = PVR_BLEND_ONE;
+        cxt.blend.dst = PVR_BLEND_ZERO;
+    } else {
+        cxt.gen.alpha = PVR_ALPHA_ENABLE;
+        cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
+        if (blend == MARNI_BLEND_ADD) {
+            cxt.blend.src = PVR_BLEND_ONE;
+            cxt.blend.dst = PVR_BLEND_ONE;
+        } else {
+            cxt.blend.src = PVR_BLEND_SRCALPHA;
+            cxt.blend.dst = PVR_BLEND_INVSRCALPHA;
+        }
+    }
+
+    pvr_poly_compile((pvr_poly_hdr_t*)rec, &cxt);
+
+    dl->hasHeader = true;
+    dl->tex = tex;
+    dl->sampler = (int)sampler;
+    dl->blend = (int)blend;
+    dl->depthTest = (int)depthTest;
+    dl->depthWrite = (int)depthWrite;
+}
+
+// Collect a triangle list. `verts` is in the internal 10-float layout
+// { x, y, z, w, u, v, r, g, b, a }; z is used only when depthTest is set.
+static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
+                      MarniHandle tex, MarniSampler sampler, MarniBlend blend,
+                      bool depthTest, bool depthWrite)
+{
+    if (p == nullptr || !p->ready || vertexCount < 3) return;
+
+    if (tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES || p->slots[tex].ptr == nullptr) {
+        tex = p->whiteHandle;
+    }
+    if (tex == MARNI_NULL_HANDLE) return;
+    const MarniDX::Impl::TexSlot& s = p->slots[tex];
+    const float su = (float)s.w / (float)s.potW;
+    const float sv = (float)s.h / (float)s.potH;
+
+    // Where this draw sits in the frame's depth order.
+    float zBase;
+    if (depthTest) {
+        if (!p->inBand) { p->bandBase = p->curZ; p->inBand = true; }
+        zBase = p->bandBase;
+    } else {
+        if (p->inBand) { p->curZ = p->bandBase + Z_BAND + Z_STEP; p->inBand = false; }
+        zBase = p->curZ;
+        p->curZ += Z_STEP;
+    }
+
+    int list = (blend == MARNI_BLEND_DISABLE) ? LIST_OP : LIST_TR;
+    DrawList* dl = &p->lists[list];
+    WriteHeader(p, dl, list, tex, sampler, blend, depthTest, depthWrite);
+
+    int triCount = vertexCount / 3;
+    pvr_vertex_t* out = dl->Reserve(triCount * 3);
+    if (out == nullptr) return;
+
+    for (int i = 0; i < triCount * 3; ++i) {
+        const float* v = verts + i * 10;
+        float z = zBase;
+        if (depthTest) {
+            float d = v[2];
+            if (!(d >= 0.0f)) d = 0.0f; else if (d > 1.0f) d = 1.0f;
+            z += (1.0f - d) * Z_BAND;   // 0 = nearest -> largest 1/w
+        }
+        out[i].flags = ((i % 3) == 2) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+        out[i].x = v[0];
+        out[i].y = v[1];
+        out[i].z = z;
+        out[i].u = v[4] * su;
+        out[i].v = v[5] * sv;
+        out[i].argb = PackColor(v[6], v[7], v[8], v[9]);
+        out[i].oargb = 0;
+    }
+}
+
+// Expand caller vertices into the internal 10-float layout. Scratch buffer is
+// reused across calls (single-threaded).
+static float* ExpandBatch(const float* src, int vertexCount, bool hasZW)
+{
+    static float* s_buf = nullptr;
+    static int s_cap = 0;
+    int need = vertexCount * 10;
+    if (need > s_cap) {
+        float* grown = (float*)realloc(s_buf, (size_t)need * sizeof(float));
+        if (grown == nullptr) return nullptr;
+        s_buf = grown;
+        s_cap = need;
+    }
+    if (hasZW) {
+        memcpy(s_buf, src, (size_t)need * sizeof(float));
+        return s_buf;
+    }
+    for (int v = 0; v < vertexCount; ++v) {
+        float* dst = s_buf + v * 10;
+        const float* in = src + v * 8;   // x, y, u, v, r, g, b, a
+        dst[0] = in[0];
+        dst[1] = in[1];
+        dst[2] = 0.0f;
+        dst[3] = 1.0f;
+        for (int i = 0; i < 6; ++i) dst[4 + i] = in[2 + i];
+    }
+    return s_buf;
+}
+
+// ---------------------------------------------------------------------------
+// MarniDX lifecycle
+// ---------------------------------------------------------------------------
+
+MarniDX::MarniDX() : m_pImpl(new Impl()) {}
+MarniDX::~MarniDX() { Destroy(); delete m_pImpl; m_pImpl = nullptr; }
+
+BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr) return FALSE;
+
+    // Translucent polygons are drawn in submission order (autosort off): the
+    // depth value already carries the order.
+    pvr_init_params_t params = {
+        { PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_0 },
+        512 * 1024,   // vertex buffer
+        0,            // DMA
+        0,            // FSAA
+        1,            // autosort disabled
+    };
+    if (pvr_init(&params) < 0) {
+        printf("[PVR] pvr_init failed\n");
+        return FALSE;
+    }
+    // KOS turns on the vertical blend filter for every TV cable, which blurs
+    // the whole picture on a real console. Off.
+    PVR_SET(PVR_SCALER_CFG, 0x400);
+
+    p->width  = SCREEN_W;
+    p->height = SCREEN_H;
+    p->ready  = true;
+
+    // 1x1 opaque white, the fallback for solid-colour quads.
+    const DWORD white = 0xFFFFFFFFu;
+    p->whiteHandle = CreateTexture(1, 1, 32, &white, nullptr, nullptr);
+    if (p->whiteHandle == MARNI_NULL_HANDLE) { p->ready = false; return FALSE; }
+
+    if (outWidth)  *outWidth  = p->width;
+    if (outHeight) *outHeight = p->height;
+    return TRUE;
+}
+
+void MarniDX::Destroy()
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || !p->ready) return;
+    for (MarniHandle h = 1; h < MARNI_MAX_TEXTURES; ++h) {
+        if (p->slots[h].ptr != nullptr) pvr_mem_free(p->slots[h].ptr);
+        p->slots[h] = Impl::TexSlot();
+    }
+    p->whiteHandle = MARNI_NULL_HANDLE;
+    p->fontHandle  = MARNI_NULL_HANDLE;
+    p->ready = false;
+    pvr_shutdown();
+}
+
+BOOL MarniDX::IsReady() const
+{
+    return (m_pImpl != nullptr && m_pImpl->ready) ? TRUE : FALSE;
+}
+
+void MarniDX::GetBackBufferSize(DWORD* outWidth, DWORD* outHeight) const
+{
+    Impl* p = m_pImpl;
+    if (outWidth)  *outWidth  = (p != nullptr) ? (DWORD)p->width : 0;
+    if (outHeight) *outHeight = (p != nullptr) ? (DWORD)p->height : 0;
+}
+
+int MarniDX::ChangeDisplayMode(DWORD, DWORD, BOOL) { return 1; }
+
+int MarniDX::HandleWindowMessage(HWND, UINT, WPARAM, LPARAM) { return 1; }
+
+unsigned int MarniDX::QueryVideoMemory(BOOL) const
+{
+    return 8u * 1024u * 1024u;
+}
+
+void MarniDX::EnumerateDisplayModes(DisplayModeInfo* outModes, int maxModes,
+                                    int* outCount)
+{
+    int count = 0;
+    if (outModes != nullptr && maxModes > 0) {
+        outModes[0].dwWidth       = SCREEN_W;
+        outModes[0].dwHeight      = SCREEN_H;
+        outModes[0].dwBPP         = 16;
+        outModes[0].dwRefreshRate = 60;
+        outModes[0].dwFlags       = 0;
+        count = 1;
+    }
+    if (outCount) *outCount = count;
+}
+
+void MarniDX::EnumerateAdapters(D3DRendererInfo* outRenderers, int max,
+                                int* outCount)
+{
+    int count = 0;
+    if (outRenderers != nullptr && max > 0) {
+        strncpy(outRenderers[0].name, "PowerVR2", sizeof(outRenderers[0].name) - 1);
+        outRenderers[0].name[sizeof(outRenderers[0].name) - 1] = '\0';
+        outRenderers[0].flags = 0;
+        count = 1;
+    }
+    if (outCount) *outCount = count;
+}
+
+void MarniDX::Clear(float r, float g, float b, float)
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || !p->ready) return;
+    pvr_set_bg_color(r, g, b);
+    p->ResetFrame();
+}
+
+void MarniDX::Present()
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || !p->ready) return;
+
+    pvr_wait_ready();
+
+    for (int i = 0; i < p->freeNowCount; ++i) pvr_mem_free(p->freeNow[i]);
+    memcpy(p->freeNow, p->freeNext, sizeof(pvr_ptr_t) * p->freeNextCount);
+    p->freeNowCount = p->freeNextCount;
+    p->freeNextCount = 0;
+
+    pvr_scene_begin();
+
+    pvr_list_begin(PVR_LIST_OP_POLY);
+    if (p->lists[LIST_OP].count > 0) {
+        pvr_prim(p->lists[LIST_OP].buf, (size_t)p->lists[LIST_OP].count * 32);
+    }
+    pvr_list_finish();
+
+    pvr_list_begin(PVR_LIST_TR_POLY);
+    if (p->lists[LIST_TR].count > 0) {
+        pvr_prim(p->lists[LIST_TR].buf, (size_t)p->lists[LIST_TR].count * 32);
+    }
+    pvr_list_finish();
+
+    pvr_scene_finish();
+
+    p->ResetFrame();
+}
+
+// ---------------------------------------------------------------------------
+// Textures
+// ---------------------------------------------------------------------------
+
+static int NextPow2(int v)
+{
+    int p = 8;
+    while (p < v) p <<= 1;
+    return p;
+}
+
+// Convert host pixels (32-bit RGBA, r in the lowest byte, or 24-bit BGR) into
+// a 16-bit PVR image padded to potW x potH. The padding repeats the edge
+// texels so bilinear sampling at the border stays clean. Returns the format.
+static int ConvertPixels(const unsigned char* src, int w, int h, int bpp,
+                         uint16_t* dst, int potW, int potH)
+{
+    bool anyTransparent = false, anyPartial = false;
+    if (bpp == 32) {
+        for (int i = 0; i < w * h; ++i) {
+            unsigned char a = src[i * 4 + 3];
+            if (a != 0xFF) {
+                anyTransparent = true;
+                if (a != 0) { anyPartial = true; break; }
+            }
+        }
+    }
+    int fmt = anyPartial ? PVR_TXRFMT_ARGB4444
+            : anyTransparent ? PVR_TXRFMT_ARGB1555 : PVR_TXRFMT_RGB565;
+
+    for (int y = 0; y < potH; ++y) {
+        int sy = (y < h) ? y : h - 1;
+        for (int x = 0; x < potW; ++x) {
+            int sx = (x < w) ? x : w - 1;
+            unsigned r, g, b, a;
+            if (bpp == 32) {
+                const unsigned char* s = src + ((size_t)sy * w + sx) * 4;
+                r = s[0]; g = s[1]; b = s[2]; a = s[3];
+            } else {
+                const unsigned char* s = src + ((size_t)sy * w + sx) * 3;
+                b = s[0]; g = s[1]; r = s[2]; a = 0xFF;
+            }
+            uint16_t px;
+            if (fmt == PVR_TXRFMT_ARGB4444) {
+                px = (uint16_t)(((a >> 4) << 12) | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+            } else if (fmt == PVR_TXRFMT_ARGB1555) {
+                px = (uint16_t)(((a >> 7) << 15) | ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+            } else {
+                px = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            }
+            dst[(size_t)y * potW + x] = px;
+        }
+    }
+    return fmt;
+}
+
+MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
+                                   const void* pixelData,
+                                   int* outWidth, int* outHeight)
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || width <= 0 || height <= 0 || pixelData == nullptr) {
+        return MARNI_NULL_HANDLE;
+    }
+    if (bpp != 32 && bpp != 24) return MARNI_NULL_HANDLE;
+
+    int potW = NextPow2(width), potH = NextPow2(height);
+    if (potW > 1024 || potH > 1024) {
+        printf("[PVR] texture %dx%d is too large\n", width, height);
+        return MARNI_NULL_HANDLE;
+    }
+
+    MarniHandle handle = MARNI_NULL_HANDLE;
+    for (MarniHandle h = 1; h < MARNI_MAX_TEXTURES; ++h) {
+        if (p->slots[h].ptr == nullptr) { handle = h; break; }
+    }
+    if (handle == MARNI_NULL_HANDLE) return MARNI_NULL_HANDLE;
+
+    size_t bytes = (size_t)potW * potH * 2;
+    uint16_t* converted = (uint16_t*)memalign(32, bytes);
+    if (converted == nullptr) return MARNI_NULL_HANDLE;
+
+    pvr_ptr_t vram = pvr_mem_malloc(bytes);
+    if (vram == nullptr) {
+        printf("[PVR] out of video memory for a %dx%d texture (%lu free)\n",
+               potW, potH, (unsigned long)pvr_mem_available());
+        free(converted);
+        return MARNI_NULL_HANDLE;
+    }
+
+    int fmt = ConvertPixels((const unsigned char*)pixelData, width, height, bpp,
+                            converted, potW, potH);
+    pvr_txr_load(converted, vram, bytes);
+    free(converted);
+
+    Impl::TexSlot& s = p->slots[handle];
+    s.ptr = vram;
+    s.w = width;
+    s.h = height;
+    s.potW = potW;
+    s.potH = potH;
+    s.fmt = fmt;
+
+    if (outWidth)  *outWidth  = width;
+    if (outHeight) *outHeight = height;
+    return handle;
+}
+
+MarniHandle MarniDX::CreateTextureFromBits(CMarniBits* bits)
+{
+    if (bits == nullptr || bits->m_pPixelData == nullptr) return MARNI_NULL_HANDLE;
+    return CreateTexture((int)bits->m_width, (int)bits->m_height,
+                         (int)bits->m_bitDepth, bits->m_pPixelData, nullptr, nullptr);
+}
+
+BOOL MarniDX::UpdateTexturePixels(MarniHandle tex, const void* pixelData,
+                                  int width, int height, int bpp)
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return FALSE;
+    Impl::TexSlot& s = p->slots[tex];
+    if (s.ptr == nullptr || pixelData == nullptr) return FALSE;
+    if (width != s.w || height != s.h || bpp != 32) return FALSE;
+
+    size_t bytes = (size_t)s.potW * s.potH * 2;
+    uint16_t* converted = (uint16_t*)memalign(32, bytes);
+    if (converted == nullptr) return FALSE;
+    // The format may change with the new pixels; headers are compiled per
+    // frame, so the next draw picks it up.
+    s.fmt = ConvertPixels((const unsigned char*)pixelData, width, height, bpp,
+                          converted, s.potW, s.potH);
+    pvr_txr_load(converted, s.ptr, bytes);
+    free(converted);
+    return TRUE;
+}
+
+void MarniDX::GetTextureSize(MarniHandle tex, int* outWidth, int* outHeight) const
+{
+    Impl* p = m_pImpl;
+    if (outWidth)  *outWidth  = 0;
+    if (outHeight) *outHeight = 0;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return;
+    if (outWidth)  *outWidth  = p->slots[tex].w;
+    if (outHeight) *outHeight = p->slots[tex].h;
+}
+
+void MarniDX::DestroyTexture(MarniHandle tex)
+{
+    if (m_pImpl != nullptr) m_pImpl->ReleaseSlot(tex);
+}
+
+MarniHandle MarniDX::WhiteTexture() const
+{
+    return (m_pImpl != nullptr) ? m_pImpl->whiteHandle : MARNI_NULL_HANDLE;
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+void MarniDX::DrawSprite(float x, float y, float w, float h,
+                         float u0, float v0, float u1, float v1,
+                         DWORD color, MarniHandle tex,
+                         MarniSampler sampler, MarniBlend blend)
+{
+    float r = ((color >> 16) & 0xFF) / 255.0f;
+    float g = ((color >> 8)  & 0xFF) / 255.0f;
+    float b = ( color        & 0xFF) / 255.0f;
+    float a = ((color >> 24) & 0xFF) / 255.0f;
+
+    float x1 = x + w, y1 = y + h;
+    const float verts[6 * 8] = {
+        x,  y,  u0, v0, r, g, b, a,
+        x1, y,  u1, v0, r, g, b, a,
+        x,  y1, u0, v1, r, g, b, a,
+        x,  y1, u0, v1, r, g, b, a,
+        x1, y,  u1, v0, r, g, b, a,
+        x1, y1, u1, v1, r, g, b, a,
+    };
+    const float* expanded = ExpandBatch(verts, 6, false);
+    if (expanded != nullptr) {
+        DrawBatch(m_pImpl, expanded, 6, tex, sampler, blend, false, false);
+    }
+}
+
+void MarniDX::DrawRect(int x, int y, int w, int h, DWORD color)
+{
+    DrawSprite((float)x, (float)y, (float)w, (float)h,
+               0.0f, 0.0f, 1.0f, 1.0f, color,
+               (m_pImpl != nullptr) ? m_pImpl->whiteHandle : MARNI_NULL_HANDLE,
+               MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA);
+}
+
+void MarniDX::DrawLine(float x0, float y0, float x1, float y1,
+                       float thickness, DWORD color)
+{
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float len = sqrtf(dx * dx + dy * dy);
+    if (len <= 0.0f) return;
+
+    // Perpendicular offset of half the thickness.
+    float nx = -dy / len * (thickness * 0.5f);
+    float ny =  dx / len * (thickness * 0.5f);
+
+    float r = ((color >> 16) & 0xFF) / 255.0f;
+    float g = ((color >> 8)  & 0xFF) / 255.0f;
+    float b = ( color        & 0xFF) / 255.0f;
+    float a = ((color >> 24) & 0xFF) / 255.0f;
+
+    float ax = x0 + nx, ay = y0 + ny;
+    float bx = x1 + nx, by = y1 + ny;
+    float cx = x1 - nx, cy = y1 - ny;
+    float ex = x0 - nx, ey = y0 - ny;
+
+    const float verts[6 * 8] = {
+        ax, ay, 0.0f, 0.0f, r, g, b, a,
+        bx, by, 1.0f, 0.0f, r, g, b, a,
+        ex, ey, 0.0f, 1.0f, r, g, b, a,
+        ex, ey, 0.0f, 1.0f, r, g, b, a,
+        bx, by, 1.0f, 0.0f, r, g, b, a,
+        cx, cy, 1.0f, 1.0f, r, g, b, a,
+    };
+    const float* expanded = ExpandBatch(verts, 6, false);
+    if (expanded != nullptr) {
+        DrawBatch(m_pImpl, expanded, 6,
+                  (m_pImpl != nullptr) ? m_pImpl->whiteHandle : MARNI_NULL_HANDLE,
+                  MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA, false, false);
+    }
+}
+
+void MarniDX::DrawTriangles(const float* verts, int triCount, MarniHandle tex,
+                            MarniSampler sampler, MarniBlend blend)
+{
+    if (verts == nullptr || triCount <= 0) return;
+    const float* expanded = ExpandBatch(verts, triCount * 3, false);
+    if (expanded != nullptr) {
+        DrawBatch(m_pImpl, expanded, triCount * 3, tex, sampler, blend, false, false);
+    }
+}
+
+void MarniDX::DrawTrianglesPersp(const float* verts, int triCount, MarniHandle tex,
+                                 MarniSampler sampler, MarniBlend blend,
+                                 bool depthTest)
+{
+    // Input is already { x, y, z, w, u, v, r, g, b, a }. Test only, never
+    // write: translucent geometry must not hide the fade polys behind it.
+    if (verts == nullptr || triCount <= 0) return;
+    DrawBatch(m_pImpl, verts, triCount * 3, tex, sampler, blend, depthTest, false);
+}
+
+void MarniDX::DrawTriangles3D(const float* verts, int triCount, MarniHandle tex,
+                              MarniSampler sampler, MarniBlend blend,
+                              bool depthWrite)
+{
+    if (verts == nullptr || triCount <= 0) return;
+    DrawBatch(m_pImpl, verts, triCount * 3, tex, sampler, blend, true, depthWrite);
+}
+
+// ---------------------------------------------------------------------------
+// Readback - not available on this backend yet.
+// ---------------------------------------------------------------------------
+
+BOOL MarniDX::CaptureBackbufferToRGBA(void**, DWORD*, DWORD*) { return FALSE; }
+BOOL MarniDX::ReadTextureRGBA(MarniHandle, void**, int*, int*) { return FALSE; }
+
+// ---------------------------------------------------------------------------
+// Font texture
+// ---------------------------------------------------------------------------
+
+void MarniDX::SetFontTexture(MarniHandle tex, int width, int height)
+{
+    if (m_pImpl == nullptr) return;
+    m_pImpl->fontHandle = tex;
+    m_pImpl->fontW = width;
+    m_pImpl->fontH = height;
+}
+
+MarniHandle MarniDX::FontTexture() const
+{
+    return (m_pImpl != nullptr) ? m_pImpl->fontHandle : MARNI_NULL_HANDLE;
+}
+
+int MarniDX::FontTextureWidth() const
+{
+    return (m_pImpl != nullptr) ? m_pImpl->fontW : 0;
+}
+
+int MarniDX::FontTextureHeight() const
+{
+    return (m_pImpl != nullptr) ? m_pImpl->fontH : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Globals
+// ---------------------------------------------------------------------------
+
+MarniDX* MarniDX_Create()
+{
+    if (g_pDX != nullptr) return g_pDX;
+    g_pDX = new MarniDX();
+    return g_pDX;
+}
+
+void MarniDX_DestroyGlobal()
+{
+    if (g_pDX != nullptr) {
+        g_pDX->Destroy();
+        delete g_pDX;
+        g_pDX = nullptr;
+    }
+}

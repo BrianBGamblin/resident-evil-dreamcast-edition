@@ -15,11 +15,11 @@ $block = [regex]::Match($cm, 'set\(RE1_SOURCES(.*?)\n\)', 'Singleline').Groups[1
 $srcs = @($block -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^src/.*\.cpp$' })
 $srcs += @(Get-ChildItem "$port\src\platform\dreamcast" -Include *.cpp, *.c, *.S -Recurse -File |
     ForEach-Object { 'src/platform/dreamcast/' + $_.Name })
-$srcs += @('src/third_party/stb_vorbis.c')
+$srcs += @('src/marni/MarniDX_PVR.cpp')
 
 $arch = '-m4-single -ml -mfsrra -mfsca -matomic-model=soft-gusa -ftls-model=local-exec'
 $common = "$arch -O2 -g -w -fno-PIC -fomit-frame-pointer -ffunction-sections -fdata-sections " +
-    "-D__DREAMCAST__ -D_arch_dreamcast -D_arch_sub_pristine -DRE1_DREAMCAST -Isrc " +
+    "-D__DREAMCAST__ -D_arch_dreamcast -D_arch_sub_pristine -DRE1_DREAMCAST -DRE1_DC_TRACE -Isrc " +
     "-isystem $tc/kos/include -isystem $tc/kos/kernel/arch/dreamcast/include " +
     "-isystem $tc/kos/addons/include -isystem $tc/kos-ports/include"
 
