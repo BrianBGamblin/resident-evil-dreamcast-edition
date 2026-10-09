@@ -32,7 +32,9 @@ if [ -n "$DC" ]; then
 else
     rm -rf $R/DC $R/.dc.stamp
 fi
-cp dc/config.ini $R/config.ini
+# the Director's Cut disc also runs in Director's Cut mode
+if [ -n "$DC" ]; then sed 's/^Mode=OG/Mode=DC/' dc/config.ini > $R/config.ini
+else cp dc/config.ini $R/config.ini; fi
 # test input script staged by go.ps1 (disc_out/input.txt); absent = no script on the disc
 if [ -f $D/input.txt ]; then cp $D/input.txt $R/input.txt; else rm -f $R/input.txt; fi
 PATH=/mingw64/bin:$PATH "$K/utils/makeip/makeip.exe" -f -g "RESIDENT EVIL" -c "CAPCOM" $D/IP.BIN > /dev/null
