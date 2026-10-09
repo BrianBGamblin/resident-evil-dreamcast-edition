@@ -1,0 +1,22 @@
+# go.ps1 - build, package the disc and run it in Flycast in one step.
+#   & dc\go.ps1 -Secs 50 -Tag title -Shots 10,30 -Keys '15 START','21 A 0.4' [-DirCut]
+# Call it with & from PowerShell (not powershell -File): -File turns "10,30" into the number 1030.
+# -Keys is the disc's input script (src/platform/dreamcast/input.cpp): "<seconds> <button> [hold]".
+#   It needs no keyboard focus on the emulator. No -Keys = no script on the disc.
+# -DirCut puts the Director's Cut overlay on the disc.
+param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut)
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$discOut = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'disc_out'
+powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1"
+if ($LASTEXITCODE -ne 0) {
+    Get-Content "$here\..\build\dc\build.log" | Where-Object { $_ -match ': (fatal )?error:|undefined reference|multiple definition' } |
+        Select-Object -First 20 | ForEach-Object { $_.Substring(0, [Math]::Min(240, $_.Length)) }
+    exit 1
+}
+New-Item -ItemType Directory -Force $discOut | Out-Null
+if ($Keys.Count -gt 0) { Set-Content "$discOut\input.txt" $Keys -Encoding ascii }
+elseif (Test-Path "$discOut\input.txt") { [IO.File]::Delete("$discOut\input.txt") }
+if ($DirCut) { $env:DC = '1' } else { $env:DC = '' }
+powershell -NoProfile -ExecutionPolicy Bypass -File "$here\dsdk.ps1" -Script "$here\make_disc.sh" -TimeoutSec 900
+if ($LASTEXITCODE -ne 0) { Get-Content "$here\logs\make_disc.log.err" -Tail 10; exit 1 }
+& "$here\run_dc.ps1" -Secs $Secs -Tag $Tag -Shots $Shots

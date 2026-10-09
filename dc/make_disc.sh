@@ -33,6 +33,8 @@ else
     rm -rf $R/DC $R/.dc.stamp
 fi
 cp dc/config.ini $R/config.ini
+# test input script staged by go.ps1 (disc_out/input.txt); absent = no script on the disc
+if [ -f $D/input.txt ]; then cp $D/input.txt $R/input.txt; else rm -f $R/input.txt; fi
 PATH=/mingw64/bin:$PATH "$K/utils/makeip/makeip.exe" -f -g "RESIDENT EVIL" -c "CAPCOM" $D/IP.BIN > /dev/null
 "$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -o $D/re1.iso $R
 "$BD/cdi4dc.exe" $D/re1.iso $D/re1.cdi > /dev/null
