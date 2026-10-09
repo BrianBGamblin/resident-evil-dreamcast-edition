@@ -507,6 +507,11 @@ extern "C" {
 void re1_srand(unsigned int seed);
 int  re1_rand(void);
 }
+#if defined(RE1_DREAMCAST) && defined(__cplusplus)
+// libstdc++ names std::rand in these headers; pull them in before the macro.
+#include <cstdlib>
+#include <algorithm>
+#endif
 #if !defined(__linux__)
 #define rand(...)  re1_rand(__VA_ARGS__)
 #define srand(...) re1_srand(__VA_ARGS__)

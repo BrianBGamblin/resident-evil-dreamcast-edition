@@ -186,7 +186,57 @@ static void TaskSwitch_Resume(void)
     ReturnToScheduler_Resume();
 }
 
-#else  // !(MSVC x86)
+#elif defined(RE1_DREAMCAST)
+
+// ============================================================================
+// Dreamcast (SH4, KallistiOS): no ucontext, so the switch is a small assembly
+// routine (src/platform/dreamcast/ctx_swap.S) that saves the callee-saved
+// registers on the current stack and swaps stack pointers. Same contract as
+// the two implementations around it.
+// ============================================================================
+extern "C" void re1_ctx_swap(void** saveSp, void* loadSp);
+
+#define CTX_FRAME_WORDS 13   // fpscr, fr15-fr12, pr, r14-r8 (see ctx_swap.S)
+#define CTX_FRAME_PR     5   // index of the saved pr in that frame
+
+static void* s_SchedSp;
+static void* s_TaskSp[TASK_MAX];
+
+void Task_exit(void);   // forward: a task function that returns has ended
+
+// Task entry trampoline. Runs on the task's own stack.
+static void TaskEntry(void)
+{
+    void (*fn)(void) = (void (*)(void))g_TasksEIP[g_CurrentTaskID];
+    fn();
+    Task_exit();
+}
+
+static void TaskSwitch_Start(void)
+{
+    int id = g_CurrentTaskID;
+    DWORD* sp = (DWORD*)(TaskStackBase(id) + TASK_STACK_SIZE - 16);
+
+    sp -= CTX_FRAME_WORDS;
+    memset(sp, 0, CTX_FRAME_WORDS * sizeof(DWORD));
+    sp[0] = (DWORD)__builtin_sh_get_fpscr();
+    sp[CTX_FRAME_PR] = (DWORD)(uintptr_t)TaskEntry;
+    s_TaskSp[id] = sp;
+
+    re1_ctx_swap(&s_SchedSp, s_TaskSp[id]);
+}
+
+static void TaskSwitch_Resume(void)
+{
+    re1_ctx_swap(&s_SchedSp, s_TaskSp[g_CurrentTaskID]);
+}
+
+static void TaskYield(void)
+{
+    re1_ctx_swap(&s_TaskSp[g_CurrentTaskID], s_SchedSp);
+}
+
+#else  // !(MSVC x86), !Dreamcast
 
 // ============================================================================
 // Portable switch primitives (ucontext).
