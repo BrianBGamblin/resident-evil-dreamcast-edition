@@ -1,0 +1,443 @@
+// audio.cpp - Dreamcast sound backend (software mixer into one AICA stream).
+//
+// Counterpart of src/platform/linux/audio.cpp: same DirectSound class API, so
+// the shared wrappers in src/game/SoundApi.cpp and every caller work unchanged.
+// The contract kept from the other backends:
+//   - bank indices 1..80, one per loaded WAV (0 == none)
+//   - PlaySound(bank, slot): slot != 0 loops forever, slot == 0 plays once
+//   - volume is DirectSound millibels (0 full scale, -10000 silence)
+//   - GetStatus returns 1 while the bank is playing, 0 otherwise
+//
+// What differs is memory. The PC keeps every bank's whole WAV in RAM; the
+// Dreamcast has 16 MB for everything. Small banks are held in RAM; a bank over
+// RAM_BANK_MAX, or one that would push the total over RAM_TOTAL_MAX, keeps its
+// file open instead and is read from the disc in windows while it plays.
+//
+// Only the PC tree's plain PCM WAVs are read (22.05 kHz mostly): no Ogg.
+#include <kos.h>
+#include <dc/sound/stream.h>
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "Globals.h"
+#include "platform/platform.h"
+#include "marni/MarniSound.h"
+#include "system/AssetPath.h"
+
+#define OUT_RATE        22050
+#define MAX_BANKS       81              // 1..80
+#define RAM_BANK_MAX    (192 * 1024)    // bytes of PCM
+#define RAM_TOTAL_MAX   (2 * 1024 * 1024)
+#define WINDOW_BYTES    (16 * 1024)     // disc window of a streamed bank
+#define STREAM_BUFFER   8192            // bytes handed to the AICA per refill
+#define MIX_FRAMES_MAX  (STREAM_BUFFER / 4)
+
+namespace {
+
+struct Bank {
+    bool     active;
+    bool     playing;
+    bool     loop;
+    int      status;           // 1 playing / 0 stopped
+    int      vol;              // millibels
+    int      pan;              // -10000..10000
+    int      gainL, gainR;     // Q12, from vol and pan
+    int      sampleRate;
+    int      channels;
+    int      bytesPerSample;   // 1 or 2
+    uint32_t totalFrames;
+    uint32_t pos;              // frame index
+    uint32_t frac;             // 16.16 fraction of a frame
+    uint32_t step;             // 16.16 frames per output frame
+
+    BYTE*    pcm;              // RAM bank: the whole data chunk
+    uint32_t pcmBytes;
+
+    file_t   fd;               // streamed bank: open file, FILEHND_INVALID otherwise
+    uint32_t dataOffset;       // of the data chunk in the file
+    BYTE*    window;           // WINDOW_BYTES
+    uint32_t winStart;         // first frame held
+    uint32_t winFrames;        // frames held
+};
+
+Bank s_banks[MAX_BANKS];
+uint32_t s_ramTotal = 0;
+
+mutex_t s_lock = MUTEX_INITIALIZER;
+snd_stream_hnd_t s_stream = SND_STREAM_INVALID;
+int s_suspended = 0;
+
+int16_t s_out[MIX_FRAMES_MAX * 2];
+int32_t s_acc[MIX_FRAMES_MAX * 2];
+
+void UpdateGain(Bank& b)
+{
+    float amp;
+    if (b.vol <= -10000) amp = 0.0f;
+    else if (b.vol >= 0) amp = 1.0f;
+    else amp = powf(10.0f, (float)b.vol / 2000.0f);
+    b.gainL = (int)(amp * (float)(10000 - b.pan) / 20000.0f * 4096.0f);
+    b.gainR = (int)(amp * (float)(10000 + b.pan) / 20000.0f * 4096.0f);
+}
+
+// Bring the window of a streamed bank over `frame`. FALSE when the disc read fails.
+bool LoadWindow(Bank& b, uint32_t frame)
+{
+    const uint32_t frameBytes = (uint32_t)(b.bytesPerSample * b.channels);
+    uint32_t frames = WINDOW_BYTES / frameBytes;
+    if (frame + frames > b.totalFrames) frames = b.totalFrames - frame;
+    if (fs_seek(b.fd, (off_t)(b.dataOffset + frame * frameBytes), SEEK_SET) < 0) return false;
+    ssize_t got = fs_read(b.fd, b.window, frames * frameBytes);
+    if (got <= 0) return false;
+    b.winStart = frame;
+    b.winFrames = (uint32_t)got / frameBytes;
+    return b.winFrames > 0;
+}
+
+inline int32_t Sample(const Bank& b, const BYTE* base, uint32_t frame, int channel)
+{
+    const BYTE* p = base + (frame * (uint32_t)b.channels + (uint32_t)channel) * (uint32_t)b.bytesPerSample;
+    if (b.bytesPerSample == 1) return ((int32_t)p[0] - 128) << 8;   // 8-bit WAV is unsigned
+    return (int32_t)(int16_t)((unsigned)p[0] | ((unsigned)p[1] << 8));
+}
+
+void MixBank(Bank& b, int32_t* out, int frames)
+{
+    const int ch1 = (b.channels == 1) ? 0 : 1;
+    for (int f = 0; f < frames; ++f) {
+        if (b.pos >= b.totalFrames) {
+            if (!b.loop) { b.playing = false; b.status = 0; return; }
+            b.pos %= b.totalFrames;
+        }
+
+        const BYTE* base;
+        uint32_t index;
+        if (b.pcm != NULL) {
+            base = b.pcm;
+            index = b.pos;
+        } else {
+            if (b.pos < b.winStart || b.pos >= b.winStart + b.winFrames) {
+                if (!LoadWindow(b, b.pos)) { b.playing = false; b.status = 0; return; }
+            }
+            base = b.window;
+            index = b.pos - b.winStart;
+        }
+
+        out[f * 2 + 0] += (Sample(b, base, index, 0) * b.gainL) >> 12;
+        out[f * 2 + 1] += (Sample(b, base, index, ch1) * b.gainR) >> 12;
+
+        b.frac += b.step;
+        b.pos += b.frac >> 16;
+        b.frac &= 0xFFFF;
+    }
+}
+
+// The AICA stream asks for `bytes` of interleaved stereo S16.
+void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
+{
+    int frames = bytes / 4;
+    if (frames > MIX_FRAMES_MAX) frames = MIX_FRAMES_MAX;
+
+    memset(s_acc, 0, (size_t)frames * 2 * sizeof(int32_t));
+
+    mutex_lock(&s_lock);
+    if (!s_suspended) {
+        for (int i = 1; i < MAX_BANKS; ++i) {
+            Bank& b = s_banks[i];
+            if (b.active && b.playing && b.totalFrames > 0) MixBank(b, s_acc, frames);
+        }
+    }
+    mutex_unlock(&s_lock);
+
+    for (int i = 0; i < frames * 2; ++i) {
+        int32_t v = s_acc[i];
+        if (v > 32767) v = 32767;
+        if (v < -32768) v = -32768;
+        s_out[i] = (int16_t)v;
+    }
+
+#ifdef RE1_DC_TRACE
+    // About once a second: the loudest sample mixed and which banks are sounding.
+    static int s_peak = 0, s_framesSeen = 0;
+    for (int i = 0; i < frames * 2; ++i) {
+        int v = s_out[i] < 0 ? -s_out[i] : s_out[i];
+        if (v > s_peak) s_peak = v;
+    }
+    s_framesSeen += frames;
+    if (s_framesSeen >= OUT_RATE) {
+        char line[160];
+        char* p = line + sprintf(line, "[AUDIO] peak %d playing", s_peak);
+        for (int i = 1; i < MAX_BANKS && p < line + 140; ++i) {
+            if (s_banks[i].active && s_banks[i].playing) p += sprintf(p, " %d", i);
+        }
+        if (s_peak > 0) printf("%s\n", line);
+        s_peak = 0;
+        s_framesSeen = 0;
+    }
+#endif
+
+    *received = frames * 4;
+    return s_out;
+}
+
+void* PollThread(void*)
+{
+    for (;;) {
+        snd_stream_poll(s_stream);
+        thd_sleep(10);
+    }
+    return NULL;
+}
+
+void StopBank(Bank& b)
+{
+    b.playing = false;
+    b.status = 0;
+    b.pos = 0;
+    b.frac = 0;
+}
+
+void FreeBank(Bank& b)
+{
+    StopBank(b);
+    if (b.pcm != NULL) { s_ramTotal -= b.pcmBytes; free(b.pcm); }
+    if (b.fd != FILEHND_INVALID) fs_close(b.fd);
+    free(b.window);
+    memset(&b, 0, sizeof(b));
+    b.fd = FILEHND_INVALID;
+}
+
+// Find the fmt and data chunks of a PCM WAV. The file position is left anywhere.
+bool ParseWav(file_t fd, Bank& b, uint32_t* dataBytes)
+{
+    BYTE hdr[12];
+    if (fs_read(fd, hdr, 12) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+    bool haveFmt = false;
+    uint32_t offset = 12;
+    for (;;) {
+        BYTE ck[8];
+        if (fs_seek(fd, (off_t)offset, SEEK_SET) < 0 || fs_read(fd, ck, 8) != 8) return false;
+        uint32_t size = (uint32_t)ck[4] | ((uint32_t)ck[5] << 8) | ((uint32_t)ck[6] << 16) | ((uint32_t)ck[7] << 24);
+        if (memcmp(ck, "fmt ", 4) == 0) {
+            BYTE fmt[16];
+            if (size < 16 || fs_read(fd, fmt, 16) != 16) return false;
+            int tag = fmt[0] | (fmt[1] << 8);
+            b.channels = fmt[2] | (fmt[3] << 8);
+            b.sampleRate = (int)((uint32_t)fmt[4] | ((uint32_t)fmt[5] << 8) | ((uint32_t)fmt[6] << 16) | ((uint32_t)fmt[7] << 24));
+            b.bytesPerSample = (fmt[14] | (fmt[15] << 8)) / 8;
+            if (tag != 1 || b.channels < 1 || b.channels > 2 || b.sampleRate <= 0 ||
+                (b.bytesPerSample != 1 && b.bytesPerSample != 2)) {
+                return false;
+            }
+            haveFmt = true;
+        } else if (memcmp(ck, "data", 4) == 0) {
+            if (!haveFmt) return false;
+            b.dataOffset = offset + 8;
+            *dataBytes = size;
+            return true;
+        }
+        offset += 8 + size + (size & 1);
+    }
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// DirectSound
+// ---------------------------------------------------------------------------
+
+DirectSound::DirectSound(HWND hwnd)
+{
+    (void)hwnd;
+    memset(this, 0, sizeof(*this));
+    // The shared wrappers gate on the DWORD at +0x10 (see SoundApi.cpp); the
+    // named field at +0x14 is the original's own initialised flag.
+    *(int*)((BYTE*)this + 0x10) = 1;
+    m_bInitialized = 1;
+}
+
+void DirectSound::compact(void) {}
+
+int DirectSound::GetStatus(int bank)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return 0;
+    return s_banks[bank].status;
+}
+
+void DirectSound::Release(void) { s_suspended = 1; }
+void DirectSound::Reload(void)  { s_suspended = 0; }
+
+void DirectSound::DestroySound(int bank)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    mutex_lock(&s_lock);
+    FreeBank(s_banks[bank]);
+    mutex_unlock(&s_lock);
+}
+
+int DirectSound::NewDirectSoundBuffer(DWORD*) { return 1; }
+
+void DirectSound::StopSound(int bank)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    mutex_lock(&s_lock);
+    StopBank(s_banks[bank]);
+    mutex_unlock(&s_lock);
+}
+
+void DirectSound::PlaySound(int bank, unsigned int slot)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    mutex_lock(&s_lock);
+    Bank& b = s_banks[bank];
+    if (b.active) {
+        b.pos = 0;
+        b.frac = 0;
+        b.loop = (slot != 0);
+        b.playing = true;
+        b.status = 1;
+    }
+    mutex_unlock(&s_lock);
+}
+
+void DirectSound::SetVol(int bank, int vol)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    if (vol > -1) vol = -1;
+    if (vol < -9999) vol = -9999;
+    mutex_lock(&s_lock);
+    s_banks[bank].vol = vol;
+    UpdateGain(s_banks[bank]);
+    mutex_unlock(&s_lock);
+}
+
+void DirectSound::SetPan(int bank, int pan)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    if (pan > 10000) pan = 10000;
+    if (pan < -10000) pan = -10000;
+    mutex_lock(&s_lock);
+    s_banks[bank].pan = pan;
+    UpdateGain(s_banks[bank]);
+    mutex_unlock(&s_lock);
+}
+
+int DirectSound::GetVol(int bank)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return 0;
+    return s_banks[bank].vol;
+}
+
+int DirectSound::CreateSound(const char* wavName)
+{
+    if (wavName == NULL) return 0;
+
+    // Callers build the path with the compile-time root; remap it to the
+    // configured one, as the other backends do.
+    char resolved[260], norm[260];
+    const char* actualPath = ResolveAssetRoot(wavName, resolved, sizeof(resolved));
+    plat_normalize_path(actualPath, norm, sizeof(norm));
+
+    file_t fd = fs_open(norm, O_RDONLY);
+    if (fd == FILEHND_INVALID) {
+        printf("[AUDIO] no file: %s\n", norm);
+        return 0;
+    }
+
+    Bank nb;
+    memset(&nb, 0, sizeof(nb));
+    nb.fd = FILEHND_INVALID;
+    uint32_t dataBytes = 0;
+    if (!ParseWav(fd, nb, &dataBytes)) {
+        printf("[AUDIO] not a PCM WAV: %s\n", norm);
+        fs_close(fd);
+        return 0;
+    }
+    const uint32_t frameBytes = (uint32_t)(nb.bytesPerSample * nb.channels);
+    nb.totalFrames = dataBytes / frameBytes;
+    nb.step = (uint32_t)(((uint64_t)nb.sampleRate << 16) / OUT_RATE);
+    nb.pan = 400;      // same default as the other backends
+    UpdateGain(nb);
+
+    if (dataBytes <= RAM_BANK_MAX && s_ramTotal + dataBytes <= RAM_TOTAL_MAX) {
+        nb.pcm = (BYTE*)malloc(dataBytes);
+        if (nb.pcm != NULL) {
+            fs_seek(fd, (off_t)nb.dataOffset, SEEK_SET);
+            if (fs_read(fd, nb.pcm, dataBytes) != (ssize_t)dataBytes) {
+                free(nb.pcm);
+                nb.pcm = NULL;
+            } else {
+                nb.pcmBytes = dataBytes;
+            }
+        }
+    }
+    if (nb.pcm != NULL) {
+        fs_close(fd);
+    } else {
+        nb.window = (BYTE*)malloc(WINDOW_BYTES);
+        if (nb.window == NULL) { fs_close(fd); return 0; }
+        nb.fd = fd;
+    }
+
+    mutex_lock(&s_lock);
+    int bank = 0;
+    for (int i = 1; i < MAX_BANKS; ++i) {
+        if (!s_banks[i].active) { bank = i; break; }
+    }
+    if (bank != 0) {
+        nb.active = true;
+        s_banks[bank] = nb;
+        s_ramTotal += nb.pcmBytes;
+    }
+    mutex_unlock(&s_lock);
+
+    if (bank == 0) {
+        free(nb.pcm);
+        free(nb.window);
+        if (nb.fd != FILEHND_INVALID) fs_close(nb.fd);
+        return 0;
+    }
+#ifdef RE1_DC_TRACE
+    printf("[AUDIO] bank %d %s: %lu KB %s (RAM banks total %lu KB)\n", bank, norm,
+           (unsigned long)(dataBytes / 1024), nb.pcm ? "in RAM" : "streamed",
+           (unsigned long)(s_ramTotal / 1024));
+#endif
+    return bank;
+}
+
+void DirectSound::ErrorRoutine(int) {}
+
+// ---------------------------------------------------------------------------
+// Engine lifecycle
+// ---------------------------------------------------------------------------
+
+void InitializeSoundSystem(void)
+{
+    DirectSound* mgr = new DirectSound(NULL);
+    g_pDirectSound = mgr;
+    g_SoundManager = (void*)mgr;
+
+    for (int i = 0; i < MAX_BANKS; ++i) s_banks[i].fd = FILEHND_INVALID;
+
+    snd_stream_init();
+    s_stream = snd_stream_alloc(StreamCallback, STREAM_BUFFER);
+    if (s_stream == SND_STREAM_INVALID) {
+        printf("[AUDIO] no sound stream\n");
+        return;
+    }
+    snd_stream_volume(s_stream, 255);
+    snd_stream_start(s_stream, OUT_RATE, 1);
+
+    kthread_attr_t attr = {};
+    attr.prio = PRIO_DEFAULT - 1;   // ahead of the game thread
+    attr.label = "sound";
+    thd_create_ex(&attr, PollThread, NULL);
+    printf("[AUDIO] stream open: %d Hz stereo\n", OUT_RATE);
+}
+
+void CleanupSoundManagerResources(void) {}
