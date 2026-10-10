@@ -31,6 +31,8 @@ typedef DWORD32 MarniHandle;
 typedef enum MarniSampler : DWORD32 {
     MARNI_SAMPLER_LINEAR = 0,   // smooth bilinear (legacy default for fonts/UI)
     MARNI_SAMPLER_POINT  = 1,   // nearest-neighbour, matches original PSX pixel art
+    MARNI_SAMPLER_SCENE  = 2,   // Dreamcast only: a room background or one of its masks; point unless
+                                // PICTURE SMOOTHING says otherwise (MarniDrawSceneSprite)
 } MarniSampler;
 
 // Per-sprite blend mode requested by callers (AddTintSprite/AddFadePoly/etc.).

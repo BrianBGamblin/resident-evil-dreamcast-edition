@@ -429,7 +429,7 @@ void FrameRateGovernor(void)
             // parts (820-964) and everything nearer still draw on top.
             for (int i = 0; i < g_pendingSpriteCount; i++) {
                 if (g_pendingSprites[i].valid && g_pendingSprites[i].depth >= PENDING_SCENE_DEPTH) {
-                    MarniDrawSprite(
+                    MarniDrawSceneSprite(
                         g_pendingSprites[i].x, g_pendingSprites[i].y,
                         g_pendingSprites[i].w, g_pendingSprites[i].h,
                         g_pendingSprites[i].u0, g_pendingSprites[i].v0,

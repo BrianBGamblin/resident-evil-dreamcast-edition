@@ -40,7 +40,7 @@ uint32_t plat_script_cont_buttons(void);
 
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
 // RDC3: loading during the door animation, on).
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, {0} };
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, {0} };
 
 DcSettings g_dcSet = kDefaults;
 volatile uint32_t dc_meter_loop_us, dc_meter_wait_us, dc_meter_mix_us;
@@ -128,7 +128,7 @@ void Text(int x, int y, uint32_t color, const char* s)
 }
 
 // ---- the options -------------------------------------------------------------
-enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_REPORT, K_DEFAULTS };
+enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_REPORT, K_DEFAULTS };
 struct Option { const char* label; int8_t* value; int lo, hi, kind; };
 const Option kOptions[] = {
     { "PICTURE POSITION ACROSS", &g_dcSet.posX,   -16, 16,  K_VALUE },
@@ -137,7 +137,7 @@ const Option kOptions[] = {
     { "PICTURE HEIGHT (PERCENT)",&g_dcSet.height,  80, 100, K_PERCENT },
     { "TV PICTURE",              &g_dcSet.tv240,   0,  1,   K_TVMODE },
     { "FLICKER FILTER (480I)",   &g_dcSet.flicker, 0,  1,   K_OFFON },
-    { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  1,   K_OFFON },
+    { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  2,   K_SMOOTH },
     { "SOUND",                   &g_dcSet.mono,    0,  1,   K_SOUND },
     { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
     { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON },
@@ -158,6 +158,7 @@ void ValueText(const Option& o, char* out, size_t size)
     case K_OFFON:    snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); break;
     case K_SOUND:    snprintf(out, size, "%s", *o.value ? "MONO" : "STEREO"); break;
     case K_TVMODE:   snprintf(out, size, "%s", vid_check_cable() == CT_VGA ? "VGA 480P" : (*o.value ? "240P" : "480I")); break;
+    case K_SMOOTH:   snprintf(out, size, "%s", *o.value == 0 ? "OFF" : (*o.value == 1 ? "BACKGROUNDS" : "EVERYTHING")); break;
     case K_REPORT:   snprintf(out, size, "PRESS A"); break;
     default:         snprintf(out, size, "PRESS A"); break;
     }

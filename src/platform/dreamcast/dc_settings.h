@@ -14,7 +14,7 @@ struct DcSettings {
     int8_t width;       // picture width, 80..100 percent
     int8_t height;      // picture height, 80..100 percent
     int8_t flicker;     // TV cables: the PVR's vertical blend filter, 0 off / 1 on
-    int8_t smooth;      // 1 = bilinear filtering on everything
+    int8_t smooth;      // bilinear filtering: 0 off, 1 room backgrounds and their masks, 2 everything
     int8_t mono;        // 1 = both speakers get the same sound
     int8_t intro;       // 1 = play the logo and title movies at start-up
     int8_t swapAB;      // 1 = A and B trade places

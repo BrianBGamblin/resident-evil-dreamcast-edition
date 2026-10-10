@@ -780,6 +780,24 @@ void MarniDrawSprite(float x, float y, float w, float h,
                              MARNI_BLEND_ALPHA);
 }
 
+// A room background or one of the masks cut from it. The Dreamcast can smooth
+// these on their own (Dreamcast Options, PICTURE SMOOTHING: BACKGROUNDS), which
+// leaves text and menus sharp; everywhere else this is MarniDrawSprite.
+void MarniDrawSceneSprite(float x, float y, float w, float h,
+                          float u0, float v0, float u1, float v1,
+                          DWORD color, MarniHandle tex)
+{
+#ifdef _arch_dreamcast
+    CMarniDirect3D* pD3D = (CMarniDirect3D*)g_pMarniDirect3D;
+    if (!pD3D || !pD3D->m_isInitialized) return;
+    pD3D->m_pDX->DrawSprite(x, y, w, h, u0, v0, u1, v1,
+                             color, tex, MARNI_SAMPLER_SCENE,
+                             MARNI_BLEND_ALPHA);
+#else
+    MarniDrawSprite(x, y, w, h, u0, v0, u1, v1, color, tex);
+#endif
+}
+
 // Only the ground shadow / blood pool (AddFadePoly, type 12) draws through
 // here, and it stretches a 26x29 gradient over a quad several times that size.
 // Point sampling turned the soft blob into visible texel blocks with straight

@@ -96,6 +96,10 @@ static DWORD ScriptMask(void)
                         g_dcSet.loadDoors = (int8_t)(value != 0);
                         continue;
                     }
+                    if (sscanf(line, "%f SMOOTH %d", &at, &value) == 2) {       // PICTURE SMOOTHING, for comparisons
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1000 + value, false };
+                        continue;
+                    }
                     if (sscanf(line, "%f SLOWMOVIE %d", &at, &value) == 2) {    // from the start, whatever the time
                         dc_sim_slow_movie_ms = value;
                         continue;
@@ -152,6 +156,7 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 1000) { g_dcSet.smooth = (int8_t)(s_healths[i].value - 1000); continue; }
             if (s_healths[i].value == 999) g_playerEntity.healthStatusFlags |= 2;
             else g_playerEntity.health = (short)s_healths[i].value;
             printf("[SCRIPT] health %d of %d, status flags 0x%02x\n", (int)g_playerEntity.health,

@@ -200,8 +200,10 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     if (rec == nullptr) return;
 
     const MarniDX::Impl::TexSlot& s = p->slots[tex];
-    int filter = (sampler == MARNI_SAMPLER_POINT && !g_dcSet.smooth) ? PVR_FILTER_NEAREST
-                                                                    : PVR_FILTER_BILINEAR;
+    // PICTURE SMOOTHING: 0 off, 1 the room backgrounds and their masks, 2 everything
+    const bool smooth = sampler == MARNI_SAMPLER_LINEAR || g_dcSet.smooth >= 2 ||
+                        (sampler == MARNI_SAMPLER_SCENE && g_dcSet.smooth >= 1);
+    int filter = smooth ? PVR_FILTER_BILINEAR : PVR_FILTER_NEAREST;
 
     pvr_poly_cxt_t cxt;
     static const pvr_list_t kPvrList[LIST_COUNT] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
@@ -633,6 +635,24 @@ static int ConvertPixels(const unsigned char* src, int w, int h, int bpp,
                 px = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
             }
             dst[(size_t)y * potW + x] = px;
+        }
+    }
+    // A see-through texel next to a solid one takes its neighbour's colour (and stays
+    // see-through). Unfiltered it is never shown. With PICTURE SMOOTHING the filter blends it
+    // into the solid texel beside it, and the black it would otherwise hold draws a dark,
+    // stepped outline around every room mask cut from the background.
+    if (fmt == PVR_TXRFMT_ARGB1555) {
+        for (int y = 0; y < h; ++y) {
+            uint16_t* row = dst + (size_t)y * potW;
+            for (int x = 0; x < w; ++x) {
+                if (row[x] & 0x8000) continue;
+                uint16_t n = 0;
+                if (x > 0 && (row[x - 1] & 0x8000)) n = row[x - 1];
+                else if (x + 1 < w && (row[x + 1] & 0x8000)) n = row[x + 1];
+                else if (y > 0 && (row[x - potW] & 0x8000)) n = row[x - potW];
+                else if (y + 1 < h && (row[x + potW] & 0x8000)) n = row[x + potW];
+                if (n) row[x] = (uint16_t)(n & 0x7FFF);
+            }
         }
     }
     return fmt;
