@@ -7,7 +7,9 @@
 # -RoomsFile takes a list instead (lines "<anything> stage <n> room <hex>", as runs\<tag>_rooms.txt).
 # -Step is the seconds given to each room: at 10 the screenshot lands in the door animation.
 # The input script holds at most 160 rooms.
-param([string]$Tag = 'sweep', [int[]]$Stages = @(), [string]$RoomsFile = '', [int]$Step = 20, [int]$First = 211, [switch]$Interp, [switch]$SlowDrive)
+param([string]$Tag = 'sweep', [int[]]$Stages = @(), [string]$RoomsFile = '', [int]$Step = 20, [int]$First = 211, [switch]$Interp, [switch]$SlowDrive, [switch]$Jill, [switch]$Second, [switch]$NoBuild)
+# -Jill plays as Jill (RIGHT on the character cards, which are up from about 30 to 34 s).
+# -Second / -NoBuild: go.ps1's (the second emulator, alongside another run).
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $rooms = @()
 if ($RoomsFile) {
@@ -18,6 +20,7 @@ if ($RoomsFile) {
 if ($rooms.Count -gt 160) { "too many rooms ($($rooms.Count)): the input script holds 160"; exit 1 }
 # new game as Chris, then A every 5 s to talk through the opening scene in the hall
 $keys = @('14 START 0.3') + (19, 24, 29, 34, 39, 44 | ForEach-Object { "$_ A 0.3" }) + ((0..29) | ForEach-Object { "$(50 + 5 * $_) A 0.1" })
+if ($Jill) { $keys += '31 RIGHT 0.2' }
 $shots = @(); $list = @(); $t = $First
 foreach ($r in $rooms) {
     $keys += "$t ROOM $($r[0]) $($r[1])"
@@ -27,4 +30,4 @@ foreach ($r in $rooms) {
 }
 Set-Content "$root\runs\${Tag}_rooms.txt" $list -Encoding ascii
 "$($rooms.Count) rooms, $($t + 5) seconds"
-& "$root\port\dc\go.ps1" -DirCut -NoMovies -Secs ($t + 5) -Tag $Tag -Shots $shots -Keys $keys -Interp:$Interp -SlowDrive:$SlowDrive
+& "$root\port\dc\go.ps1" -DirCut -NoMovies -Secs ($t + 5) -Tag $Tag -Shots $shots -Keys $keys -Interp:$Interp -SlowDrive:$SlowDrive -Second:$Second -NoBuild:$NoBuild
