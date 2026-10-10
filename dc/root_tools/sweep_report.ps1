@@ -16,6 +16,9 @@ foreach ($l in $log) {
         $msg = "${room}: " + $l.Substring(0, [Math]::Min(110, $l.Length))
         if (-not $trouble.Contains($msg)) { $trouble.Add($msg) }
     }
+    # KOS's own message when a first try for texture memory fails; the renderer then releases
+    # parked textures and tries again ("[PVR] out of video memory" is the real failure)
+    if ($l -match 'out of PVR memory') { $retries++ }
     if ($l -match '^\[MEM\].* (\d+) KB left to grow; video memory (\d+) KB free') {
         if ([int]$Matches[1] -lt $minGrow) { $minGrow = [int]$Matches[1] }
         if ([int]$Matches[2] -lt $minVideo) { $minVideo = [int]$Matches[2] }
@@ -23,6 +26,7 @@ foreach ($l in $log) {
 }
 "rooms asked for: $visited   console boots in the log: $boots"
 "lowest heap left to grow: $minGrow KB   lowest video memory free: $minVideo KB"
+"texture memory tries that needed parked textures released first: $([int]$retries)"
 $late = ($log | Where-Object { $_ -match '(\d+) late disc windows' } | Select-Object -Last 1)
 if ($late) { "sound: " + ([regex]::Match($late, '\d+ late disc windows so far').Value) }
 "trouble lines: $($trouble.Count)"
