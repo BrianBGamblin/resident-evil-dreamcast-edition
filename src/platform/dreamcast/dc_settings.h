@@ -23,7 +23,8 @@ struct DcSettings {
     int8_t tv240;       // TV cables (RGB, S-Video, composite): 0 = 480i, 1 = 240p
     int8_t vmuBeat;     // 1 = heartbeat trace on the memory card's screen (vmu_lcd.cpp)
     int8_t loadDoors;   // 1 = the next room loads while its door animation plays (kos_fs_iso9660.c, cooperative reads)
-    int8_t reserved[6];
+    int8_t doorSkip;    // 1 = A or B ends a door animation early (the PC game's own skip)
+    int8_t reserved[5];
 };
 
 extern DcSettings g_dcSet;

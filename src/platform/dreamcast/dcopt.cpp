@@ -35,12 +35,15 @@ int plat_card_write(const char* name, const char* description, const void* data,
 int plat_card_read(const char* name, void* data, int size);
 uint32_t plat_script_cont_buttons(void);
 
-#define SET_MAGIC 0x33434452   // 'RDC3'
+#define SET_MAGIC 0x34434452   // 'RDC4'
 #define SET_FILE  "RE1DCOPT"
 
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
-// RDC3: loading during the door animation, on).
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, {0} };
+// RDC3: loading during the door animation, on; RDC4: skipping doors with A or B, on).
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, {0} };
+
+// DoorSystem.cpp asks before it lets A or B end a door animation early.
+int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
 
 DcSettings g_dcSet = kDefaults;
 volatile uint32_t dc_meter_loop_us, dc_meter_wait_us, dc_meter_mix_us;
@@ -144,6 +147,7 @@ const Option kOptions[] = {
     { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON },
     { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
     { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON },
+    { "SKIP DOORS WITH A OR B",  &g_dcSet.doorSkip, 0, 1,   K_OFFON },
     { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
     { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
     { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS },
@@ -158,7 +162,7 @@ void ValueText(const Option& o, char* out, size_t size)
     case K_OFFON:    snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); break;
     case K_SOUND:    snprintf(out, size, "%s", *o.value ? "MONO" : "STEREO"); break;
     case K_TVMODE:   snprintf(out, size, "%s", vid_check_cable() == CT_VGA ? "VGA 480P" : (*o.value ? "240P" : "480I")); break;
-    case K_SMOOTH:   snprintf(out, size, "%s", *o.value == 0 ? "OFF" : (*o.value == 1 ? "BACKGROUNDS" : "EVERYTHING")); break;
+    case K_SMOOTH:   snprintf(out, size, "%s", *o.value == 0 ? "OFF" : (*o.value == 1 ? "BACKDROPS" : "ALL")); break;
     case K_REPORT:   snprintf(out, size, "PRESS A"); break;
     default:         snprintf(out, size, "PRESS A"); break;
     }
