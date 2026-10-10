@@ -103,3 +103,5 @@
 7916	8898	8132995364094594	build/dc/obj/platform/dreamcast/video.o	406815fe5e3f4fec
 7768	10898	8132995362609661	build/dc/obj/platform/dreamcast/plm_impl.o	d6ff68b068dfc745
 7310	8373	8132995358021990	build/dc/obj/platform/dreamcast/dcopt.o	f90f3fb215440535
+2	498	8133014912839469	build/dc/obj/platform/dreamcast/platform.o	80fac6f4b094d56
+499	894	8133014917788648	build/dc/re1.elf	46246fee5053643d

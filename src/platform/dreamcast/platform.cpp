@@ -149,11 +149,34 @@ int plat_card_write(const char* name, const char* description, const void* data,
     pkg.icon_cnt = 1;
     pkg.eyecatch_type = VMUPKG_EC_NONE;
     pkg.icon_pal[0] = 0xF000;   // black
-    pkg.icon_pal[1] = 0xFB00;   // red
-    // Placeholder icon: a red square with a black border.
+    pkg.icon_pal[1] = 0xFC00;   // red
+    pkg.icon_pal[2] = 0xF666;   // grey frame
+    // The icon: "RE" in red on black inside a grey frame, drawn 16x16 and doubled.
+    static const char* const kIcon[16] = {
+        "################",
+        "#..............#",
+        "#..............#",
+        "#.RRRR...RRRRR.#",
+        "#.R...R..R.....#",
+        "#.R...R..R.....#",
+        "#.R...R..R.....#",
+        "#.RRRR...RRRR..#",
+        "#.R.R....R.....#",
+        "#.R..R...R.....#",
+        "#.R...R..R.....#",
+        "#.R...R..RRRRR.#",
+        "#..............#",
+        "#..............#",
+        "#..............#",
+        "################",
+    };
     memset(s_vmuIcon, 0, sizeof(s_vmuIcon));
-    for (int y = 4; y < 28; y++) {
-        for (int x = 4; x < 28; x++) s_vmuIcon[y * 16 + x / 2] |= (x & 1) ? 0x01 : 0x10;
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 32; x++) {
+            const char c = kIcon[y / 2][x / 2];
+            const uint8_t index = (c == 'R') ? 1 : (c == '#') ? 2 : 0;
+            s_vmuIcon[y * 16 + x / 2] |= (x & 1) ? index : (uint8_t)(index << 4);
+        }
     }
     pkg.icon_data = s_vmuIcon;
     pkg.data_len = size;
