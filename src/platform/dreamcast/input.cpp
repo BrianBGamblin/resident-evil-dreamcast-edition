@@ -50,6 +50,11 @@ void DebugQuick_SaveSlot(int slot);
 // test what follows from his condition, like the memory card's heartbeat.
 static struct { DWORD atMs; int value; bool done; } s_healths[8];
 static int s_healthCount = 0;
+// "<seconds> ENDING <n>" ends the game as completed (n: 1 = partner lived, 2 = second
+// survivor lived, 3 = both, 0 = alone), to test the ending movies, results and credits.
+void DebugScript_RequestEnding(int survivors);
+static DWORD s_endingAtMs = 0;
+static int s_endingSurvivors = 0;
 
 static DWORD ScriptButton(const char* name)
 {
@@ -85,6 +90,10 @@ static DWORD ScriptMask(void)
                 }
                 {
                     float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f ENDING %d", &at, &value) == 2) {
+                        s_endingAtMs = (DWORD)(at * 1000.0f); s_endingSurvivors = value;
+                        continue;
+                    }
                     if (sscanf(line, "%f HEALTH %d", &at, &value) == 2) {
                         if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), value, false };
                         continue;
@@ -124,6 +133,10 @@ static DWORD ScriptMask(void)
             printf("[SWEEP] stage %d room %02X\n", s_rooms[i].stage, s_rooms[i].room);
             DebugScript_RequestRoom(s_rooms[i].stage, s_rooms[i].room);
         }
+    }
+    if (s_endingAtMs != 0 && now >= s_endingAtMs) {
+        s_endingAtMs = 0;
+        DebugScript_RequestEnding(s_endingSurvivors);
     }
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {

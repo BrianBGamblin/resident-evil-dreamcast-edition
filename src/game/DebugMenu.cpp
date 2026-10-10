@@ -551,6 +551,26 @@ void DebugScript_RequestRoom(int stage, int room)
     s_scriptRoom = room;
 }
 
+// Port-added test hook: end the game as if it had been completed, to reach the
+// ending movies, the results screen and the credits in a test run. `survivors`
+// bit 0 = the partner lived, bit 1 = the second survivor did (ending_select_id).
+static int s_scriptEnding = -1;
+
+void DebugScript_RequestEnding(int survivors)
+{
+    s_scriptEnding = survivors & 3;
+}
+
+int DebugScript_EndingRequested(void)
+{
+    if (s_scriptEnding < 0) return 0;
+    if (s_scriptEnding & 1) Flg_on((int)g_ScenarioFlags2, SCENARIO2_FLAG_PARTNER_ALIVE);
+    if (s_scriptEnding & 2) Flg_on((int)g_ScenarioFlags2, SCENARIO2_FLAG_SECOND_SURVIVOR);
+    dbg_printf("[debugmenu] script ending: survivors %d\n", s_scriptEnding);
+    s_scriptEnding = -1;
+    return 1;
+}
+
 void DebugScript_RoomChangeIfRequested(void)
 {
     // A sweep parks the player in every room for a while and enemies kill him (sweep 2 went
