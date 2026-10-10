@@ -20,7 +20,9 @@ if ($RoomsFile) {
 if ($rooms.Count -gt 160) { "too many rooms ($($rooms.Count)): the input script holds 160"; exit 1 }
 # new game as Chris, then A every 5 s to talk through the opening scene in the hall
 $keys = @('14 START 0.3') + (19, 24, 29, 34, 39, 44 | ForEach-Object { "$_ A 0.3" }) + ((0..29) | ForEach-Object { "$(50 + 5 * $_) A 0.1" })
-if ($Jill) { $keys += '31 RIGHT 0.2' }
+# Jill: the cards are up and take input from about 31 s (a press while they slide in is lost),
+# so no A between 24 and 36, RIGHT at 36, A at 40.
+if ($Jill) { $keys = @('14 START 0.3', '19 A 0.3', '24 A 0.3', '36 RIGHT 0.3', '40 A 0.3') + ((0..30) | ForEach-Object { "$(45 + 5 * $_) A 0.1" }) }
 $shots = @(); $list = @(); $t = $First
 foreach ($r in $rooms) {
     $keys += "$t ROOM $($r[0]) $($r[1])"
