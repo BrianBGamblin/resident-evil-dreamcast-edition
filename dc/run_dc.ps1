@@ -8,7 +8,7 @@
 # Names: A B X Y START UP DOWN LEFT RIGHT L R. Flycast's window must not be minimised.
 # -Cable picks the video cable the console sees: 0 VGA (default), 2 RGB, 3 composite. The TV cables
 # give an interlaced 480i picture, which is a different path in the page flip (dc_video.cpp).
-param([int]$Secs = 60, [string]$Tag = "run", [int[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1)
+param([int]$Secs = 60, [string]$Tag = "run", [int[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp)
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $fc = "$root\tools\flycast_re1"
 if (-not $Disc) { $Disc = "$root\disc_out\re1.cdi" }
@@ -38,6 +38,10 @@ function Shot($proc, $path) {
     $g.ReleaseHdc($dc); $b.Save($path); $g.Dispose(); $b.Dispose()
 }
 $cfg = [IO.File]::ReadAllText("$fc\emu.cfg")
+# -Interp runs the SH4 interpreter instead of the dynarec: slower, but it faults on misaligned
+# memory accesses the way a real console does (the dynarec forgives them). Do this before a burn.
+$dyn = if ($Interp) { "no" } else { "yes" }
+if ($cfg -match "Dynarec\.Enabled = \w+") { $cfg = $cfg -replace "Dynarec\.Enabled = \w+", "Dynarec.Enabled = $dyn" } else { $cfg = $cfg -replace "\[config\]", "[config]`r`nDynarec.Enabled = $dyn" }
 # -Ram32 emulates a console with the 32 MB RAM modification. Only for diagnostic builds that are
 # too big for 16 MB (go.ps1 -AlignCheck); never for memory or speed measurements.
 $ram = if ($Ram32) { "yes" } else { "no" }
