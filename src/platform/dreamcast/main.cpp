@@ -14,6 +14,7 @@
 #include "system/ConfigFile.h"
 #include "marni/MarniDX.h"
 #include "marni/MarniSystem.h"
+#include "platform/dreamcast/dc_settings.h"
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
 
@@ -42,7 +43,9 @@ static void* game_main(void*)
     dc_cdlog_live = 1;   // print every file open
 #endif
 
+    dc_game_thread = thd_get_current();
     plat_saves_from_card();
+    dcopt_load();
 
     ConfigFile_EnsureExists();
     ConfigFile_Load();
@@ -59,6 +62,8 @@ static void* game_main(void*)
         return NULL;
     }
 
+    dcopt_apply();
+
     g_bWindowFocused = TRUE;
     g_bWindowActive  = TRUE;
     g_bQuitFlag      = FALSE;
@@ -68,6 +73,13 @@ static void* game_main(void*)
     for (;;) {
         plat_input_poll();
         if (g_bQuitFlag) break;
+
+        // Dreamcast Options (or a speed report) owns the frame: the game waits.
+        if (dcopt_active()) {
+            dcopt_frame();
+            g_dwGameTimer1 = plat_time_ms();
+            continue;
+        }
 
         DWORD now = plat_time_ms();
 
@@ -103,7 +115,10 @@ static void* game_main(void*)
             g_bMCINotifyFlag = TRUE;
         }
 
-        if (main_loop() == 0) break;
+        const uint64_t loopStart = timer_us_gettime64();
+        const int alive = main_loop();
+        dc_meter_loop_us = (uint32_t)(timer_us_gettime64() - loopStart);
+        if (alive == 0) break;
 
         if ((int)(g_dwSystemTimer1 + 1000) < (int)now) {
             g_dwSystemTimer1 = now;

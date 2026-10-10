@@ -1,0 +1,56 @@
+// dc_settings.h - the Dreamcast Options settings and the hooks other files use.
+//
+// The settings are the console's own adjustments (picture, sound, controller),
+// separate from the game's options. They are changed in the Dreamcast Options
+// screen (dcopt.cpp: hold L + R and press START) and kept on the memory card.
+#pragma once
+
+#include <stdint.h>
+
+struct DcSettings {
+    uint32_t magic;
+    int8_t posX;        // picture position across, -16..16 (2 pixels a step)
+    int8_t posY;        // picture position down, -16..16 (2 lines a step)
+    int8_t width;       // picture width, 80..100 percent
+    int8_t height;      // picture height, 80..100 percent
+    int8_t flicker;     // TV cables: the PVR's vertical blend filter, 0 off / 1 on
+    int8_t smooth;      // 1 = bilinear filtering on everything
+    int8_t mono;        // 1 = both speakers get the same sound
+    int8_t intro;       // 1 = play the logo and title movies at start-up
+    int8_t swapAB;      // 1 = A and B trade places
+    int8_t swapLR;      // 1 = L and R triggers trade places
+    int8_t meter;       // 1 = performance bars at the top of the picture
+    int8_t reserved[9];
+};
+
+extern DcSettings g_dcSet;
+
+// Load the settings from the memory card (defaults when there is none).
+void dcopt_load(void);
+// Ask for the Dreamcast Options screen (input.cpp, on L + R + START).
+void dcopt_request(void);
+// TRUE while the screen (or a speed report) owns the frame; the main loop then
+// calls dcopt_frame instead of the game.
+bool dcopt_active(void);
+void dcopt_frame(void);
+// Push the settings that live in hardware registers (flicker filter).
+void dcopt_apply(void);
+
+// Picture position and size: map a point of the 640x480 picture to the screen.
+static inline void dc_picture_xform(float* x, float* y)
+{
+    const float sx = (float)g_dcSet.width * 0.01f;
+    const float sy = (float)g_dcSet.height * 0.01f;
+    *x = 320.0f + (*x - 320.0f) * sx + (float)g_dcSet.posX * 2.0f;
+    *y = 240.0f + (*y - 240.0f) * sy + (float)g_dcSet.posY * 2.0f;
+}
+
+// Performance meter counters (microseconds), filled by main.cpp, the renderer
+// and the sound mixer; drawn by the renderer when g_dcSet.meter is on.
+extern volatile uint32_t dc_meter_loop_us;    // one pass of the game's main loop
+extern volatile uint32_t dc_meter_wait_us;    // of that, waiting for the PVR / vertical blank
+extern volatile uint32_t dc_meter_mix_us;     // sound mixer, since the last frame
+
+// The game's thread, for the speed report's sampler.
+struct kthread;
+extern struct kthread* dc_game_thread;

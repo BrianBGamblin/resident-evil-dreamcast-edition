@@ -23,6 +23,7 @@
 
 #include "../platform.h"
 #include "third_party/pl_mpeg.h"
+#include "dc_settings.h"
 
 void plat_audio_movie_write(const int16_t* pcm, int frames, int channels);
 void plat_audio_movie_reset(void);
@@ -173,6 +174,7 @@ void Draw(void)
     v[2].x = 640.0f; v[2].y = 480.0f; v[2].u = u1;   v[2].v = v1;
     v[3].x = 640.0f; v[3].y = 0.0f;   v[3].u = u1;   v[3].v = 0.0f;
     v[3].flags = PVR_CMD_VERTEX_EOL;
+    for (int i = 0; i < 4; i++) dc_picture_xform(&v[i].x, &v[i].y);
 
     pvr_wait_ready();
     pvr_set_bg_color(0.0f, 0.0f, 0.0f);
@@ -233,6 +235,13 @@ BOOL plat_video_open_and_play(const char* path, int playToMs)
 {
     CloseMovie();
     Tables();
+
+    // Dreamcast Options, Intro Movies off: no company logo, no title movie.
+    if (!g_dcSet.intro) {
+        const char* name = strrchr(path, '/');
+        name = name ? name + 1 : path;
+        if (strcasecmp(name, "capcom.avi") == 0 || strcasecmp(name, "ou.avi") == 0) return FALSE;
+    }
 
     if (s_texture == NULL) s_texture = pvr_mem_malloc(TEX_W * TEX_H * 2);
     if (s_pixels == NULL) s_pixels = (uint16_t*)memalign(32, TEX_W * TEX_H * 2);

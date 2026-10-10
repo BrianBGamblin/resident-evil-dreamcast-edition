@@ -1,0 +1,300 @@
+// dcopt.cpp - Dreamcast Options: the console's own adjustments, in a screen of
+// the port's own, opened anywhere by holding L + R and pressing START.
+//
+//   Picture:    position across / down, width, height, flicker filter (TV
+//               cables), smoothing
+//   Sound:      stereo / mono
+//   Movies:     the logo and title movies at start-up
+//   Controller: swap A and B, swap L and R
+//   Tools:      performance meter, speed report, restore defaults
+//
+// The settings are saved on the memory card (file RE1DCOPT) when the screen is
+// closed after a change. The game does not run while the screen is up.
+//
+// Speed report: samples where the game's thread is 100 times a second for 20
+// seconds of play, then lists the busiest code addresses with their share, to
+// photograph on a console that has no debug log. Look the addresses up with
+// sh-elf-nm -n on the build's re1.elf.
+#include <kos.h>
+#include <dc/pvr.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dc_settings.h"
+#include "../platform.h"
+#include "../../Globals.h"
+#include "../../marni/MarniDX.h"
+#include "../../marni/MarniSystem.h"
+
+int plat_card_write(const char* name, const char* description, const void* data, int size);
+int plat_card_read(const char* name, void* data, int size);
+uint32_t plat_script_cont_buttons(void);
+
+#define SET_MAGIC 0x31434452   // 'RDC1'
+#define SET_FILE  "RE1DCOPT"
+
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, {0} };
+
+DcSettings g_dcSet = kDefaults;
+volatile uint32_t dc_meter_loop_us, dc_meter_wait_us, dc_meter_mix_us;
+struct kthread* dc_game_thread;
+
+namespace {
+
+DcSettings s_saved = kDefaults;   // what the card holds
+bool s_open = false;
+bool s_requested = false;
+int  s_cursor = 0;
+uint32_t s_prevButtons = 0;
+uint32_t s_repeatAt = 0;
+
+// ---- speed report ----------------------------------------------------------
+#define REPORT_SECONDS 20
+#define REPORT_BUCKETS 2048          // hash table of 64-byte code blocks
+#define REPORT_LINES   14
+enum { REPORT_IDLE, REPORT_SAMPLING, REPORT_SHOWING };
+volatile int s_report = REPORT_IDLE;
+struct Bucket { uint32_t addr; uint32_t count; };
+Bucket s_buckets[REPORT_BUCKETS];
+uint32_t s_samples = 0;
+Bucket s_top[REPORT_LINES];
+
+void* ReportThread(void*)
+{
+    memset(s_buckets, 0, sizeof(s_buckets));
+    s_samples = 0;
+    for (int i = 0; i < REPORT_SECONDS * 100; i++) {
+        thd_sleep(10);
+        uint32_t pc = ((kthread_t*)dc_game_thread)->context.pc & ~63u;
+        uint32_t h = (pc >> 6) % REPORT_BUCKETS;
+        for (int probe = 0; probe < REPORT_BUCKETS; probe++) {
+            Bucket& b = s_buckets[(h + probe) % REPORT_BUCKETS];
+            if (b.count == 0 || b.addr == pc) { b.addr = pc; b.count++; break; }
+        }
+        s_samples++;
+    }
+    // the busiest blocks, largest first
+    memset(s_top, 0, sizeof(s_top));
+    for (int i = 0; i < REPORT_BUCKETS; i++) {
+        Bucket b = s_buckets[i];
+        for (int k = 0; k < REPORT_LINES && b.count > 0; k++) {
+            if (b.count > s_top[k].count) { Bucket t = s_top[k]; s_top[k] = b; b = t; }
+        }
+    }
+    s_report = REPORT_SHOWING;
+    return NULL;
+}
+
+void StartReport(void)
+{
+    if (s_report != REPORT_IDLE || dc_game_thread == NULL) return;
+    s_report = REPORT_SAMPLING;
+    kthread_attr_t attr = {};
+    attr.prio = 1;
+    attr.label = "report";
+    attr.create_detached = true;
+    thd_create_ex(&attr, ReportThread, NULL);
+}
+
+// ---- drawing: the game's own 8x8 ASCII font, two times size -----------------
+#define COL_TEXT   0xFFC8C8C8u
+#define COL_DIM    0xFF808080u
+#define COL_SELECT 0xFFFFFFFFu
+#define COL_TITLE  0xFFE04040u
+
+void Text(int x, int y, uint32_t color, const char* s)
+{
+    MarniDX* dx = Marni_DX();
+    CMarniDirect3D* d3d = (CMarniDirect3D*)g_pMarniDirect3D;
+    if (d3d == NULL) return;
+    MarniHandle font = d3d->m_FontTexHandle;
+    const float tw = (float)d3d->m_FontTexWidth, th = (float)d3d->m_FontTexHeight;
+    if (font == MARNI_NULL_HANDLE || tw <= 0.0f || th <= 0.0f) return;
+    for (; *s != '\0'; s++, x += 16) {
+        unsigned char ch = (unsigned char)*s;
+        if (ch <= ' ' || ch > 0x7F) continue;
+        // 32 glyphs a row; rows of 0x20-0x3F, 0x40-0x5F, 0x60-0x7F (PrintText8x8)
+        const float u = (float)((ch & 31) * 8), v = (float)(((ch - 0x20) / 32) * 8);
+        dx->DrawSprite((float)x, (float)y, 16.0f, 16.0f, u / tw, v / th, (u + 8.0f) / tw, (v + 8.0f) / th,
+                       color, font, MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA);
+    }
+}
+
+// ---- the options -------------------------------------------------------------
+enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_REPORT, K_DEFAULTS };
+struct Option { const char* label; int8_t* value; int lo, hi, kind; };
+const Option kOptions[] = {
+    { "PICTURE POSITION ACROSS", &g_dcSet.posX,   -16, 16,  K_VALUE },
+    { "PICTURE POSITION DOWN",   &g_dcSet.posY,   -16, 16,  K_VALUE },
+    { "PICTURE WIDTH (PERCENT)", &g_dcSet.width,   80, 100, K_PERCENT },
+    { "PICTURE HEIGHT (PERCENT)",&g_dcSet.height,  80, 100, K_PERCENT },
+    { "FLICKER FILTER (TV)",     &g_dcSet.flicker, 0,  1,   K_OFFON },
+    { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  1,   K_OFFON },
+    { "SOUND",                   &g_dcSet.mono,    0,  1,   K_SOUND },
+    { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
+    { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON },
+    { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON },
+    { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
+    { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
+    { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS },
+};
+const int kOptionCount = (int)(sizeof(kOptions) / sizeof(kOptions[0]));
+
+void ValueText(const Option& o, char* out, size_t size)
+{
+    switch (o.kind) {
+    case K_VALUE:    snprintf(out, size, "%+d", (int)*o.value); break;
+    case K_PERCENT:  snprintf(out, size, "%d", (int)*o.value); break;   // the font has no percent sign
+    case K_OFFON:    snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); break;
+    case K_SOUND:    snprintf(out, size, "%s", *o.value ? "MONO" : "STEREO"); break;
+    case K_REPORT:   snprintf(out, size, "PRESS A"); break;
+    default:         snprintf(out, size, "PRESS A"); break;
+    }
+}
+
+uint32_t Buttons(void)
+{
+    maple_device_t* dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+    cont_state_t* st = dev ? (cont_state_t*)maple_dev_status(dev) : NULL;
+    if (st == NULL) return plat_script_cont_buttons();
+    uint32_t b = st->buttons | plat_script_cont_buttons();
+    if (st->joyy < -40) b |= CONT_DPAD_UP;
+    if (st->joyy > 40)  b |= CONT_DPAD_DOWN;
+    if (st->joyx < -40) b |= CONT_DPAD_LEFT;
+    if (st->joyx > 40)  b |= CONT_DPAD_RIGHT;
+    return b;
+}
+
+void Close(void)
+{
+    s_open = false;
+    if (memcmp(&g_dcSet, &s_saved, sizeof(g_dcSet)) != 0) {
+        int written = plat_card_write(SET_FILE, "Dreamcast Options", &g_dcSet, (int)sizeof(g_dcSet));
+        if (written > 0) s_saved = g_dcSet;
+        printf("[DCOPT] settings saved: %d\n", written);
+    }
+}
+
+void Change(const Option& o, int dir)
+{
+    if (o.value == NULL) return;
+    int v = *o.value + dir;
+    if (o.kind == K_OFFON || o.kind == K_SOUND) {
+        v = *o.value ? 0 : 1;
+    } else {
+        if (v < o.lo) v = o.lo;
+        if (v > o.hi) v = o.hi;
+    }
+    *o.value = (int8_t)v;
+    dcopt_apply();
+}
+
+void ReportScreen(void)
+{
+    MarniDX* dx = Marni_DX();
+    dx->Clear(0.0f, 0.0f, 0.0f, 1.0f);
+    Text(72, 40, COL_TITLE, "SPEED REPORT");
+    char line[64];
+    snprintf(line, sizeof(line), "%lu SAMPLES IN %d SECONDS", (unsigned long)s_samples, REPORT_SECONDS);
+    Text(72, 68, COL_DIM, line);
+    for (int k = 0; k < REPORT_LINES && s_top[k].count > 0; k++) {
+        unsigned tenths = (unsigned)((uint64_t)s_top[k].count * 1000 / (s_samples ? s_samples : 1));
+        snprintf(line, sizeof(line), "%08lX  %2u.%u%%", (unsigned long)s_top[k].addr, tenths / 10, tenths % 10);
+        Text(72, 104 + k * 22, COL_TEXT, line);
+    }
+    Text(72, 430, COL_DIM, "PRESS B TO CLOSE");
+    dx->Present();
+
+    uint32_t now = Buttons();
+    if ((now & ~s_prevButtons) & (CONT_B | CONT_A | CONT_START)) s_report = REPORT_IDLE;
+    s_prevButtons = now;
+}
+
+}  // namespace
+
+void dcopt_apply(void)
+{
+    // The PVR's vertical blend filter. KOS turns it on for every TV cable
+    // (value 0x401); 0x400 is off. A VGA picture never uses it.
+    const bool tv = (vid_check_cable() != CT_VGA);
+    PVR_SET(PVR_SCALER_CFG, (tv && g_dcSet.flicker) ? 0x401 : 0x400);
+}
+
+void dcopt_load(void)
+{
+    DcSettings s;
+    if (plat_card_read(SET_FILE, &s, (int)sizeof(s)) == (int)sizeof(s) && s.magic == SET_MAGIC &&
+        s.width >= 80 && s.width <= 100 && s.height >= 80 && s.height <= 100 &&
+        s.posX >= -16 && s.posX <= 16 && s.posY >= -16 && s.posY <= 16) {
+        g_dcSet = s;
+        s_saved = s;
+        printf("[DCOPT] settings loaded from the memory card\n");
+    }
+}
+
+void dcopt_request(void) { s_requested = true; }
+
+bool dcopt_active(void)
+{
+    if (s_requested && !s_open && s_report != REPORT_SHOWING) {
+        s_requested = false;
+        s_open = true;
+        s_cursor = 0;
+        s_prevButtons = 0xFFFFFFFFu;   // nothing counts as newly pressed on the first frame
+    }
+    s_requested = false;
+    return s_open || s_report == REPORT_SHOWING;
+}
+
+void dcopt_frame(void)
+{
+    if (s_report == REPORT_SHOWING) { ReportScreen(); return; }
+
+    uint32_t now = Buttons();
+    uint32_t pressed = now & ~s_prevButtons;
+    // left / right repeat while held, for the long ranges
+    const uint32_t sideways = now & (CONT_DPAD_LEFT | CONT_DPAD_RIGHT);
+    uint32_t ms = (uint32_t)timer_ms_gettime64();
+    if (pressed & sideways) s_repeatAt = ms + 400;
+    else if (sideways && ms >= s_repeatAt) { pressed |= sideways; s_repeatAt = ms + 90; }
+    s_prevButtons = now;
+#ifdef RE1_DC_TRACE
+    if (pressed) printf("[DCOPT] pressed 0x%lx at row %d\n", (unsigned long)pressed, s_cursor);
+#endif
+
+    const Option& o = kOptions[s_cursor];
+    if (pressed & CONT_DPAD_UP)   s_cursor = (s_cursor + kOptionCount - 1) % kOptionCount;
+    if (pressed & CONT_DPAD_DOWN) s_cursor = (s_cursor + 1) % kOptionCount;
+    if (pressed & CONT_DPAD_LEFT)  Change(o, -1);
+    if (pressed & CONT_DPAD_RIGHT) Change(o, +1);
+    if (pressed & CONT_A) {
+        if (o.kind == K_REPORT) { Close(); StartReport(); return; }
+        else if (o.kind == K_DEFAULTS) { g_dcSet = kDefaults; dcopt_apply(); }
+        else Change(o, +1);
+    }
+    if (pressed & (CONT_B | CONT_START)) { Close(); return; }
+
+    MarniDX* dx = Marni_DX();
+    dx->Clear(0.0f, 0.0f, 0.0f, 1.0f);
+    // a frame around the whole 640x480 picture, to judge position and size by
+    dx->DrawRect(0, 0, 640, 2, 0xFF606060u);
+    dx->DrawRect(0, 478, 640, 2, 0xFF606060u);
+    dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
+    dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
+
+    Text(176, 36, COL_TITLE, "DREAMCAST OPTIONS");
+    for (int i = 0; i < kOptionCount; i++) {
+        const int y = 80 + i * 24;
+        const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
+        if (i == s_cursor) Text(40, y, COL_SELECT, ">");
+        Text(64, y, color, kOptions[i].label);
+        char value[24];
+        ValueText(kOptions[i], value, sizeof(value));
+        Text(480, y, color, value);
+    }
+    Text(64, 410, COL_DIM, "LEFT / RIGHT CHANGE    B CLOSE");
+    Text(64, 434, COL_DIM, "OPEN ANYWHERE: L + R + START");
+    dx->Present();
+}

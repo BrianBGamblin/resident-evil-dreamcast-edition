@@ -26,6 +26,7 @@
 #include "platform/platform.h"
 #include "marni/MarniSound.h"
 #include "system/AssetPath.h"
+#include "platform/dreamcast/dc_settings.h"
 
 #define OUT_RATE        22050
 #define MAX_BANKS       81              // 1..80
@@ -159,6 +160,7 @@ void MixBank(Bank& b, int32_t* out, int frames)
 // The AICA stream asks for `bytes` of interleaved stereo S16.
 void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
 {
+    const uint64_t mixStart = timer_us_gettime64();
     int frames = bytes / 4;
     if (frames > MIX_FRAMES_MAX) frames = MIX_FRAMES_MAX;
 
@@ -179,6 +181,12 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     }
     mutex_unlock(&s_lock);
 
+    if (g_dcSet.mono) {
+        for (int f = 0; f < frames; ++f) {
+            const int32_t m = (s_acc[f * 2] + s_acc[f * 2 + 1]) / 2;
+            s_acc[f * 2] = s_acc[f * 2 + 1] = m;
+        }
+    }
     for (int i = 0; i < frames * 2; ++i) {
         int32_t v = s_acc[i];
         if (v > 32767) v = 32767;
@@ -206,6 +214,7 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     }
 #endif
 
+    dc_meter_mix_us += (uint32_t)(timer_us_gettime64() - mixStart);
     *received = frames * 4;
     return s_out;
 }

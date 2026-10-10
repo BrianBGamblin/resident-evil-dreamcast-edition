@@ -219,3 +219,15 @@
 12	554	8132954215717505	build/dc/obj/platform/dreamcast/audio.o	10cf613493d04d45
 3	1292	8132954426570017	build/dc/obj/platform/dreamcast/plm_impl.o	abc00bd4b186dd4d
 1292	1675	8132954439514733	build/dc/re1.elf	cd9712a3db2bbd41
+19	561	8132962872359720	build/dc/obj/platform/dreamcast/main.o	3881f5e8f89f398a
+9	587	8132962872216525	build/dc/obj/platform/dreamcast/dcopt.o	f90f3fb215440535
+14	616	8132962872275219	build/dc/obj/platform/dreamcast/input.o	1a51e57c54f2374d
+35	649	8132962872505587	build/dc/obj/platform/dreamcast/video.o	db4f763f10eca2f2
+26	675	8132962872420371	build/dc/obj/platform/dreamcast/platform.o	80fac6f4b094d56
+3	778	8132962872191556	build/dc/obj/platform/dreamcast/audio.o	10cf613493d04d45
+43	847	8132962872593260	build/dc/obj/marni/MarniDX_PVR.o	1d4e1025a71194cd
+849	1259	8132962880547357	build/dc/re1.elf	46246fee5053643d
+12	482	8132963810226039	build/dc/obj/platform/dreamcast/dcopt.o	f90f3fb215440535
+483	870	8132963814927974	build/dc/re1.elf	46246fee5053643d
+14	475	8132964683492156	build/dc/obj/platform/dreamcast/dcopt.o	f90f3fb215440535
+476	866	8132964688109000	build/dc/re1.elf	46246fee5053643d

@@ -134,18 +134,17 @@ static uint8_t s_vmuIcon[512];    // one 32x32 frame, 4 bits per pixel
 static FILE* s_saveFile = NULL;   // a save the game has open for writing
 static char  s_saveName[32];
 
-static void CardStore(const char* name)
+// Write `size` bytes to the card as file `name`, with a VMU header. Returns
+// the bytes written to the card, or -1 (no card, card full).
+int plat_card_write(const char* name, const char* description, const void* data, int size)
 {
-    char path[64];
-    void* data = NULL;
-    snprintf(path, sizeof(path), SAVE_RAM_DIR "/%s", name);
-    ssize_t size = fs_load(path, &data);
-    if (size <= 0) return;
+    maple_device_t* card = SaveCard();
+    if (card == NULL) return -1;
 
     vmu_pkg_t pkg;
     memset(&pkg, 0, sizeof(pkg));
     strcpy(pkg.desc_short, "RESIDENT EVIL");
-    strcpy(pkg.desc_long, "Resident Evil save data");
+    strncpy(pkg.desc_long, description, sizeof(pkg.desc_long) - 1);
     strcpy(pkg.app_id, "RE1-GODA");
     pkg.icon_cnt = 1;
     pkg.eyecatch_type = VMUPKG_EC_NONE;
@@ -157,22 +156,52 @@ static void CardStore(const char* name)
         for (int x = 4; x < 28; x++) s_vmuIcon[y * 16 + x / 2] |= (x & 1) ? 0x01 : 0x10;
     }
     pkg.icon_data = s_vmuIcon;
-    pkg.data_len = (int)size;
+    pkg.data_len = size;
     pkg.data = (const uint8_t*)data;
 
     uint8_t* out = NULL;
     int outSize = 0;
     int written = -1;
-    maple_device_t* card = SaveCard();
-    if (card != NULL && vmu_pkg_build(&pkg, &out, &outSize) == 0) {
+    if (vmu_pkg_build(&pkg, &out, &outSize) == 0) {
         if (vmufs_write(card, name, out, outSize, VMUFS_OVERWRITE) == 0) written = outSize;
         free(out);
     }
-    free(data);
-    printf("[VMU] %s -> card: %d bytes of save, %d written%s\n", name, (int)size, written,
-           card ? "" : " (no memory card)");
+    return written;
 }
 
+// Read file `name` from the card into `data` (up to `size` bytes of payload).
+// Returns the payload size, or -1.
+int plat_card_read(const char* name, void* data, int size)
+{
+    maple_device_t* card = SaveCard();
+    if (card == NULL) return -1;
+
+    void* raw = NULL;
+    int rawSize = 0;
+    if (vmufs_read(card, name, &raw, &rawSize) < 0 || raw == NULL) return -1;
+
+    int got = -1;
+    vmu_pkg_t pkg;
+    if (vmu_pkg_parse((uint8_t*)raw, (size_t)rawSize, &pkg) == 0 && pkg.data_len > 0) {
+        got = pkg.data_len < size ? pkg.data_len : size;
+        memcpy(data, pkg.data, (size_t)got);
+    }
+    free(raw);
+    return got;
+}
+
+static void CardStore(const char* name)
+{
+    char path[64];
+    void* data = NULL;
+    snprintf(path, sizeof(path), SAVE_RAM_DIR "/%s", name);
+    ssize_t size = fs_load(path, &data);
+    if (size <= 0) return;
+    int written = plat_card_write(name, "Resident Evil save data", data, (int)size);
+    free(data);
+    printf("[VMU] %s -> card: %d bytes of save, %d written%s\n", name, (int)size, written,
+           SaveCard() ? "" : " (no memory card)");
+}
 // Unpack the card's saves into the RAM disk. Called once at start-up.
 void plat_saves_from_card(void)
 {

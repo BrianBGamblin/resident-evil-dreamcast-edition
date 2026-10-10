@@ -13,6 +13,7 @@
 #include "platform/platform.h"
 #include "marni/MarniInput.h"
 #include "marni/MarniXInput.h"
+#include "platform/dreamcast/dc_settings.h"
 
 static const int kStickDeadzone = 40;   // of +-127
 
@@ -35,6 +36,8 @@ static int s_scriptCount = -1;   // -1 = not loaded yet
 
 // "SAVE" in the script is not a button: it writes the game to save slot 1 through
 // the debug quick save (the same file image the typewriter writes), to test saving.
+// "DCOPT" opens Dreamcast Options, as L + R + START does on the pad.
+#define SCRIPT_DCOPT 0x40000000u
 #define SCRIPT_SAVE 0x80000000u
 void DebugQuick_SaveSlot(int slot);
 
@@ -47,6 +50,7 @@ static DWORD ScriptButton(const char* name)
         { "START", MARNI_XI_BTN_START },
         { "L", MARNI_XI_BTN_LB }, { "R", MARNI_XI_BTN_RB },
         { "SAVE", SCRIPT_SAVE },
+        { "DCOPT", SCRIPT_DCOPT },
     };
     for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
         if (strcmp(name, kNames[i].name) == 0) return kNames[i].mask;
@@ -90,7 +94,32 @@ static DWORD ScriptMask(void)
         if (!s_saved) { s_saved = true; DebugQuick_SaveSlot(0); }
         mask &= ~SCRIPT_SAVE;
     }
+    if (mask & SCRIPT_DCOPT) {
+        dcopt_request();
+        mask &= ~SCRIPT_DCOPT;
+    }
     return mask;
+}
+
+// The script's current presses as raw CONT_* buttons: Dreamcast Options reads
+// the pad itself, and a test script has to be able to drive it too.
+uint32_t plat_script_cont_buttons(void)
+{
+    DWORD now = plat_time_ms();
+    DWORD mask = 0;
+    for (int i = 0; i < s_scriptCount; i++) {
+        const DWORD at = s_script[i].ticks ? s_tick : now;
+        if (at >= s_script[i].start && at < s_script[i].end) mask |= s_script[i].mask;
+    }
+    uint32_t b = 0;
+    if (mask & 1) b |= CONT_DPAD_UP;
+    if (mask & 2) b |= CONT_DPAD_DOWN;
+    if (mask & 4) b |= CONT_DPAD_LEFT;
+    if (mask & 8) b |= CONT_DPAD_RIGHT;
+    if (mask & MARNI_XI_BTN_A) b |= CONT_A;
+    if (mask & MARNI_XI_BTN_B) b |= CONT_B;
+    if (mask & MARNI_XI_BTN_START) b |= CONT_START;
+    return b;
 }
 
 static DWORD BuildPadMask(void)
@@ -113,13 +142,24 @@ static DWORD BuildPadMask(void)
     if (mask & 1) mask &= ~2u;
     if (mask & 4) mask &= ~8u;
 
-    if (st->buttons & CONT_A)     mask |= MARNI_XI_BTN_A;
-    if (st->buttons & CONT_B)     mask |= MARNI_XI_BTN_B;
+    // Chords for the console itself, never seen by the game.
+    const bool l = st->ltrig > 64, r = st->rtrig > 64;
+    const uint32_t face = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START;
+    if ((st->buttons & face) == face) arch_exit();          // A + B + X + Y + START: back to the console's menu
+    if (l && r && (st->buttons & CONT_START)) {              // L + R + START: Dreamcast Options
+        dcopt_request();
+        return ScriptMask();
+    }
+
+    const bool a = (st->buttons & (g_dcSet.swapAB ? CONT_B : CONT_A)) != 0;
+    const bool b = (st->buttons & (g_dcSet.swapAB ? CONT_A : CONT_B)) != 0;
+    if (a)                        mask |= MARNI_XI_BTN_A;
+    if (b)                        mask |= MARNI_XI_BTN_B;
     if (st->buttons & CONT_X)     mask |= MARNI_XI_BTN_X;
     if (st->buttons & CONT_Y)     mask |= MARNI_XI_BTN_Y;
     if (st->buttons & CONT_START) mask |= MARNI_XI_BTN_START;
-    if (st->ltrig > 64)           mask |= MARNI_XI_BTN_LB;
-    if (st->rtrig > 64)           mask |= MARNI_XI_BTN_RB;
+    if (g_dcSet.swapLR ? r : l)   mask |= MARNI_XI_BTN_LB;
+    if (g_dcSet.swapLR ? l : r)   mask |= MARNI_XI_BTN_RB;
 
     return mask | ScriptMask();
 }

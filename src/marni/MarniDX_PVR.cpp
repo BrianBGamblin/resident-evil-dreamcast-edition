@@ -27,6 +27,7 @@
 
 // DisplayModeInfo / D3DRendererInfo live with the rest of the shared types.
 #include "../game/Types.h"
+#include "../platform/dreamcast/dc_settings.h"
 
 #define MARNI_MAX_TEXTURES 2048
 
@@ -159,7 +160,8 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     if (rec == nullptr) return;
 
     const MarniDX::Impl::TexSlot& s = p->slots[tex];
-    int filter = (sampler == MARNI_SAMPLER_POINT) ? PVR_FILTER_NEAREST : PVR_FILTER_BILINEAR;
+    int filter = (sampler == MARNI_SAMPLER_POINT && !g_dcSet.smooth) ? PVR_FILTER_NEAREST
+                                                                    : PVR_FILTER_BILINEAR;
 
     pvr_poly_cxt_t cxt;
     static const pvr_list_t kPvrList[LIST_COUNT] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
@@ -261,6 +263,7 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
         out[i].flags = ((i % 3) == 2) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
         out[i].x = v[0];
         out[i].y = v[1];
+        dc_picture_xform(&out[i].x, &out[i].y);
         out[i].z = z;
         out[i].u = v[4] * su;
         out[i].v = v[5] * sv;
@@ -415,12 +418,43 @@ void MarniDX::Clear(float r, float g, float b, float)
     p->ResetFrame();
 }
 
+// The performance meter (Dreamcast Options): bars across the top of the picture,
+// 4 pixels a millisecond, ticks at 16.7 / 33.3 / 50 ms (60 / 30 / 20 fps).
+//   row 1  frame time, Present to Present: green < 16.7 ms, yellow < 33.4, red beyond
+//   row 2  the game's own work in its main loop (the wait for the PVR taken off)   white
+//   row 3  the sound mixer since the last frame                                      grey
+static void DrawMeter(MarniDX* dx)
+{
+    static uint64_t last = 0;
+    const uint64_t now = timer_us_gettime64();
+    const uint32_t frame = last ? (uint32_t)(now - last) : 0;
+    last = now;
+    const uint32_t loop = dc_meter_loop_us, wait = dc_meter_wait_us;
+    const uint32_t work = loop > wait ? loop - wait : 0;
+    const uint32_t mix = dc_meter_mix_us;
+    dc_meter_mix_us = 0;
+
+    const uint32_t frameColor = frame < 16700 ? 0xFF00DC00u : frame < 33400 ? 0xFFF0DC00u : 0xFFF00000u;
+    const struct { uint32_t us, color; } rows[3] = { { frame, frameColor }, { work, 0xFFFFFFFFu }, { mix, 0xFFA0A0A0u } };
+    dx->DrawRect(0, 24, 640, 22, 0xFF000000u);
+    for (int r = 0; r < 3; r++) {
+        int len = (int)(rows[r].us / 250);
+        if (len > 640) len = 640;
+        if (len > 0) dx->DrawRect(0, 26 + r * 7, len, 5, rows[r].color);
+    }
+    for (int t = 1; t <= 3; t++) dx->DrawRect(t * 67 - 1, 24, 1, 22, 0xFFFFFFFFu);
+}
+
 void MarniDX::Present()
 {
     Impl* p = m_pImpl;
     if (p == nullptr || !p->ready) return;
 
+    if (g_dcSet.meter) DrawMeter(this);
+
+    const uint64_t waitStart = timer_us_gettime64();
     pvr_wait_ready();
+    dc_meter_wait_us = (uint32_t)(timer_us_gettime64() - waitStart);
 
     for (int i = 0; i < p->freeNowCount; ++i) pvr_mem_free(p->freeNow[i]);
     memcpy(p->freeNow, p->freeNext, sizeof(pvr_ptr_t) * p->freeNextCount);
