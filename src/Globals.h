@@ -1,5 +1,22 @@
 #pragma once
 
+// 16- and 32-bit values read through a pointer that may be at any address (script
+// streams and other bytes loaded from the game's files). The PC does not care; a real
+// SH4 stops with an address error on a misaligned access, and with these types the
+// compiler reads the bytes one at a time there. The -AlignCheck build finds the
+// places that need them.
+#if defined(__GNUC__)
+typedef unsigned short U16U __attribute__((aligned(1)));
+typedef short          S16U __attribute__((aligned(1)));
+typedef unsigned int   U32U __attribute__((aligned(1)));
+typedef int            S32U __attribute__((aligned(1)));
+#else
+typedef unsigned short U16U;
+typedef short          S16U;
+typedef unsigned int   U32U;
+typedef int            S32U;
+#endif
+
 #include <cstdlib>
 
 #include "DebugPrint.h"   // dbg_printf / dbg_safe_str

@@ -6,7 +6,7 @@
 # -Prof builds in the sampling profiler (src/platform/dreamcast/prof.cpp).
 # -Release leaves the debug trace out: printing to the serial port costs time on a console.
 # Use it for any disc that will be burned.
-param([switch]$Sweep, [switch]$Clean, [switch]$Prof, [switch]$Release, [switch]$SlowDrive, [switch]$CdLog)
+param([switch]$Sweep, [switch]$Clean, [switch]$Prof, [switch]$Release, [switch]$SlowDrive, [switch]$CdLog, [switch]$AlignCheck)
 $port = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $tc = 'C:/DreamSDK/opt/toolchains/dc'
 $ninja = 'C:\DreamSDK\mingw64\bin\ninja.exe'
@@ -32,6 +32,12 @@ if ($Prof) { $common = $common.Replace(' -DRE1_DC_TRACE', '') + ' -DRE1_DC_PROF'
 if ($Release) { $common = $common.Replace(' -DRE1_DC_TRACE', '') }
 # -SlowDrive makes the disc driver wait like a real drive (the emulator's answers at once).
 if ($SlowDrive) { $common += ' -DRE1_DC_SLOWDRIVE' }
+# -AlignCheck: every 16- and 32-bit access through a pointer is tested for a misaligned address
+# (the compiler's alignment sanitizer, recover mode; src/platform/dreamcast/aligncheck.c is the
+# handler and prints ALIGN lines). A real SH4 stops with an address error on such an access and
+# Flycast - dynarec or interpreter - does not, so this is the only way to see them before a
+# burn. The binary is much bigger: run it with run_dc.ps1 -Ram32 (go.ps1 -AlignCheck does).
+if ($AlignCheck) { $common += ' -fsanitize=alignment -fsanitize-recover=alignment -DRE1_DC_ALIGNCHECK' }
 # -CdLog prints every file open (an OPEN line), for dc\disc_order.py.
 if ($CdLog) { $common += ' -DRE1_DC_CDLOG' }
 
@@ -43,7 +49,12 @@ $n = @()
 $n += "cxx =$tc/sh-elf/bin/sh-elf-g++.exe"
 $n += "cc = $tc/sh-elf/bin/sh-elf-gcc.exe"
 $n += "cflags = $common"
-$n += "ldflags = $arch -Wl,--gc-sections -Wl,--wrap=fopen -Wl,--wrap=fclose -Wl,-Map=$out/re1.map -T$tc/kos/utils/ldscripts/shlelf.xc -nostdlib -L$tc/kos/lib/dreamcast -L$tc/kos/addons/lib/dreamcast -L$tc/kos-ports/lib"
+# The link script is KOS's own with SUBALIGN(4) on .rodata, .data and .bss: with -fdata-sections every
+# global object is its own input section, so this starts each of them on a 4-byte boundary. The
+# game's structures are #pragma pack(1) (the PC layout), which lets the linker put a global of such
+# a type at an odd address; code that then takes a member's address as an ordinary pointer faults
+# on a real SH4 (address error) and nowhere else. Disc 1 froze in the main hall on exactly that.
+$n += "ldflags = $arch -Wl,--gc-sections -Wl,--wrap=fopen -Wl,--wrap=fclose -Wl,-Map=$out/re1.map -Tdc/shlelf_align4.xc -nostdlib -L$tc/kos/lib/dreamcast -L$tc/kos/addons/lib/dreamcast -L$tc/kos-ports/lib"
 $n += 'rule cxx'
 $n += '  command = $cxx $cflags -std=gnu++17 -fno-rtti -MMD -MF $out.d -c $in -o $out'
 $n += '  depfile = $out.d'

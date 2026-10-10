@@ -43,10 +43,12 @@ void audio_trace_flush(void);   // audio.cpp
 void dc_vmu_lcd_start(void);    // vmu_lcd.cpp
 void dc_coop_install(void);     // platform.cpp
 void dc_rumble_tick(void);      // rumble.cpp
+extern "C" void dc_aligncheck_dump(void);    // aligncheck.c (prints only in an -AlignCheck build)
 
 static void* game_main(void*)
 {
     crashlog_install();
+    dc_crash_install();     // exceptions are reported on the screen and the memory card (crash.cpp)
 
 #ifdef RE1_DC_CDLOG
     dc_cdlog_live = 1;   // print every file open
@@ -88,6 +90,10 @@ static void* game_main(void*)
     g_dwGameTimer1 = plat_time_ms();
 
     for (;;) {
+        dc_main_passes++;
+#ifdef RE1_DC_ALIGNCHECK
+        if (dc_main_passes % 900 == 0) dc_aligncheck_dump();    // the list so far, every half minute
+#endif
         plat_input_poll();
         audio_trace_flush();
         dc_rumble_tick();

@@ -5,7 +5,7 @@
 #   It needs no keyboard focus on the emulator. No -Keys = no script on the disc.
 # -DirCut puts the Director's Cut overlay on the disc.
 # -Prof builds in the sampling profiler; read the result with dc\prof_report.ps1.
-param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut, [switch]$Prof, [switch]$KeepVmu, [switch]$NoMovies, [switch]$Release, [switch]$Interp, [switch]$SlowDrive, [switch]$CdLog, [string]$Movies = '', [switch]$Second, [switch]$NoBuild, [switch]$NoCard, [string]$ShotAfter = '', [double]$ShotAfterDelay = 17)
+param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut, [switch]$Prof, [switch]$KeepVmu, [switch]$NoMovies, [switch]$Release, [switch]$Interp, [switch]$SlowDrive, [switch]$CdLog, [string]$Movies = '', [switch]$Second, [switch]$NoBuild, [switch]$NoCard, [string]$ShotAfter = '', [double]$ShotAfterDelay = 17, [switch]$AlignCheck)
 # -Second runs in the second emulator copy (tools\flycast_re1b) from its own disc (disc_out\re1b.cdi),
 # so a test can run while a long sweep has the first. Do not start two disc builds at once: they
 # share cd_root. -NoBuild skips the compile (the tree is already built).
@@ -13,6 +13,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $discOut = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'disc_out'
 # -Release builds without the debug trace (for discs that will be burned).
 if ($NoBuild) { $global:LASTEXITCODE = 0 }
+elseif ($AlignCheck) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -AlignCheck }
 elseif ($CdLog) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -CdLog }
 elseif ($SlowDrive) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -SlowDrive }
 elseif ($Release) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Release }
@@ -36,5 +37,5 @@ $env:DISCNAME = $disc
 powershell -NoProfile -ExecutionPolicy Bypass -File "$here\dsdk.ps1" -Script "$here\make_disc.sh" -TimeoutSec 900
 if ($LASTEXITCODE -ne 0) { Get-Content "$here\logs\make_disc.log.err" -Tail 10; exit 1 }
 # -KeepVmu keeps the emulator's memory cards from the previous run (default: blank cards).
-& "$here\run_dc.ps1" -Secs $Secs -Tag $Tag -Shots $Shots -KeepVmu:$KeepVmu -Interp:$Interp -NoCard:$NoCard -ShotAfter $ShotAfter -ShotAfterDelay $ShotAfterDelay `
+& "$here\run_dc.ps1" -Secs $Secs -Tag $Tag -Shots $Shots -KeepVmu:$KeepVmu -Interp:$Interp -NoCard:$NoCard -ShotAfter $ShotAfter -ShotAfterDelay $ShotAfterDelay -Ram32:$AlignCheck `
     -Disc "$discOut\$disc.cdi" -Emu $(if ($Second) { 'flycast_re1b' } else { 'flycast_re1' })

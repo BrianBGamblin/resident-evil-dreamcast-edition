@@ -68,6 +68,18 @@ extern volatile uint32_t dc_meter_loop_us;    // one pass of the game's main loo
 extern volatile uint32_t dc_meter_wait_us;    // of that, waiting for the PVR / vertical blank
 extern volatile uint32_t dc_meter_mix_us;     // sound mixer, since the last frame
 
+// Where the program died (crash.cpp). kind: 0 nothing, 1 an exception, 2 the main loop
+// has stopped going round.
+struct DcCrash {
+    volatile int kind;
+    uint32_t code, pc, pr, sp, addr;
+    char thread[12];
+};
+extern DcCrash g_dcCrash;
+extern volatile uint32_t dc_main_passes;
+void dc_crash_install(void);
+void dc_crash_watch(uint32_t nowMs);
+
 // The game's thread, for the speed report's sampler.
 struct kthread;
 extern struct kthread* dc_game_thread;

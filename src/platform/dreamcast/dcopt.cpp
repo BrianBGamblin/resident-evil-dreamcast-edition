@@ -286,6 +286,28 @@ void dc_notice(const char* line1, const char* line2)
     s_noticeUntilMs = (uint32_t)timer_ms_gettime64() + 7000;
 }
 
+// The crash report on the television (crash.cpp calls this from the game's thread when
+// that thread is the one that died). It never returns.
+void dc_crash_screen(void)
+{
+    char l[5][40];
+    snprintf(l[0], sizeof(l[0]), "THE GAME HAS STOPPED  CODE %03lX", (unsigned long)g_dcCrash.code);
+    snprintf(l[1], sizeof(l[1]), "PC   %08lX", (unsigned long)g_dcCrash.pc);
+    snprintf(l[2], sizeof(l[2]), "PR   %08lX", (unsigned long)g_dcCrash.pr);
+    snprintf(l[3], sizeof(l[3]), "ADDR %08lX", (unsigned long)g_dcCrash.addr);
+    snprintf(l[4], sizeof(l[4]), "SP   %08lX  %s", (unsigned long)g_dcCrash.sp, g_dcCrash.thread);
+    for (;;) {
+        MarniDX* dx = Marni_DX();
+        if (dx == NULL) { thd_sleep(500); continue; }
+        dx->Clear(0.0f, 0.0f, 0.0f, 1.0f);
+        Text(64, 120, COL_TITLE, l[0]);
+        for (int i = 1; i < 5; i++) Text(64, 140 + i * 28, COL_SELECT, l[i]);
+        Text(64, 320, COL_TEXT, "PLEASE PHOTOGRAPH THIS SCREEN");
+        dx->Present();
+        thd_sleep(100);
+    }
+}
+
 // The performance meter's line of figures, under its bars (MarniDX_PVR.cpp).
 void dc_meter_text(const char* line)
 {

@@ -50,6 +50,7 @@ void DebugQuick_SaveSlot(int slot);
 // test what follows from his condition, like the memory card's heartbeat.
 static struct { DWORD atMs; int value; bool done; } s_healths[8];
 static int s_healthCount = 0;
+static volatile uint32_t s_crashSink = 0;
 // "<seconds> ENDING <n>" ends the game as completed (n: 1 = partner lived, 2 = second
 // survivor lived, 3 = both, 0 = alone), to test the ending movies, results and credits.
 void DebugScript_RequestEnding(int survivors);
@@ -93,6 +94,10 @@ static DWORD ScriptMask(void)
                 }
                 {
                     float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f CRASH %d", &at, &value) == 2) {        // test the crash report: 1 a bad read, 2 a hang
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 3000 + value, false };
+                        continue;
+                    }
                     if (sscanf(line, "%f METER %d", &at, &value) == 2) {        // PERFORMANCE METER, from the start
                         g_dcSet.meter = (int8_t)(value != 0);
                         continue;
@@ -169,6 +174,8 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value == 3001) { volatile uint32_t* bad = (volatile uint32_t*)0x8C000001; s_crashSink += *bad; *bad = s_crashSink; continue; }
+            if (s_healths[i].value == 3002) { for (;;) { } }
             if (s_healths[i].value == 2000) { DebugScript_Typewriter(); continue; }
             if (s_healths[i].value >= 1000) { g_dcSet.smooth = (int8_t)(s_healths[i].value - 1000); continue; }
             if (s_healths[i].value == 999) g_playerEntity.healthStatusFlags |= 2;

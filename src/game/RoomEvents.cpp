@@ -205,7 +205,7 @@ static int scd_event_state3_set_behavior(void)
 // ============================================================================
 static void scd_event_state2_movement(void)
 {
-    unsigned short* opcodes = (unsigned short*)g_pScdEventCurrent->scriptPtr;
+    U16U* opcodes = (U16U*)g_pScdEventCurrent->scriptPtr;      // the stream is at any address
     Entity* ent = g_pScdEventCurrent->entity;
 
     switch ((unsigned char)*opcodes) {

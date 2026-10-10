@@ -42,6 +42,19 @@ void Dot(int x, int y)
 // 5x7 capitals, only the letters the screen uses
 struct Glyph { char ch; uint8_t rows[7]; };
 const Glyph kFont[] = {
+    { '0', { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E } },
+    { '1', { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E } },
+    { '2', { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F } },
+    { '3', { 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E } },
+    { '4', { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 } },
+    { '5', { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E } },
+    { '6', { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E } },
+    { '7', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 } },
+    { '8', { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E } },
+    { '9', { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C } },
+    { 'B', { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E } },
+    { 'H', { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'M', { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 } },
     { 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
     { 'C', { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E } },
     { 'D', { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E } },
@@ -119,6 +132,32 @@ void* LcdThread(void*)
         const uint32_t dt = now - last;
         last = now;
         if (dev == NULL) continue;
+
+        // A crash or a hang takes the screen, whatever the heartbeat switch says: four
+        // lines of eight characters - kind, exception code and thread; PC; PR; address.
+        dc_crash_watch(now);
+        if (g_dcCrash.kind != 0) {
+            static const char kHex[] = "0123456789ABCDEF";
+            char line[4][9];
+            memset(line, 0, sizeof(line));
+            line[0][0] = g_dcCrash.kind == 1 ? 'C' : 'H';
+            line[0][1] = kHex[(g_dcCrash.code >> 8) & 15];
+            line[0][2] = kHex[(g_dcCrash.code >> 4) & 15];
+            line[0][3] = kHex[g_dcCrash.code & 15];
+            line[0][4] = ' ';
+            for (int i = 0; i < 3; i++) {
+                char ch = g_dcCrash.thread[i];
+                if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+                line[0][5 + i] = ch ? ch : ' ';
+            }
+            const uint32_t vals[3] = { g_dcCrash.pc, g_dcCrash.pr, g_dcCrash.addr };
+            for (int r = 0; r < 3; r++)
+                for (int d = 0; d < 8; d++) line[1 + r][d] = kHex[(vals[r] >> (28 - d * 4)) & 15];
+            memset(s_lcd, 0, sizeof(s_lcd));
+            for (int r = 0; r < 4; r++) Text(r * 8, line[r]);
+            Send(dev);
+            continue;
+        }
 
         memset(s_lcd, 0, sizeof(s_lcd));
         if (!g_dcSet.vmuBeat) {
