@@ -1193,6 +1193,7 @@ static void DoorAnimLoop(void)
         if (((g_PlayerPadHeld & 0xC0) != 0) && (g_doorFrameCount > 10) && dc_door_skip_allowed()) {
             g_SpriteAsyncFlag = 1;
             g_doorState = 0;
+            dbg_printf("[LOAD] door skipped at %lu ms\n", (unsigned long)plat_time_ms());
         }
 
         Task_sleep(1);
@@ -1207,6 +1208,7 @@ static void DoorAnimLoop(void)
         g_doorFrameCount++;
     }
 
+    dbg_printf("[LOAD] door over at %lu ms\n", (unsigned long)plat_time_ms());
     // Port-added. On the Dreamcast the destination room can still be loading when the
     // door has finished (or was skipped): its reads run alongside this task (LOAD DURING
     // DOORS, kos_fs_iso9660.c). The teardown after this loop marks the game active again
@@ -1566,6 +1568,7 @@ void room_transition_load(void)
     }
 
     g_dcRoomLoadInFlight = 0;
+    dbg_printf("[LOAD] loader through at %lu ms\n", (unsigned long)plat_time_ms());
 
     g_AttractModeIdleTimer = 1;
     // Waits for the door-animation task to clear bit 0x4000000. That task is not
