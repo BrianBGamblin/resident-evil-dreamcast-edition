@@ -1,10 +1,12 @@
 // rumble.cpp - the vibration pack (Jump Pack).
 //
-// The PlayStation Dual Shock version of the game shakes the pad; the PC game this port
-// comes from has no such thing, so the two moments are found here: a shot fired (a hook
-// in PlayerAnimations.cpp, where the ammunition is counted down) and the player hurt (the
-// health figure dropping from one game frame to the next). One pack, in any slot of the
-// first controller. Dreamcast Options, VIBRATION.
+// Three sources. The Dual Shock version's room scripts carry a vibration command (SCD
+// opcode 0x51, CmdFunctions.cpp) for its cutscenes: strength, length and a delay, several
+// in a row for a shake that dies away. The PC game this port comes from has no vibration
+// in play, so two moments are found here: a shot fired (a hook in PlayerAnimations.cpp,
+// where the ammunition is counted down) and the player hurt (the health figure dropping
+// from one game frame to the next). One pack, in any slot of the first controller.
+// Dreamcast Options, VIBRATION.
 #include <kos.h>
 #include <dc/maple.h>
 #include <dc/maple/purupuru.h>
@@ -14,34 +16,43 @@
 
 namespace {
 
-uint64_t s_stopAtMs = 0;        // 0 = the pack is at rest
-bool s_stopOwed = false;
+// Shakes asked for and not yet over. The pack runs at the strongest one that is due.
+struct Shake { uint64_t fromMs, untilMs; unsigned power; };
+Shake s_shakes[8];
+unsigned s_sent = 0;            // the strength the pack was last told (0 = at rest)
 short s_lastHealth = -1;
 
 void Send(unsigned power)
 {
     maple_device_t* dev = maple_enum_type(0, MAPLE_FUNC_PURUPURU);
-    if (dev == NULL) { s_stopOwed = false; return; }
+    if (dev == NULL) { s_sent = power; return; }
     purupuru_effect_t e;
     e.raw = 0;
     e.motor = 1;
     if (power != 0) {
-        e.cont = true;          // runs until the stop below (the pack gives up by itself after a few seconds)
+        e.cont = true;          // runs until told otherwise (the pack gives up by itself after a few seconds)
         e.fpow = power;         // 1..7
         e.freq = 26;
     }
     // the pack shares the controller's cable with the memory card: a busy frame is not an
-    // error, the stop is simply tried again next frame
-    if (purupuru_rumble(dev, &e) == MAPLE_EOK) s_stopOwed = (power != 0);
+    // error, the same strength is simply sent again on the next pass
+    if (purupuru_rumble(dev, &e) == MAPLE_EOK) s_sent = power;
 }
 
-void Shake(unsigned power, unsigned ms)
+void Add(unsigned power, unsigned delayMs, unsigned ms)
 {
-    if (!g_dcSet.rumble) return;
+    if (!g_dcSet.rumble || power == 0 || ms == 0) return;
     if ((g_main_state_flags2 & MSF2_ATTRACT_DEMO) != 0) return;     // nobody is holding the pad
-    const uint64_t until = timer_ms_gettime64() + ms;
-    if (until > s_stopAtMs) s_stopAtMs = until;
-    Send(power);
+    if (power > 7) power = 7;
+    const uint64_t now = timer_ms_gettime64();
+    Shake* slot = &s_shakes[0];
+    for (Shake& s : s_shakes) {
+        if (s.untilMs <= now) { slot = &s; break; }
+        if (s.untilMs < slot->untilMs) slot = &s;      // all in use: the one ending soonest gives way
+    }
+    slot->fromMs = now + delayMs;
+    slot->untilMs = slot->fromMs + ms;
+    slot->power = power;
 }
 
 }  // namespace
@@ -50,28 +61,39 @@ void Shake(unsigned power, unsigned ms)
 // first entry is the handgun, a short light kick; everything above it kicks hard.
 void dc_rumble_fire(int weaponIdx)
 {
-    if (weaponIdx <= 0) Shake(3, 90);
-    else Shake(7, 200);
+    if (weaponIdx <= 0) Add(3, 0, 90);
+    else Add(7, 0, 200);
 }
 
-// Once a game frame (GameLoop.cpp) and once a pass of the main loop: the hurt check and
-// the stop.
+// The script command: strength 0..255 as the Dual Shock takes it, length and delay in
+// game frames (30 a second).
+void dc_rumble_script(int strength, int frames, int delayFrames)
+{
+    if (strength <= 0 || frames <= 0) return;
+    if (frames > 150) frames = 150;
+    if (delayFrames < 0) delayFrames = 0;
+    Add((unsigned)(1 + strength * 6 / 255), (unsigned)delayFrames * 33u, (unsigned)frames * 33u);
+}
+
+// Once a game frame (GameLoop.cpp): the hurt check.
 void dc_rumble_game_frame(void)
 {
     const short health = g_playerEntity.health;
     // three points or more: a bite or a blow, not poison ticking away
     if (s_lastHealth >= 0 && health + 3 <= s_lastHealth) {
         const int lost = s_lastHealth - health;
-        Shake(lost >= 12 ? 7 : 5, lost >= 12 ? 350 : 220);
+        Add(lost >= 12 ? 7 : 5, 0, lost >= 12 ? 350 : 220);
     }
     s_lastHealth = health;
 }
 
+// Once a pass of the main loop: tell the pack when the strength due has changed.
 void dc_rumble_tick(void)
 {
-    if (s_stopAtMs != 0 && timer_ms_gettime64() >= s_stopAtMs) {
-        s_stopAtMs = 0;
-        s_stopOwed = true;
+    const uint64_t now = timer_ms_gettime64();
+    unsigned due = 0;
+    for (const Shake& s : s_shakes) {
+        if (s.fromMs <= now && now < s.untilMs && s.power > due) due = s.power;
     }
-    if (s_stopOwed && s_stopAtMs == 0) Send(0);     // stays owed while the cable is busy
+    if (due != s_sent) Send(due);
 }

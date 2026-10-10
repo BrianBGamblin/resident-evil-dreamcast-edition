@@ -2475,8 +2475,49 @@ int cmd_effect_flags_modify(void)
 // Store the operand's low bit in g_bCostumeVariant, which LoadEntityEMD reads
 // to pick the alternate character model.
 // ============================================================================
+// ----------------------------------------------------------------------------
+// The Dual Shock version's vibration commands. Its room scripts (the Director's Cut
+// overlay) use opcodes 0x4F, 0x50 and 0x51 for the pad's motors, in about forty rooms:
+//   4F 00 nn 00 dd 00         a stock shake, nn = 2..5, after dd frames
+//   50 ss ff 00 dd 00         strength ss for ff frames, after dd frames
+//   51 00 aa bb ff 00 dd 00   strengths aa and bb for ff frames, after dd frames
+// The PC executable has no such commands: its 0x4F and 0x50 are the two-byte costume
+// pair below and 0x51 is past the end of its table. Read with the PC meanings, a 4F
+// set the costume bit and then ran its own operands as commands (nn = 5 is cmd_bit_op
+// on flag 0), a 50 ended its block, and a 51 aborted the stream. In Director's Cut
+// mode the three are taken for what they are; the base game's scripts keep the PC
+// meanings, which is all they ever use.
+// ----------------------------------------------------------------------------
+#ifdef RE1_DREAMCAST
+void dc_rumble_script(int strength, int frames, int delayFrames);   // platform/dreamcast/rumble.cpp
+#else
+static void dc_rumble_script(int, int, int) {}
+#endif
+
+static int cmd_ds_vibration(int length)
+{
+    const unsigned char* op = (const unsigned char*)g_ScdOpcodes;
+    if (op[0] == 0x4F) {
+        static const unsigned char kStock[6][2] = { {0, 0}, {0, 0}, {90, 6}, {130, 8}, {170, 10}, {220, 14} };
+        const int n = op[2] < 6 ? op[2] : 5;
+        dc_rumble_script(kStock[n][0], kStock[n][1], op[4] | (op[5] << 8));
+    } else if (op[0] == 0x50) {
+        dc_rumble_script(op[1], op[2] | (op[3] << 8), op[4] | (op[5] << 8));
+    } else {
+        dc_rumble_script(op[2] > op[3] ? op[2] : op[3], op[4] | (op[5] << 8), op[6] | (op[7] << 8));
+    }
+    g_ScdOpcodes += length;
+    return 1;
+}
+
+int cmd_ds_vibration_51(void)
+{
+    return cmd_ds_vibration(8);
+}
+
 int cmd_costume_variant_set(void)
 {
+    if (g_bDcMode) return cmd_ds_vibration(6);
     extern void FUN_0040c560(int param);
     FUN_0040c560(scd_read_u16(0) >> 8);
     g_ScdOpcodes += 2;
@@ -2491,6 +2532,7 @@ int cmd_costume_variant_set(void)
 // ============================================================================
 int cmd_costume_variant_test(void)
 {
+    if (g_bDcMode) return cmd_ds_vibration(6);
     g_ScdOpcodes += 2;
     return (int)g_bCostumeVariant;
 }
@@ -2583,7 +2625,8 @@ void* script_command_funcs_table[256] = {
     /* 0x4E */ (void*)cmd_effect_flags_modify,    // 0x00431910
     /* 0x4F */ (void*)cmd_costume_variant_set,    // 0x004622b0
     /* 0x50 */ (void*)cmd_costume_variant_test,   // 0x004622e0
-    // Opcodes 0x51-0xFF: left nullptr. scd_dispatch reports and aborts on a NULL
+    /* 0x51 */ (void*)cmd_ds_vibration_51,        // Dual Shock version only (see cmd_ds_vibration)
+    // Opcodes 0x52-0xFF: left nullptr. scd_dispatch reports and aborts on a NULL
     // rather than calling through, because a bad opcode means the stream itself
     // desynced. The original table has no padding and no bound.
     // (entries 0x51-0xF5 may be accessed; 0xF6-0xFF are handled by room_events_check)
