@@ -56,7 +56,7 @@ $portB = if ($Pads -ge 2) { 0 } else { 5 }; $portC = if ($Pads -ge 3) { 0 } else
 $cfg = ($cfg -replace "(?m)^device2 = \d+", "device2 = $portB") -replace "(?m)^device3 = \d+", "device3 = $portC"
 [IO.File]::WriteAllText("$fc\emu.cfg", ($cfg -replace "Dreamcast\.Cable = \d+", "Dreamcast.Cable = $Cable"))
 Remove-Item "$fc\serial.log" -ErrorAction SilentlyContinue
-if (-not $KeepVmu) { Remove-Item "$fc\data\vmu_save_*.bin" -ErrorAction SilentlyContinue }
+if (-not $KeepVmu) { Remove-Item "$fc\data\*vmu_save_*.bin" -ErrorAction SilentlyContinue }
 $p = Start-Process "$fc\flycast_re1.exe" -ArgumentList "`"$Disc`"" -WorkingDirectory $fc -PassThru `
     -RedirectStandardOutput "$out\$Tag.stdout.log" -RedirectStandardError "$out\$Tag.stderr.log"
 $t0 = Get-Date
