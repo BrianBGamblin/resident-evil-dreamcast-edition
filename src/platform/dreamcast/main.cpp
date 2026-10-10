@@ -39,6 +39,8 @@ extern "C" int dc_cdlog_live;
 extern "C" int dc_sim_slow_drive;
 extern "C" unsigned dc_index_entries(void);
 
+void audio_trace_flush(void);   // audio.cpp
+
 static void* game_main(void*)
 {
     crashlog_install();
@@ -82,6 +84,7 @@ static void* game_main(void*)
 
     for (;;) {
         plat_input_poll();
+        audio_trace_flush();
         if (g_bQuitFlag) break;
 
         // Dreamcast Options (or a speed report) owns the frame: the game waits.

@@ -161,6 +161,9 @@ void MixBank(Bank& b, int32_t* out, int frames)
 }
 
 // The AICA stream asks for `bytes` of interleaved stereo S16.
+char s_traceLine[160];
+volatile bool s_traceReady = false;
+
 void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
 {
     const uint64_t mixStart = timer_us_gettime64();
@@ -212,7 +215,10 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
             if (s_banks[i].active && s_banks[i].playing) p += sprintf(p, " %d", i);
         }
         if (s_lateWindows > 0) p += sprintf(p, " (%lu late disc windows so far)", (unsigned long)s_lateWindows);
-        if (s_peak > 0) printf("%s\n", line);
+        // Handed to the game's thread to print (audio_trace_flush). A printf from this
+        // thread while the game's thread was inside one left stdout dead for the rest of
+        // the run: sweeps 2 and 3 lost their logs that way, each time on an [AUDIO] line.
+        if (s_peak > 0 && !s_traceReady) { strcpy(s_traceLine, line); s_traceReady = true; }
         s_peak = 0;
         s_framesSeen = 0;
     }
@@ -334,6 +340,14 @@ bool ParseWav(file_t fd, Bank& b, uint32_t* dataBytes)
 }
 
 }  // namespace
+
+// The sound thread's trace line, printed from the game's thread (main.cpp, once a pass).
+void audio_trace_flush(void)
+{
+    if (!s_traceReady) return;
+    printf("%s\n", s_traceLine);
+    s_traceReady = false;
+}
 
 // ---------------------------------------------------------------------------
 // DirectSound
