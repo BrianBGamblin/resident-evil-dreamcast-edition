@@ -33,8 +33,9 @@ else
     rm -rf $R/DC $R/.dc.stamp
 fi
 # The movies, converted by dc/make_movies.py (run it once; ../movies_out). They keep their .avi
-# names. NOMOVIES=1 leaves them off (a smaller, faster test disc).
-M=../movies_out
+# names. NOMOVIES=1 leaves them off (a smaller, faster test disc). MOVIES=<folder> picks another
+# converted set (go.ps1 -Movies ../movies_smooth).
+M=${MOVIES:-../movies_out}
 if [ -z "$NOMOVIES" ] && [ -d $M ]; then
     if [ "$(cat $R/.movies.stamp 2>/dev/null)" != "$(stamp "$M")" ]; then
         rm -rf $R/USA/Movie && mkdir -p $R/USA/Movie && cp $M/*.avi $R/USA/Movie/
