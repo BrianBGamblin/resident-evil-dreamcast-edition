@@ -5,10 +5,12 @@
 #   It needs no keyboard focus on the emulator. No -Keys = no script on the disc.
 # -DirCut puts the Director's Cut overlay on the disc.
 # -Prof builds in the sampling profiler; read the result with dc\prof_report.ps1.
-param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut, [switch]$Prof, [switch]$KeepVmu)
+param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut, [switch]$Prof, [switch]$KeepVmu, [switch]$NoMovies, [switch]$Release)
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $discOut = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'disc_out'
-if ($Prof) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Prof }
+# -Release builds without the debug trace (for discs that will be burned).
+if ($Release) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Release }
+elseif ($Prof) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Prof }
 else { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" }
 if ($LASTEXITCODE -ne 0) {
     Get-Content "$here\..\build\dc\build.log" | Where-Object { $_ -match ': (fatal )?error:|undefined reference|multiple definition' } |
@@ -19,6 +21,8 @@ New-Item -ItemType Directory -Force $discOut | Out-Null
 if ($Keys.Count -gt 0) { Set-Content "$discOut\input.txt" $Keys -Encoding ascii }
 elseif (Test-Path "$discOut\input.txt") { [IO.File]::Delete("$discOut\input.txt") }
 if ($DirCut) { $env:DC = '1' } else { $env:DC = '' }
+# -NoMovies leaves the movies off the disc: a smaller disc that reaches the title in about 10 seconds.
+if ($NoMovies) { $env:NOMOVIES = '1' } else { $env:NOMOVIES = '' }
 powershell -NoProfile -ExecutionPolicy Bypass -File "$here\dsdk.ps1" -Script "$here\make_disc.sh" -TimeoutSec 900
 if ($LASTEXITCODE -ne 0) { Get-Content "$here\logs\make_disc.log.err" -Tail 10; exit 1 }
 # -KeepVmu keeps the emulator's memory cards from the previous run (default: blank cards).

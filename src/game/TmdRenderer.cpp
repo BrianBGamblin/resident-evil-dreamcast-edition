@@ -577,18 +577,30 @@ void FlushTmdObjects(void)
                 unlit = false;
 
             // Transform + project + light every vertex
-            // (heap-allocate per object; vertex counts are small)
-            float* sx = (float*)malloc(sizeof(float) * vtxCount * 4);
+            // (scratch arrays kept between objects and frames, grown when a
+            // bigger object turns up: three heap calls per object per frame
+            // were a measurable cost on the Dreamcast)
+            static float* s_scratchF = NULL;
+            static char*  s_scratchC = NULL;
+            static int    s_scratchCap = 0;
+            if (vtxCount > s_scratchCap) {
+                free(s_scratchF); free(s_scratchC);
+                s_scratchCap = vtxCount + 64;
+                s_scratchF = (float*)malloc(sizeof(float) * s_scratchCap * 7);
+                s_scratchC = (char*)malloc(s_scratchCap);
+                if (!s_scratchF || !s_scratchC) {
+                    free(s_scratchF); free(s_scratchC);
+                    s_scratchF = NULL; s_scratchC = NULL; s_scratchCap = 0;
+                    continue;
+                }
+            }
+            float* sx = s_scratchF;
             float* sy = sx + vtxCount;
             float* vzArr = sx + vtxCount * 2;   // view-space Z, for the depth sort
-            float* cr = (float*)malloc(sizeof(float) * vtxCount * 3);
+            float* cr = sx + vtxCount * 4;
             float* cg = cr + vtxCount;
             float* cb = cg + vtxCount;
-            char* clipped = (char*)malloc(vtxCount);
-            if (!sx || !cr || !clipped) {
-                free(sx); free(cr); free(clipped);
-                continue;
-            }
+            char* clipped = s_scratchC;
 
             // First normal (flat-shaded primitives only fill vertex 0)
             float flatN[3] = { vbuf[3], vbuf[4], vbuf[5] };
@@ -770,7 +782,6 @@ void FlushTmdObjects(void)
                 }
             }
 
-            free(sx); free(cr); free(clipped);
         }
 
         // The depth buffer resolves which face wins, so the sort is no longer

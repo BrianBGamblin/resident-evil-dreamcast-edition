@@ -201,7 +201,7 @@ void ReportScreen(void)
     Text(72, 68, COL_DIM, line);
     for (int k = 0; k < REPORT_LINES && s_top[k].count > 0; k++) {
         unsigned tenths = (unsigned)((uint64_t)s_top[k].count * 1000 / (s_samples ? s_samples : 1));
-        snprintf(line, sizeof(line), "%08lX  %2u.%u%%", (unsigned long)s_top[k].addr, tenths / 10, tenths % 10);
+        snprintf(line, sizeof(line), "%08lX  %2u.%u PCT", (unsigned long)s_top[k].addr, tenths / 10, tenths % 10);
         Text(72, 104 + k * 22, COL_TEXT, line);
     }
     Text(72, 430, COL_DIM, "PRESS B TO CLOSE");

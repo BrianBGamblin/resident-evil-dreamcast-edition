@@ -4,7 +4,9 @@
 # All paths in build.ninja are relative to the repo root, so the space in "DC Projects" never
 # reaches the compiler.
 # -Prof builds in the sampling profiler (src/platform/dreamcast/prof.cpp).
-param([switch]$Sweep, [switch]$Clean, [switch]$Prof)
+# -Release leaves the debug trace out: printing to the serial port costs time on a console.
+# Use it for any disc that will be burned.
+param([switch]$Sweep, [switch]$Clean, [switch]$Prof, [switch]$Release)
 $port = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $tc = 'C:/DreamSDK/opt/toolchains/dc'
 $ninja = 'C:\DreamSDK\mingw64\bin\ninja.exe'
@@ -24,7 +26,14 @@ $common = "$arch -O2 -g -w -fno-PIC -fomit-frame-pointer -ffunction-sections -fd
     "-isystem $tc/kos/include -isystem $tc/kos/kernel/arch/dreamcast/include " +
     "-isystem $tc/kos/addons/include -isystem $tc/kos-ports/include"
 
-if ($Prof) { $common += ' -DRE1_DC_PROF -DRE1_DC_CDLOG' }   # CDLOG: print every file open
+# The profiler prints long sample lines; the trace text of a normal build lands in the middle
+# of them and breaks them, so a -Prof build is otherwise silent.
+if ($Prof) { $common = $common.Replace(' -DRE1_DC_TRACE', '') + ' -DRE1_DC_PROF' }
+if ($Release) { $common = $common.Replace(' -DRE1_DC_TRACE', '') }
+
+# The per-frame hot spots (profiler) and the movie decoder are built at -O3.
+$hot = @('src/game/TmdRenderer.cpp', 'src/game/SpriteRenderer.cpp', 'src/game/Rendering.cpp', 'src/marni/MarniDX_PVR.cpp',
+    'src/platform/dreamcast/plm_impl.c', 'src/platform/dreamcast/audio.cpp', 'src/platform/dreamcast/video.cpp')
 
 $n = @()
 $n += "cxx =$tc/sh-elf/bin/sh-elf-g++.exe"
@@ -49,6 +58,7 @@ foreach ($s in $srcs) {
     $o = "$out/obj/" + ($s -replace '^src/', '' -replace '\.(cpp|c|S)$', '.o')
     $rule = if ($s -match '\.cpp$') { 'cxx' } else { 'cc' }
     $n += "build ${o}: $rule $s"
+    if ($hot -contains $s) { $n += "  cflags = $common -O3" }
     $objs += $o
 }
 $n += "build objs: phony $($objs -join ' ')"
