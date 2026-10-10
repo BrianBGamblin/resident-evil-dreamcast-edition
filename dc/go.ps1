@@ -5,11 +5,13 @@
 #   It needs no keyboard focus on the emulator. No -Keys = no script on the disc.
 # -DirCut puts the Director's Cut overlay on the disc.
 # -Prof builds in the sampling profiler; read the result with dc\prof_report.ps1.
-param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut, [switch]$Prof, [switch]$KeepVmu, [switch]$NoMovies, [switch]$Release, [switch]$Interp)
+param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Keys = @(), [switch]$DirCut, [switch]$Prof, [switch]$KeepVmu, [switch]$NoMovies, [switch]$Release, [switch]$Interp, [switch]$SlowDrive, [switch]$CdLog)
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $discOut = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'disc_out'
 # -Release builds without the debug trace (for discs that will be burned).
-if ($Release) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Release }
+if ($CdLog) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -CdLog }
+elseif ($SlowDrive) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -SlowDrive }
+elseif ($Release) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Release }
 elseif ($Prof) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Prof }
 else { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" }
 if ($LASTEXITCODE -ne 0) {

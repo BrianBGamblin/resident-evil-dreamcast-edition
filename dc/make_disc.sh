@@ -53,6 +53,8 @@ PATH=/mingw64/bin:$PATH "$K/utils/makeip/makeip.exe" -f -g "RESIDENT EVIL" -c "C
 # mkisofs has decided where everything goes. The game reads it once and never reads a directory.
 dd if=/dev/zero of=$R/dcindex.bin bs=16 count=$(( $(find $R | wc -l) + 80 )) 2>/dev/null
 echo "$R/dcindex.bin 2000000" > $D/sort.tmp
+# files in the order the game uses them (dc/disc_order.py), so a load is one stretch of the disc
+if [ -f dc/layout_sort.txt ]; then cat dc/layout_sort.txt >> $D/sort.tmp; fi
 "$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -sort $D/sort.tmp -o $D/re1.iso $R
 /mingw64/bin/python dc/disc_index.py $D/re1.iso
 "$BD/cdi4dc.exe" $D/re1.iso $D/re1.cdi > /dev/null

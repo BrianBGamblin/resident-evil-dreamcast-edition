@@ -36,6 +36,7 @@ void prof_start(kthread_t* target);
 
 // Our copy of the KOS disc driver (kos_fs_iso9660.c).
 extern "C" int dc_cdlog_live;
+extern "C" int dc_sim_slow_drive;
 extern "C" unsigned dc_index_entries(void);
 
 static void* game_main(void*)
@@ -44,6 +45,12 @@ static void* game_main(void*)
 
 #ifdef RE1_DC_CDLOG
     dc_cdlog_live = 1;   // print every file open
+#endif
+#ifdef RE1_DC_SLOWDRIVE
+    // The emulator's drive answers at once. This makes our disc driver wait
+    // the way a real drive seeks and reads, so slow loads and starved sound
+    // show up before a disc is burned.
+    dc_sim_slow_drive = 1;
 #endif
 
     dc_game_thread = thd_get_current();

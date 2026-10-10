@@ -70,6 +70,9 @@ struct Bank {
 
 Bank s_banks[MAX_BANKS];
 uint32_t s_ramTotal = 0;
+// Times the mixer had to read the disc itself because the read-ahead had not
+// delivered a streamed bank's next window: each one is a gap in the sound.
+uint32_t s_lateWindows = 0;
 
 mutex_t s_lock = MUTEX_INITIALIZER;
 // Held while the sound thread reads a window from the disc outside s_lock, so
@@ -140,7 +143,7 @@ void MixBank(Bank& b, int32_t* out, int frames)
                     b.winStart = b.nextStart;
                     b.winFrames = b.nextFrames;
                     b.nextValid = false;
-                } else if (!LoadWindow(b, b.pos)) {
+                } else if (++s_lateWindows, !LoadWindow(b, b.pos)) {
                     b.playing = false; b.status = 0; return;
                 }
             }
@@ -208,6 +211,7 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
         for (int i = 1; i < MAX_BANKS && p < line + 140; ++i) {
             if (s_banks[i].active && s_banks[i].playing) p += sprintf(p, " %d", i);
         }
+        if (s_lateWindows > 0) p += sprintf(p, " (%lu late disc windows so far)", (unsigned long)s_lateWindows);
         if (s_peak > 0) printf("%s\n", line);
         s_peak = 0;
         s_framesSeen = 0;

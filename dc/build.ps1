@@ -6,7 +6,7 @@
 # -Prof builds in the sampling profiler (src/platform/dreamcast/prof.cpp).
 # -Release leaves the debug trace out: printing to the serial port costs time on a console.
 # Use it for any disc that will be burned.
-param([switch]$Sweep, [switch]$Clean, [switch]$Prof, [switch]$Release)
+param([switch]$Sweep, [switch]$Clean, [switch]$Prof, [switch]$Release, [switch]$SlowDrive, [switch]$CdLog)
 $port = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $tc = 'C:/DreamSDK/opt/toolchains/dc'
 $ninja = 'C:\DreamSDK\mingw64\bin\ninja.exe'
@@ -30,6 +30,10 @@ $common = "$arch -O2 -g -w -fno-PIC -fomit-frame-pointer -ffunction-sections -fd
 # of them and breaks them, so a -Prof build is otherwise silent.
 if ($Prof) { $common = $common.Replace(' -DRE1_DC_TRACE', '') + ' -DRE1_DC_PROF' }
 if ($Release) { $common = $common.Replace(' -DRE1_DC_TRACE', '') }
+# -SlowDrive makes the disc driver wait like a real drive (the emulator's answers at once).
+if ($SlowDrive) { $common += ' -DRE1_DC_SLOWDRIVE' }
+# -CdLog prints every file open (an OPEN line), for dc\disc_order.py.
+if ($CdLog) { $common += ' -DRE1_DC_CDLOG' }
 
 # The per-frame hot spots (profiler) and the movie decoder are built at -O3.
 $hot = @('src/game/TmdRenderer.cpp', 'src/game/SpriteRenderer.cpp', 'src/game/Rendering.cpp', 'src/marni/MarniDX_PVR.cpp',
