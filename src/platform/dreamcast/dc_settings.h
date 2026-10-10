@@ -50,6 +50,7 @@ void dcopt_apply(void);
 // renderer's call at the end of a frame.
 void dc_notice(const char* line1, const char* line2);
 void dc_notice_draw(void);
+void dc_meter_text(const char* line);
 
 // Picture position and size: map a point of the 640x480 picture to the screen.
 static inline void dc_picture_xform(float* x, float* y)

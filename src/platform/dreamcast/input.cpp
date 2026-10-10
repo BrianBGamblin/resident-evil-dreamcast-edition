@@ -93,6 +93,10 @@ static DWORD ScriptMask(void)
                 }
                 {
                     float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f METER %d", &at, &value) == 2) {        // PERFORMANCE METER, from the start
+                        g_dcSet.meter = (int8_t)(value != 0);
+                        continue;
+                    }
                     if (sscanf(line, "%f MUZZLE %d", &at, &value) == 2) {       // MUZZLE FLASH LIGHT, from the start
                         g_dcSet.muzzle = (int8_t)value;        // 2: a second-long flash, to photograph
                         continue;

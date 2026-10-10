@@ -286,6 +286,13 @@ void dc_notice(const char* line1, const char* line2)
     s_noticeUntilMs = (uint32_t)timer_ms_gettime64() + 7000;
 }
 
+// The performance meter's line of figures, under its bars (MarniDX_PVR.cpp).
+void dc_meter_text(const char* line)
+{
+    Marni_DX()->DrawRect(0, 46, 640, 20, 0xFF000000u);
+    Text(8, 48, 0xFFFFFFFFu, line);
+}
+
 void dc_notice_draw(void)
 {
     if (s_noticeUntilMs == 0) return;

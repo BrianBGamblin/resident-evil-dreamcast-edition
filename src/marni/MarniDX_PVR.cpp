@@ -637,6 +637,25 @@ static void DrawMeter(MarniDX* dx)
         if (len > 0) dx->DrawRect(0, 26 + r * 7, len, 5, rows[r].color);
     }
     for (int t = 1; t <= 3; t++) dx->DrawRect(t * 67 - 1, 24, 1, 22, 0xFFFFFFFFu);
+
+    // The same in figures, averaged over half a second so a camera can read them:
+    // pictures a second, the game's work a frame, and the slowest frame of the stretch.
+    static uint32_t sumFrame = 0, sumWork = 0, worst = 0, count = 0;
+    static char line[40] = "";
+    if (frame != 0 && frame < 1000000) {
+        sumFrame += frame; sumWork += work; count++;
+        if (frame > worst) worst = frame;
+    }
+    if (sumFrame >= 500000 && count > 0) {
+        const uint32_t fps10 = (uint32_t)((uint64_t)count * 10000000u / sumFrame);
+        const uint32_t work10 = sumWork / count / 100, worst10 = worst / 100;
+        snprintf(line, sizeof(line), "FPS %lu.%lu  WORK %lu.%lu  WORST %lu.%lu",
+                 (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10),
+                 (unsigned long)(work10 / 10), (unsigned long)(work10 % 10),
+                 (unsigned long)(worst10 / 10), (unsigned long)(worst10 % 10));
+        sumFrame = sumWork = worst = count = 0;
+    }
+    if (line[0] != 0) dc_meter_text(line);
 }
 
 void MarniDX::Present()
