@@ -13,8 +13,10 @@ A=../assets
 R=../cd_root
 D=../disc_out
 mkdir -p $R $D
-sh-elf-objcopy -R .stack -O binary build/dc/re1.elf $D/re1.bin
-"$BD/scramble.exe" $D/re1.bin $R/1ST_READ.BIN
+# DISCNAME=<name> writes disc_out/<name>.cdi (default re1), so a second emulator can run its own disc
+N=${DISCNAME:-re1}
+sh-elf-objcopy -R .stack -O binary build/dc/re1.elf $D/$N.bin
+"$BD/scramble.exe" $D/$N.bin $R/1ST_READ.BIN
 # only copy a data tree when its source changed
 stamp() { echo "$1 $(du -s "$1" | cut -f1)"; }
 if [ "$(cat $R/.usa.stamp 2>/dev/null)" != "$(stamp "$A/USA")" ]; then
@@ -56,9 +58,9 @@ dd if=/dev/zero of=$R/dcindex.bin bs=16 count=$(( $(find $R | wc -l) + 80 )) 2>/
 echo "$R/dcindex.bin 2000000" > $D/sort.tmp
 # files in the order the game uses them (dc/disc_order.py), so a load is one stretch of the disc
 if [ -f dc/layout_sort.txt ]; then cat dc/layout_sort.txt >> $D/sort.tmp; fi
-"$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -sort $D/sort.tmp -o $D/re1.iso $R
-/mingw64/bin/python dc/disc_index.py $D/re1.iso
-"$BD/cdi4dc.exe" $D/re1.iso $D/re1.cdi > /dev/null
-echo "DISC SECTORS $(( $(stat -c %s $D/re1.iso) / 2048 )) of about 348300 usable"
-rm -f $D/re1.iso
+"$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -sort $D/sort.tmp -o $D/$N.iso $R
+/mingw64/bin/python dc/disc_index.py $D/$N.iso
+"$BD/cdi4dc.exe" $D/$N.iso $D/$N.cdi > /dev/null
+echo "DISC SECTORS $(( $(stat -c %s $D/$N.iso) / 2048 )) of about 348300 usable"
+rm -f $D/$N.iso
 du -sh $R; ls -la $D

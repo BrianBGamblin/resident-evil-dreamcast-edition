@@ -38,8 +38,14 @@ CUT_SCORE = 0.15        # scene score of a hard cut (ed1's cuts score 0.16-0.36,
 CUT_DIFF = 40           # of 255
 FF = shutil.which('ffmpeg') or os.path.expanduser(r'~\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe')
 FP = shutil.which('ffprobe') or os.path.expanduser(r'~\AppData\Local\Microsoft\WinGet\Links\ffprobe.exe')
-VENC = ['-an', '-c:v', 'mpeg1video', '-b:v', '900k', '-maxrate', '1400k', '-bufsize', '1200k',
-        '-bf', '0', '-g', '15', '-r', '24', '-f', 'mpeg1video']
+# The rates are against the stream's nominal 24 fps: at the real 15 fps, 700k is about 440 kbit/s.
+# Measured on dme (the heaviest for the decoder): against 900k this decodes 12% faster for 0.002
+# of SSIM, with the encoder's slower, better block decisions making up most of the difference.
+# A group of 6 pictures (0.4 s) costs nothing measurable over 15 and gives the player a place to
+# rejoin every 0.4 s when a console's decoder falls behind (video.cpp, s_skipToGroup).
+VENC = ['-an', '-c:v', 'mpeg1video', '-b:v', '700k', '-maxrate', '1000k', '-bufsize', '900k',
+        '-mbd', 'rd', '-trellis', '2', '-cmp', '2', '-subcmp', '2',
+        '-bf', '0', '-g', '6', '-r', '24', '-f', 'mpeg1video']
 
 
 def pictures(es):

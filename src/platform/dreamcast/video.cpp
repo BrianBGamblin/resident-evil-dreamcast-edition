@@ -58,7 +58,7 @@ struct Movie {
     // how the decoder keeps up (printed when the movie closes)
     uint32_t      decodeUs = 0, decoded = 0;   // pl_mpeg, per picture
     uint32_t      showUs = 0, showed = 0;      // colour conversion + texture upload
-    uint32_t      doubles = 0;                 // ticks that had to decode two pictures
+    uint32_t      doubles = 0;                 // pictures that came out more than one picture late
     uint32_t      dropped = 0;                 // pictures passed over to get back in step
 };
 
@@ -224,7 +224,7 @@ void CloseMovie(void)
     if (m.decoded > 0) {
         const unsigned long each = (unsigned long)(m.decodeUs / m.decoded);
         const unsigned long show = (unsigned long)(m.showed ? m.showUs / m.showed : 0);
-        printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu catch-up ticks; %lu dropped\n",
+        printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu late; %lu dropped\n",
                (unsigned long)m.decoded, each, (unsigned long)m.showed, show, (unsigned long)m.doubles, (unsigned long)m.dropped);
         // With the performance meter on, the same on screen: a console has no log.
         if (g_dcSet.meter) {
@@ -351,11 +351,15 @@ void plat_video_tick(void)
     if (m.fd == FILEHND_INVALID) return;
 
     if (m.active) {
-        // The picture due now. Behind by more than one: decode two this tick.
+        // The picture due now. One picture a tick at most, and every decoded picture is
+        // shown: ticks come two to four times as often as pictures, so a fast decoder
+        // catches up by itself. (Decoding two a tick to catch up, as this did, showed only
+        // every second picture exactly when the decoder was the slow part: 7 pictures a
+        // second in the slowed-decoder test where this shows 13.)
         uint32_t due = m.startPicture +
                        (uint32_t)((uint64_t)(plat_time_ms() - m.startMs) * m.fps1000 / 1000000);
         plm_frame_t* frame = NULL;
-        for (int n = 0; n < 2 && m.shown <= due && m.shown < m.endPicture; n++) {
+        for (int n = 0; n < 1 && m.shown <= due && m.shown < m.endPicture; n++) {
             // more than a third of a second behind: give up on catching up picture by picture
             if (due > m.shown + m.fps1000 / 3000) s_skipToGroup = true;
             const uint64_t t0 = timer_us_gettime64();
@@ -367,9 +371,9 @@ void plat_video_tick(void)
             }
             m.decodeUs += (uint32_t)(timer_us_gettime64() - t0);
             m.decoded++;
-            if (n == 1) m.doubles++;
             frame = f;
             m.shown++;
+            if (m.shown + 1 < due) m.doubles++;     // still more than a picture behind after this one
         }
         if (frame != NULL) {
             const uint64_t t0 = timer_us_gettime64();
