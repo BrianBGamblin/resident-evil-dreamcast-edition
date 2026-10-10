@@ -37,6 +37,7 @@ void plat_audio_movie_reset(void);
 // Test only: extra milliseconds burned on every picture decoded, to see how the
 // player behaves on a decoder too slow for the movie (input script, SLOWMOVIE).
 int dc_sim_slow_movie_ms = 0;
+extern "C" unsigned dc_sim_seeks;     // kos_fs_iso9660.c: seeks the slow-drive test has counted
 
 namespace {
 
@@ -60,6 +61,7 @@ struct Movie {
     uint32_t      showUs = 0, showed = 0;      // colour conversion + texture upload
     uint32_t      doubles = 0;                 // pictures that came out more than one picture late
     uint32_t      dropped = 0;                 // pictures passed over to get back in step
+    bool          clockStarted = false;        // startMs is set once the first record is in (see the tick)
 };
 
 Movie s_movie;
@@ -119,6 +121,36 @@ void ToRgb565(plm_frame_t* f, uint16_t* out)
     }
 }
 
+// The movie file is read in whole 32 KB pieces, one after another, and the records
+// are taken out of memory. Asking the file system for a record's 8-byte sizes, then
+// its picture, then its sound made it fetch the same disc sector again whenever a
+// piece ended inside one, and to a drive that is a step backwards: a seek of a tenth
+// of a second or more. In the slow-drive test that alone cost 16 pictures a movie.
+#define IO_BYTES (32 * 1024)
+uint8_t* s_io = NULL;
+uint32_t s_ioPos = 0, s_ioLen = 0;
+
+void IoReset(void) { s_ioPos = s_ioLen = 0; }
+
+bool IoRead(void* dst, uint32_t n)
+{
+    uint8_t* out = (uint8_t*)dst;
+    while (n > 0) {
+        if (s_ioPos >= s_ioLen) {
+            if (s_io == NULL) s_io = (uint8_t*)memalign(32, IO_BYTES);
+            if (s_io == NULL) return false;
+            ssize_t got = fs_read(s_movie.fd, s_io, IO_BYTES);
+            if (got <= 0) return false;
+            s_ioLen = (uint32_t)got;
+            s_ioPos = 0;
+        }
+        uint32_t take = s_ioLen - s_ioPos;
+        if (take > n) take = n;
+        memcpy(out, s_io + s_ioPos, take);
+        s_ioPos += take; out += take; n -= take;
+    }
+    return true;
+}
 // Read the next picture record: its MPEG-1 bytes into s_record, its sound to
 // the mixer (unless `silent`). Returns the video byte count, 0 at the end.
 uint32_t ReadRecord(bool silent)
@@ -127,7 +159,7 @@ uint32_t ReadRecord(bool silent)
     if (m.nextRecord >= m.pictures) return 0;
 
     uint32_t sizes[2];
-    if (fs_read(m.fd, sizes, 8) != 8) return 0;
+    if (!IoRead(sizes, 8)) return 0;
     uint32_t videoBytes = sizes[0], audioBytes = sizes[1];
     if (videoBytes > s_recordCap) {
         free(s_record);
@@ -135,11 +167,11 @@ uint32_t ReadRecord(bool silent)
         s_record = (uint8_t*)malloc(s_recordCap);
         if (s_record == NULL) { s_recordCap = 0; return 0; }
     }
-    if (fs_read(m.fd, s_record, videoBytes) != (ssize_t)videoBytes) return 0;
+    if (!IoRead(s_record, videoBytes)) return 0;
 
     while (audioBytes > 0) {
         uint32_t n = audioBytes < PCM_MAX ? audioBytes : PCM_MAX;
-        if (fs_read(m.fd, s_pcm, n) != (ssize_t)n) return 0;
+        if (!IoRead(s_pcm, n)) return 0;
         if (!silent) plat_audio_movie_write(s_pcm, (int)(n / (2 * m.channels)), (int)m.channels);
         audioBytes -= n;
     }
@@ -271,8 +303,8 @@ void CloseMovie(void)
     if (m.decoded > 0) {
         const unsigned long each = (unsigned long)(m.decodeUs / m.decoded);
         const unsigned long show = (unsigned long)(m.showed ? m.showUs / m.showed : 0);
-        printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu late; %lu dropped\n",
-               (unsigned long)m.decoded, each, (unsigned long)m.showed, show, (unsigned long)m.doubles, (unsigned long)m.dropped);
+        printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu late; %lu dropped; %u drive seeks so far\n",
+               (unsigned long)m.decoded, each, (unsigned long)m.showed, show, (unsigned long)m.doubles, (unsigned long)m.dropped, dc_sim_seeks);
         // With the performance meter on, the same on screen: a console has no log.
         if (g_dcSet.meter) {
             char a[40], b[40];
@@ -284,6 +316,7 @@ void CloseMovie(void)
     }
     s_skipToGroup = false;
     QueueClear();
+    IoReset();
     if (m.decoder != NULL) plm_video_destroy(m.decoder);
     if (m.fd != FILEHND_INVALID) fs_close(m.fd);
     m = Movie();
@@ -315,6 +348,7 @@ void StartSegment(uint32_t from, uint32_t to)
     m.startPicture = m.shown;
     m.endPicture = to < m.pictures ? to : m.pictures;
     m.startMs = plat_time_ms();
+    m.clockStarted = false;
     m.active = true;
     m.endEvent = false;
 }
@@ -347,7 +381,8 @@ BOOL plat_video_open_and_play(const char* path, int playToMs)
     if (m.fd == FILEHND_INVALID) return FALSE;
 
     uint32_t hdr[5];
-    if (fs_read(m.fd, hdr, 20) != 20 || hdr[0] != 0x31564447 || hdr[1] == 0) {   // 'GDV1'
+    IoReset();
+    if (!IoRead(hdr, 20) || hdr[0] != 0x31564447 || hdr[1] == 0) {   // 'GDV1'
         printf("[VIDEO] not a GDV movie: %s\n", path);
         CloseMovie();
         return FALSE;
@@ -401,6 +436,15 @@ void plat_video_tick(void)
     if (m.fd == FILEHND_INVALID) return;
 
     if (m.active) {
+        // The segment's clock starts when its first record has been read, not when it was
+        // asked for: on a real drive the seek to the movie takes up to a second, and with
+        // the clock already running the player found itself a second behind before the
+        // first picture and threw that second away (16 pictures, in the slow-drive test).
+        if (!m.clockStarted) {
+            if (s_queueCount == 0) QueueRead();
+            m.startMs = plat_time_ms();
+            m.clockStarted = true;
+        }
         // The picture due now. One picture a tick at most, and every decoded picture is
         // shown: ticks come two to four times as often as pictures, so a fast decoder
         // catches up by itself. (Decoding two a tick to catch up, as this did, showed only
