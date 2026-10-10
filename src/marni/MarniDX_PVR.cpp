@@ -37,8 +37,14 @@
 #define Z_STEP       (1.0f / 8192.0f)   // between two consecutive 2D draws
 #define Z_BAND       0.5f               // depth range shared by a run of 3D draws
 
+// Lists, in the order the PVR takes them. Fully opaque draws go to the opaque
+// list and draws whose only transparency is a 1-bit texture key go to the
+// punch-through list: both are resolved by depth alone, far cheaper for the
+// hardware than the translucent list, which blends every layer of every pixel.
 #define LIST_OP 0
-#define LIST_TR 1
+#define LIST_PT 1
+#define LIST_TR 2
+#define LIST_COUNT 3
 #define PENDING_FREE_MAX 256
 
 // ---------------------------------------------------------------------------
@@ -89,7 +95,7 @@ struct MarniDX::Impl {
         int fmt = 0;               // PVR_TXRFMT_*
     } slots[MARNI_MAX_TEXTURES];
 
-    DrawList lists[2];
+    DrawList lists[LIST_COUNT];
 
     float curZ = Z_START;
     float bandBase = Z_START;
@@ -113,8 +119,7 @@ struct MarniDX::Impl {
     }
 
     void ResetFrame() {
-        lists[LIST_OP].Reset();
-        lists[LIST_TR].Reset();
+        for (int i = 0; i < LIST_COUNT; ++i) lists[i].Reset();
         curZ = Z_START;
         bandBase = Z_START;
         inBand = false;
@@ -157,7 +162,8 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     int filter = (sampler == MARNI_SAMPLER_POINT) ? PVR_FILTER_NEAREST : PVR_FILTER_BILINEAR;
 
     pvr_poly_cxt_t cxt;
-    pvr_poly_cxt_txr(&cxt, (list == LIST_OP) ? PVR_LIST_OP_POLY : PVR_LIST_TR_POLY,
+    static const pvr_list_t kPvrList[LIST_COUNT] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
+    pvr_poly_cxt_txr(&cxt, kPvrList[list],
                      s.fmt | PVR_TXRFMT_NONTWIDDLED, s.potW, s.potH, s.ptr, filter);
 
     cxt.gen.culling = PVR_CULLING_NONE;
@@ -173,6 +179,12 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
         cxt.txr.alpha = PVR_TXRALPHA_DISABLE;
         cxt.blend.src = PVR_BLEND_ONE;
         cxt.blend.dst = PVR_BLEND_ZERO;
+    } else if (list == LIST_PT) {
+        // texel alpha is tested against the punch-through reference, not blended
+        cxt.gen.alpha = PVR_ALPHA_ENABLE;
+        cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
+        cxt.blend.src = PVR_BLEND_SRCALPHA;
+        cxt.blend.dst = PVR_BLEND_INVSRCALPHA;
     } else {
         cxt.gen.alpha = PVR_ALPHA_ENABLE;
         cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
@@ -222,7 +234,15 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
         p->curZ += Z_STEP;
     }
 
-    int list = (blend == MARNI_BLEND_DISABLE) ? LIST_OP : LIST_TR;
+    // Pick the cheapest list that draws the same picture.
+    int list = LIST_TR;
+    if (blend == MARNI_BLEND_DISABLE) {
+        list = LIST_OP;
+    } else if (blend == MARNI_BLEND_ALPHA && s.fmt != PVR_TXRFMT_ARGB4444 && (!depthTest || depthWrite)) {
+        bool solid = true;
+        for (int i = 0; i < vertexCount && solid; ++i) solid = verts[i * 10 + 9] >= 0.999f;
+        if (solid) list = (s.fmt == PVR_TXRFMT_RGB565) ? LIST_OP : LIST_PT;
+    }
     DrawList* dl = &p->lists[list];
     WriteHeader(p, dl, list, tex, sampler, blend, depthTest, depthWrite);
 
@@ -293,7 +313,7 @@ BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
     // Translucent polygons are drawn in submission order (autosort off): the
     // depth value already carries the order.
     pvr_init_params_t params = {
-        { PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_0 },
+        { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32 },
         512 * 1024,   // vertex buffer
         0,            // DMA
         0,            // FSAA
@@ -306,6 +326,9 @@ BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
     // KOS turns on the vertical blend filter for every TV cable, which blurs
     // the whole picture on a real console. Off.
     PVR_SET(PVR_SCALER_CFG, 0x400);
+    // Punch-through alpha reference: a texel passes at alpha >= 0x80. The
+    // textures on that list are ARGB1555, so alpha is all or nothing.
+    PVR_SET(0x011c, 0x80);
 
     p->width  = SCREEN_W;
     p->height = SCREEN_H;
@@ -412,9 +435,16 @@ void MarniDX::Present()
     }
     pvr_list_finish();
 
+    // KOS takes the lists in this order: opaque, translucent, punch-through.
     pvr_list_begin(PVR_LIST_TR_POLY);
     if (p->lists[LIST_TR].count > 0) {
         pvr_prim(p->lists[LIST_TR].buf, (size_t)p->lists[LIST_TR].count * 32);
+    }
+    pvr_list_finish();
+
+    pvr_list_begin(PVR_LIST_PT_POLY);
+    if (p->lists[LIST_PT].count > 0) {
+        pvr_prim(p->lists[LIST_PT].buf, (size_t)p->lists[LIST_PT].count * 32);
     }
     pvr_list_finish();
 

@@ -95,12 +95,17 @@ void FlushSpriteCommandsRange(unsigned int minDepth, unsigned int maxDepth,
     // Stable sort so equal-depth draws keep their submission order. The two
     // range flushes (FrameRateGovernor) each re-sort the untouched queue, so
     // both halves come out in the same global order.
-    std::stable_sort(
-        g_SpriteCommandBuffer,
-        g_SpriteCommandBuffer + g_SpriteQueueCount,
-        [](const TextureDraw& a, const TextureDraw& b) {
-            return a.depthSort > b.depthSort;
-        });
+    // Several range flushes run per frame over the same queue: only the first
+    // finds it unsorted. The check is one pass with no allocation, where the
+    // stable sort allocates a scratch buffer and moves every command.
+    auto nearerLast = [](const TextureDraw& a, const TextureDraw& b) {
+        return a.depthSort > b.depthSort;
+    };
+    if (!std::is_sorted(g_SpriteCommandBuffer,
+                        g_SpriteCommandBuffer + g_SpriteQueueCount, nearerLast)) {
+        std::stable_sort(g_SpriteCommandBuffer,
+                         g_SpriteCommandBuffer + g_SpriteQueueCount, nearerLast);
+    }
 
     CMarniDirect3D* pD3D = (CMarniDirect3D*)g_pMarniDirect3D;
     (void)pD3D;

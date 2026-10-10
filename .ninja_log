@@ -212,3 +212,6 @@
 447	844	8132944478648794	build/dc/re1.elf	9ff43ce9d1e81a5a
 13	457	8132944964339478	build/dc/obj/platform/dreamcast/platform.o	80fac6f4b094d56
 458	846	8132944968795005	build/dc/re1.elf	9ff43ce9d1e81a5a
+8	587	8132949990222470	build/dc/obj/marni/MarniDX_PVR.o	1d4e1025a71194cd
+3	1045	8132949990064252	build/dc/obj/game/SpriteRenderer.o	972e1834341bcc7e
+1046	1420	8132950000596694	build/dc/re1.elf	9ff43ce9d1e81a5a
