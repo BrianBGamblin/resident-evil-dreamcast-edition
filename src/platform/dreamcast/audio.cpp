@@ -56,6 +56,7 @@ struct Bank {
 
     BYTE*    pcm;              // RAM bank: the whole data chunk
     uint32_t pcmBytes;
+    uint32_t nameHash;         // of the file's path, for the parked list
 
     file_t   fd;               // streamed bank: open file, FILEHND_INVALID otherwise
     uint32_t dataOffset;       // of the data chunk in the file
@@ -293,10 +294,64 @@ void StopBank(Bank& b)
     b.frac = 0;
 }
 
+// Parked sounds. A room change destroys every sound of the old room and then creates
+// the new room's, and most of those are the same files again (footsteps, the weapon,
+// the door, the zombies): seventeen opens and reads a door, on a drive that takes
+// seconds over them. A RAM bank that is destroyed is parked here instead of freed, and
+// CreateSound takes it back by name without touching the disc. Parked bytes count
+// against RAM_TOTAL_MAX together with the banks in use, and the oldest are freed
+// whenever a new sound needs the room, so the heap never holds more than before.
+#define PARK_MAX 40
+struct Parked { uint32_t hash; uint32_t stamp; Bank bank; };
+Parked s_parked[PARK_MAX];
+int s_parkedCount = 0;
+uint32_t s_parkedBytes = 0, s_parkStamp = 0;
+uint32_t s_parkHits = 0, s_parkMisses = 0;
+
+uint32_t NameHash(const char* path)
+{
+    uint32_t h = 2166136261u;
+    for (; *path != '\0'; ++path) {
+        unsigned char c = (unsigned char)*path;
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+        h = (h ^ c) * 16777619u;
+    }
+    return h ? h : 1;
+}
+
+void ParkFreeOldest(void)
+{
+    int oldest = 0;
+    for (int i = 1; i < s_parkedCount; ++i) {
+        if (s_parked[i].stamp < s_parked[oldest].stamp) oldest = i;
+    }
+    s_parkedBytes -= s_parked[oldest].bank.pcmBytes;
+    free(s_parked[oldest].bank.pcm);
+    s_parked[oldest] = s_parked[--s_parkedCount];
+}
+
+// Free parked sounds, oldest first, until `bytes` more fit under RAM_TOTAL_MAX.
+void ParkMakeRoom(uint32_t bytes)
+{
+    while (s_parkedCount > 0 && s_ramTotal + s_parkedBytes + bytes > RAM_TOTAL_MAX) ParkFreeOldest();
+}
+
 void FreeBank(Bank& b)
 {
     StopBank(b);
-    if (b.pcm != NULL) { s_ramTotal -= b.pcmBytes; free(b.pcm); }
+    if (b.pcm != NULL) {
+        s_ramTotal -= b.pcmBytes;
+        if (b.nameHash != 0 && s_parkedCount == PARK_MAX) ParkFreeOldest();
+        if (b.nameHash != 0 && s_parkedCount < PARK_MAX) {
+            Parked& k = s_parked[s_parkedCount++];
+            k.hash = b.nameHash;
+            k.stamp = ++s_parkStamp;
+            k.bank = b;
+            s_parkedBytes += b.pcmBytes;
+        } else {
+            free(b.pcm);
+        }
+    }
     if (b.fd != FILEHND_INVALID) fs_close(b.fd);
     free(b.window);
     free(b.next);
@@ -447,15 +502,56 @@ int DirectSound::CreateSound(const char* wavName)
     const char* actualPath = ResolveAssetRoot(wavName, resolved, sizeof(resolved));
     plat_normalize_path(actualPath, norm, sizeof(norm));
 
+    const uint32_t hash = NameHash(norm);
+    Bank nb;
+
+    // parked by the room just left: take it back, no disc
+    mutex_lock(&s_lock);
+    int found = -1, slot = 0;
+    for (int i = 0; i < s_parkedCount; ++i) {
+        if (s_parked[i].hash == hash) { found = i; break; }
+    }
+    if (found >= 0) {
+        for (int i = 1; i < MAX_BANKS; ++i) {
+            if (!s_banks[i].active) { slot = i; break; }
+        }
+    }
+    if (found >= 0 && slot != 0) {
+        nb = s_parked[found].bank;
+        s_parkedBytes -= nb.pcmBytes;
+        s_parked[found] = s_parked[--s_parkedCount];
+        nb.active = true;
+        nb.playing = false;
+        nb.loop = false;
+        nb.status = 0;
+        nb.pos = 0;
+        nb.frac = 0;
+        nb.vol = 0;
+        nb.pan = 400;
+        UpdateGain(nb);
+        s_banks[slot] = nb;
+        s_ramTotal += nb.pcmBytes;
+        s_parkHits++;
+    }
+    mutex_unlock(&s_lock);
+    if (found >= 0 && slot != 0) {
+#ifdef RE1_DC_TRACE
+        printf("[AUDIO] bank %d %s: taken back from the parked list (%lu taken, %lu read so far)\n", slot, norm,
+               (unsigned long)s_parkHits, (unsigned long)s_parkMisses);
+#endif
+        return slot;
+    }
+    s_parkMisses++;
+
     file_t fd = fs_open(norm, O_RDONLY);
     if (fd == FILEHND_INVALID) {
         printf("[AUDIO] no file: %s\n", norm);
         return 0;
     }
 
-    Bank nb;
     memset(&nb, 0, sizeof(nb));
     nb.fd = FILEHND_INVALID;
+    nb.nameHash = hash;
     uint32_t dataBytes = 0;
     if (!ParseWav(fd, nb, &dataBytes)) {
         printf("[AUDIO] not a PCM WAV: %s\n", norm);
@@ -469,6 +565,9 @@ int DirectSound::CreateSound(const char* wavName)
     UpdateGain(nb);
 
     if (dataBytes <= RAM_BANK_MAX && s_ramTotal + dataBytes <= RAM_TOTAL_MAX) {
+        mutex_lock(&s_lock);
+        ParkMakeRoom(dataBytes);
+        mutex_unlock(&s_lock);
         nb.pcm = (BYTE*)malloc(dataBytes);
         if (nb.pcm != NULL) {
             fs_seek(fd, (off_t)nb.dataOffset, SEEK_SET);

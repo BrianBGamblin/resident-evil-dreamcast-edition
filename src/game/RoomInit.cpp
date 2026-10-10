@@ -337,7 +337,7 @@ void room_set(void)
     // 0x00477720: g_AttractModeIdleTimer = 1
     g_AttractModeIdleTimer = 1;
 
-    printf("room_set start\n");
+    printf("[T %lu] room_set start\n", (unsigned long)plat_time_ms());
 
     // Delete secondary texture sets 0x17-0x1d
     delete_texture_set_secondary(0x1d);
@@ -505,7 +505,7 @@ void room_set(void)
     }
 
     // 0x0047799c:
-    printf("player set end\n");
+    printf("[T %lu] player set end\n", (unsigned long)plat_time_ms());
 
     // 0x004779b4: object_delete_00442170(2)
     object_delete_00442170(2);
@@ -525,7 +525,7 @@ void room_set(void)
         Flg_on((int)&g_EnemiesFlags, 0x54);
     }
 
-    printf("after of Room load\n");
+    printf("[T %lu] after of Room load\n", (unsigned long)plat_time_ms());
 
     // 0x00477a37: Setup collision boundaries and 3D sound callbacks
     Room_SetupCollisionCallbacks();
@@ -539,12 +539,12 @@ void room_set(void)
     // 0x00477a66: object_delete_00442170(5)
     object_delete_00442170(5);
 
-    printf("after of Sound rom set\n");
+    printf("[T %lu] after of Sound rom set\n", (unsigned long)plat_time_ms());
 
     // 0x00477a92: InitRoomEffSprite()
     InitRoomEffSprite();
 
-    printf("after of Init eff sprite\n");
+    printf("[T %lu] after of Init eff sprite\n", (unsigned long)plat_time_ms());
 
     // 0x00477ac5: Sound bank loading loop
     i = 0;
@@ -582,7 +582,7 @@ void room_set(void)
 
     object_delete_00442170(7);
 
-    printf("after of model\n");
+    printf("[T %lu] after of model\n", (unsigned long)plat_time_ms());
 
     // 0x00477c0f: run_command_functions(g_RoomInitScd)
     run_command_functions((unsigned short*)g_RoomInitScd);
@@ -590,7 +590,7 @@ void room_set(void)
     // 0x00477c21: g_message_flags |= 0x80
     g_message_flags |= 0x80;
 
-    printf("after of Scenario check\n");
+    printf("[T %lu] after of Scenario check\n", (unsigned long)plat_time_ms());
 
     // 0x00477c45: room_events_check()
     room_events_check();
@@ -600,7 +600,7 @@ void room_set(void)
 
     object_delete_00442170(8);
 
-    printf("after of Event\n");
+    printf("[T %lu] after of Event\n", (unsigned long)plat_time_ms());
 
     object_delete_00442170(9);
 
@@ -648,7 +648,7 @@ void room_set(void)
 
     object_delete_00442170(10);
 
-    printf("after of model set\n");
+    printf("[T %lu] after of model set\n", (unsigned long)plat_time_ms());
 
     // 0x00477e7c: Special case for lab visual data room (slide projector)
     if ((g_stageId == STAGE_LABORATORY) && (g_roomId == ROOM_VISUAL_DATA_ROOM)) {
@@ -658,7 +658,7 @@ void room_set(void)
     // 0x00477e9f: load_room_bg()
     load_room_bg();
 
-    printf("after of Bg room set\n");
+    printf("[T %lu] after of Bg room set\n", (unsigned long)plat_time_ms());
 
     object_delete_00442170(0xb);
 
