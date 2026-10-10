@@ -44,6 +44,8 @@ static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 
 
 // DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
+// PlayerAnimations.cpp asks when a shot is fired (MUZZLE FLASH LIGHT).
+int dc_muzzle_light_enabled(void) { return g_dcSet.muzzle; }    // 2 = a test script's long flash
 
 DcSettings g_dcSet = kDefaults;
 int dc_fsaa = 0;
@@ -150,6 +152,7 @@ const Option kOptions[] = {
     { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
     { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON },
     { "SPEED UP DOORS (A OR B)", &g_dcSet.doorSkip, 0, 1,   K_OFFON },
+    { "MUZZLE FLASH LIGHT",      &g_dcSet.muzzle,  0,  1,   K_OFFON },
     { "SMOOTH EDGES (NEXT START)", &g_dcSet.edgeAA, 0, 1,  K_OFFON },
     { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
     { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
@@ -357,7 +360,7 @@ void dcopt_frame(void)
 
     Text(176, 36, COL_TITLE, "DREAMCAST OPTIONS");
     for (int i = 0; i < kOptionCount; i++) {
-        const int y = 60 + i * 18;
+        const int y = 58 + i * 17;
         const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, kOptions[i].label);

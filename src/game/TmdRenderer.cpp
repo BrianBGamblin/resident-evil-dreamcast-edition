@@ -361,6 +361,30 @@ static void TmdComputeLight(const TmdLightState* ls, const float* n, const float
 // how many scene depths can exist, so this bound can never actually be reached.
 #define TMD_MAX_SCENE_DEPTHS  320
 
+// ----------------------------------------------------------------------------
+// Muzzle flash light (port-added; Dreamcast Options, MUZZLE FLASH LIGHT).
+// A shot lights the models near the gun for three frames: one more light in the
+// per-object lighting below, warm, pointing away from the muzzle, fading with distance
+// and from frame to frame, plus a little of it as ambient so the shooter's own body,
+// too close for a direction to mean anything, brightens as well. Nothing is added to the
+// vertex loop. The position is the gun hand in view space, the space the object matrices
+// below are in; only the two floor axes are compared.
+// ----------------------------------------------------------------------------
+#define TMD_FLASH_FRAMES 3
+#define TMD_FLASH_REACH  6000.0f
+static int   s_flashFrames = 0, s_flashTotal = TMD_FLASH_FRAMES;
+static float s_flashX = 0.0f, s_flashZ = 0.0f;
+
+// frames: 0 for the normal three; a test script asks for a long one to photograph.
+void TmdMuzzleFlash(int viewX, int viewY, int viewZ, int frames)
+{
+    (void)viewY;
+    s_flashX = (float)viewX;
+    s_flashZ = (float)viewZ;
+    s_flashTotal = frames > 0 ? frames : TMD_FLASH_FRAMES;
+    s_flashFrames = s_flashTotal;
+}
+
 void FlushTmdObjects(void)
 {
     int queued = g_tmdQueueCount;
@@ -615,7 +639,7 @@ void FlushTmdObjects(void)
             // The ambient colour's three divisions leave the vertex loop as well,
             // and a light with no colour adds nothing, so it is left out.
             float ambR = 0.0f, ambG = 0.0f, ambB = 0.0f;
-            float litDir[3][3], litCol[3][3];
+            float litDir[4][3], litCol[4][3];
             int   litCount = 0;
             if (!unlit) {
                 const TmdLightState* ls = &g_tmdLight[i];
@@ -631,6 +655,24 @@ void FlushTmdObjects(void)
                     litDir[litCount][2] = -(M[8] * lx + M[9] * ly + M[10] * lz);
                     litCol[litCount][0] = c[0]; litCol[litCount][1] = c[1]; litCol[litCount][2] = c[2];
                     litCount++;
+                }
+                if (s_flashFrames > 0) {
+                    const float dx = M[12] - s_flashX, dz = M[14] - s_flashZ;
+                    const float d = sqrtf(dx * dx + dz * dz);
+                    const float k = (1.0f - d * (1.0f / TMD_FLASH_REACH)) *
+                                    ((float)s_flashFrames / (float)s_flashTotal);
+                    if (k > 0.0f) {
+                        ambR += 0.30f * k; ambG += 0.24f * k; ambB += 0.12f * k;
+                        if (d > 300.0f) {
+                            // travelling from the muzzle to the object, in view space
+                            const float lx = dx / d, lz = dz / d;
+                            litDir[litCount][0] = -(M[0] * lx + M[2]  * lz);
+                            litDir[litCount][1] = -(M[4] * lx + M[6]  * lz);
+                            litDir[litCount][2] = -(M[8] * lx + M[10] * lz);
+                            litCol[litCount][0] = 0.70f * k; litCol[litCount][1] = 0.56f * k; litCol[litCount][2] = 0.28f * k;
+                            litCount++;
+                        }
+                    }
                 }
             }
             float* depthNdc = sx + vtxCount * 3;    // the depth-buffer value, once a vertex
@@ -937,6 +979,7 @@ void FlushTmdObjects(void)
         FlushSpriteCommandsRange(0, maskCursor, SPRITE_CLASS_SCENE);
     }
 
+    if (s_flashFrames > 0) s_flashFrames--;
     g_tmdQueueCount = 0;
 }
 

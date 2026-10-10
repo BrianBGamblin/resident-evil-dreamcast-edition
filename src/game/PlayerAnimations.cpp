@@ -4604,6 +4604,8 @@ static void player_behavior_13_gun_hold_input(void)
 // billboards, then runs the fire state in the same frame.
 // ============================================================================
 void dc_rumble_fire(int weaponIdx);     // platform/dreamcast/rumble.cpp
+int  dc_muzzle_light_enabled(void);     // platform/dreamcast/dcopt.cpp (MUZZLE FLASH LIGHT)
+void TmdMuzzleFlash(int viewX, int viewY, int viewZ, int frames);   // TmdRenderer.cpp
 static void player_behavior_14_autoaim_fire(void);
 static void player_behavior_14_autoaim_raise(void)
 {
@@ -4644,6 +4646,11 @@ static void player_behavior_14_autoaim_fire(void)
         ((unsigned char*)g_ItemSlotsPointer)[g_EquippedItemId * 2 - 1] -= 1;
 #ifdef RE1_DREAMCAST
         dc_rumble_fire(weaponIdx);     // the vibration pack kicks with the shot
+        if (dc_muzzle_light_enabled()) {
+            MATRIX gunView;
+            CompMatrix(&g_RoomCameraData, &g_playerEntity.jointsStructs[0xe].world, &gunView);
+            TmdMuzzleFlash(gunView.t[0], gunView.t[1], gunView.t[2], dc_muzzle_light_enabled() > 1 ? 30 : 0);
+        }
 #endif
 
         if (weaponIdx == 8) {   // special weapon: alternate billboard entry

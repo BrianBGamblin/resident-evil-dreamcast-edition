@@ -32,4 +32,4 @@ foreach ($r in $rooms) {
 }
 Set-Content "$root\runs\${Tag}_rooms.txt" $list -Encoding ascii
 "$($rooms.Count) rooms, $($t + 5) seconds"
-& "$root\port\dc\go.ps1" -DirCut -NoMovies -Secs ($t + 5) -Tag $Tag -Shots $shots -Keys $keys -Interp:$Interp -SlowDrive:$SlowDrive -Second:$Second -NoBuild:$NoBuild
+& "$root\port\dc\go.ps1" -DirCut -NoMovies -Secs ($t + 5) -Tag $Tag -Shots $shots -ShotAfter '^\[SWEEP\] ' -ShotAfterDelay ($Step - 8) -Keys $keys -Interp:$Interp -SlowDrive:$SlowDrive -Second:$Second -NoBuild:$NoBuild

@@ -8,7 +8,12 @@
 # Names: A B X Y START UP DOWN LEFT RIGHT L R. Flycast's window must not be minimised.
 # -Cable picks the video cable the console sees: 0 VGA (default), 2 RGB, 3 composite. The TV cables
 # give an interlaced 480i picture, which is a different path in the page flip (dc_video.cpp).
-param([int]$Secs = 60, [string]$Tag = "run", [double[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp, [switch]$NoCard, [string]$Emu = 'flycast_re1', [switch]$Framebuffer)
+param([int]$Secs = 60, [string]$Tag = "run", [double[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp, [switch]$NoCard, [string]$Emu = 'flycast_re1', [switch]$Framebuffer, [string]$ShotAfter = '', [double]$ShotAfterDelay = 17)
+# -ShotAfter <regex>: the screenshots are not taken at the -Shots times but -ShotAfterDelay seconds
+# after each line of the game's log that matches (the n-th match gets the n-th -Shots name). The
+# game's clock falls behind the wall clock when the PC is busy with other emulators, and a sweep's
+# pictures then land in the door before the room; this ties them to what the game has done. The run
+# ends when every picture is taken, or after twice -Secs.
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $fc = "$root\tools\$Emu"   # -Emu flycast_re1b = the second copy, for a run alongside another
 if (-not $Disc) { $Disc = "$root\disc_out\re1.cdi" }
@@ -81,7 +86,7 @@ function PadKey($proc, [int]$vk, [bool]$down) {
     [DShot]::PostMessage($h, [uint32]$msg, [IntPtr]$vk, [IntPtr]([int64]$l)) | Out-Null
 }
 $events = @()
-foreach ($s in $Shots) { $events += [pscustomobject]@{ t = [double]$s; kind = 'shot'; vk = 0; name = "$s" } }
+if (-not $ShotAfter) { foreach ($s in $Shots) { $events += [pscustomobject]@{ t = [double]$s; kind = 'shot'; vk = 0; name = "$s" } } }
 foreach ($e in $Pad) {
     $f = $e -split ':'
     $hold = 150; if ($f.Count -gt 2) { $hold = [int]$f[2] }
@@ -96,8 +101,34 @@ foreach ($e in ($events | Sort-Object t)) {
     if ($e.kind -eq 'shot') { Shot $p "$out\$Tag`_$($e.name).png" }
     else { PadKey $p $e.vk ($e.kind -eq 'down') }
 }
+if ($ShotAfter) {
+    $logPath = "$out\$Tag.stdout.log"; $pos = 0L; $tail = ''; $seen = 0; $taken = 0; $due = New-Object System.Collections.ArrayList
+    while (-not $p.HasExited -and $taken -lt $Shots.Count -and ((Get-Date) - $t0).TotalSeconds -lt 2 * $Secs) {
+        Start-Sleep -Milliseconds 250
+        try {
+            $fs = New-Object IO.FileStream($logPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            if ($fs.Length -gt $pos) {
+                $buf = New-Object byte[] ($fs.Length - $pos); $fs.Position = $pos; [void]$fs.Read($buf, 0, $buf.Length); $pos = $fs.Length
+                $tail += [Text.Encoding]::ASCII.GetString($buf)
+            }
+            $fs.Close()
+        } catch { }
+        $cut = $tail.LastIndexOf("`n")
+        if ($cut -ge 0) {
+            foreach ($line in $tail.Substring(0, $cut).Split("`n")) {
+                if ($line -match $ShotAfter -and $seen -lt $Shots.Count) { $at = ((Get-Date) - $t0).TotalSeconds + $ShotAfterDelay; [void]$due.Add(@($at, $Shots[$seen])); $seen++ }
+            }
+            $tail = $tail.Substring($cut + 1)
+        }
+        while ($due.Count -gt 0 -and ((Get-Date) - $t0).TotalSeconds -ge $due[0][0]) {
+            Shot $p "$out\$Tag`_$($due[0][1]).png"; $due.RemoveAt(0); $taken++
+        }
+    }
+    Start-Sleep -Seconds 2
+} else {
 $wait = $Secs - ((Get-Date) - $t0).TotalSeconds
 if ($wait -gt 0 -and -not $p.HasExited) { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
+}
 if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 if (Test-Path "$fc\serial.log") { Copy-Item "$fc\serial.log" "$out\$Tag.serial.log" -Force }
 "done: $out\$Tag.*"

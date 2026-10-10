@@ -93,6 +93,10 @@ static DWORD ScriptMask(void)
                 }
                 {
                     float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f MUZZLE %d", &at, &value) == 2) {       // MUZZLE FLASH LIGHT, from the start
+                        g_dcSet.muzzle = (int8_t)value;        // 2: a second-long flash, to photograph
+                        continue;
+                    }
                     if (sscanf(line, "%f LOADDOORS %d", &at, &value) == 2) {    // the options switch, for A/B timing
                         g_dcSet.loadDoors = (int8_t)(value != 0);
                         continue;
