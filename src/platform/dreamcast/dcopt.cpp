@@ -183,6 +183,7 @@ void Close(void)
 void Change(const Option& o, int dir)
 {
     if (o.value == NULL) return;
+    if (o.kind == K_TVMODE && vid_check_cable() == CT_VGA) return;   // nothing to choose on VGA
     int v = *o.value + dir;
     if (o.kind == K_OFFON || o.kind == K_SOUND || o.kind == K_TVMODE) {
         v = *o.value ? 0 : 1;
@@ -314,7 +315,7 @@ void dcopt_frame(void)
 
     Text(176, 36, COL_TITLE, "DREAMCAST OPTIONS");
     for (int i = 0; i < kOptionCount; i++) {
-        const int y = 80 + i * 24;
+        const int y = 72 + i * 24;
         const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, kOptions[i].label);
