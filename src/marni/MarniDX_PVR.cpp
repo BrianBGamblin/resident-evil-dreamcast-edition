@@ -537,6 +537,7 @@ void MarniDX::Present()
     if (p == nullptr || !p->ready) return;
 
     if (g_dcSet.meter) DrawMeter(this);
+    dc_notice_draw();
     AssignDepth(p);
 
     const uint64_t waitStart = timer_us_gettime64();

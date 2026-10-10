@@ -8,7 +8,7 @@
 # Names: A B X Y START UP DOWN LEFT RIGHT L R. Flycast's window must not be minimised.
 # -Cable picks the video cable the console sees: 0 VGA (default), 2 RGB, 3 composite. The TV cables
 # give an interlaced 480i picture, which is a different path in the page flip (dc_video.cpp).
-param([int]$Secs = 60, [string]$Tag = "run", [int[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp)
+param([int]$Secs = 60, [string]$Tag = "run", [int[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp, [switch]$NoCard)
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $fc = "$root\tools\flycast_re1"
 if (-not $Disc) { $Disc = "$root\disc_out\re1.cdi" }
@@ -49,6 +49,9 @@ $cfg = $cfg -replace "Dreamcast\.RamMod32MB = \w+", "Dreamcast.RamMod32MB = $ram
 # -JumpPack puts a vibration pack in the second slot of controller A instead of the second memory
 # card (the game saves to the first), to exercise the rumble code.
 $slot2 = if ($JumpPack) { 3 } else { 1 }
+# -NoCard leaves both slots of controller A empty: no memory card and no screen on it.
+$slot1 = 1; if ($NoCard) { $slot1 = 10; $slot2 = 10 }
+$cfg = $cfg -replace "(?m)^device1\.1 = \d+", "device1.1 = $slot1"
 $cfg = $cfg -replace "(?m)^device1\.2 = \d+", "device1.2 = $slot2"
 # -Pads 2 or 3 plugs controllers into ports B and C as well (local co-op). Port B otherwise
 # holds the keyboard, as before.

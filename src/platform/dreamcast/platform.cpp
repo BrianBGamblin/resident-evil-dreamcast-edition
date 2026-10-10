@@ -9,6 +9,7 @@
 #include <malloc.h>
 
 #include "../platform.h"
+#include "dc_settings.h"
 #include "../../Globals.h"
 #include "../../system/ConfigFile.h"
 
@@ -222,6 +223,11 @@ static void CardStore(const char* name)
     if (size <= 0) return;
     int written = plat_card_write(name, "Resident Evil save data", data, (int)size);
     free(data);
+    // The game has already said the save went well (it wrote the RAM disk). Without
+    // this the player finds out at the next power-on.
+    if (written < 0) {
+        dc_notice("NOT SAVED TO A MEMORY CARD", SaveCard() ? "THE CARD MAY BE FULL" : "NO MEMORY CARD FOUND");
+    }
     printf("[VMU] %s -> card: %d bytes of save, %d written%s\n", name, (int)size, written,
            SaveCard() ? "" : " (no memory card)");
 }

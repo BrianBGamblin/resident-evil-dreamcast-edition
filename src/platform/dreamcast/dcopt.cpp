@@ -178,6 +178,7 @@ void Close(void)
     if (memcmp(&g_dcSet, &s_saved, sizeof(g_dcSet)) != 0) {
         int written = plat_card_write(SET_FILE, "Dreamcast Options", &g_dcSet, (int)sizeof(g_dcSet));
         if (written > 0) s_saved = g_dcSet;
+        else dc_notice("OPTIONS NOT SAVED", "NO MEMORY CARD, OR THE CARD IS FULL");
         printf("[DCOPT] settings saved: %d\n", written);
     }
 }
@@ -251,6 +252,28 @@ void dcopt_apply(void)
         PVR_SET(PVR_BORDER_Y, ((uint32_t)vid_mode->bordery1 << 16) | vid_mode->bordery2);
     }
     printf("[DCOPT] TV picture: %s, scaler 0x%lx\n", g_dcSet.tv240 ? "240p" : "480i", (unsigned long)PVR_GET(PVR_SCALER_CFG));
+}
+
+// A two-line notice over the game's picture for a few seconds (a save that did
+// not reach a memory card). Drawn by the renderer at the end of every frame.
+static char s_notice[2][40];
+static uint32_t s_noticeUntilMs = 0;
+
+void dc_notice(const char* line1, const char* line2)
+{
+    strncpy(s_notice[0], line1, sizeof(s_notice[0]) - 1);
+    strncpy(s_notice[1], line2, sizeof(s_notice[1]) - 1);
+    s_noticeUntilMs = (uint32_t)timer_ms_gettime64() + 7000;
+}
+
+void dc_notice_draw(void)
+{
+    if (s_noticeUntilMs == 0) return;
+    if ((uint32_t)timer_ms_gettime64() >= s_noticeUntilMs) { s_noticeUntilMs = 0; return; }
+    Marni_DX()->DrawRect(0, 392, 640, 56, 0xFF000000u);
+    for (int i = 0; i < 2; i++) {
+        Text(320 - (int)strlen(s_notice[i]) * 8, 400 + i * 22, i == 0 ? COL_TITLE : COL_SELECT, s_notice[i]);
+    }
 }
 
 void dcopt_load(void)

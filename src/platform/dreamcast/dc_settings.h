@@ -38,6 +38,11 @@ void dcopt_frame(void);
 // Push the settings that live in hardware registers (TV picture mode, flicker filter).
 void dcopt_apply(void);
 
+// A two-line notice over the picture for a few seconds; dc_notice_draw is the
+// renderer's call at the end of a frame.
+void dc_notice(const char* line1, const char* line2);
+void dc_notice_draw(void);
+
 // Picture position and size: map a point of the 640x480 picture to the screen.
 static inline void dc_picture_xform(float* x, float* y)
 {

@@ -138,6 +138,21 @@ static void* game_main(void*)
 #ifdef RE1_DC_TRACE
         // Memory headroom, every 20 seconds or so: what malloc holds, what it
         // has free inside that, and how far the heap can still grow.
+        // The game's own work a frame (the wait for the video chip taken off), every 150
+        // frames: the average and the worst. A pass over 100 ms is a load, counted apart.
+        // The emulator runs this about twice as fast as a console, so an average near
+        // 16 ms here is a room that will struggle to hold 30 frames a second there.
+        {
+            static uint32_t s_sum = 0, s_worst = 0, s_n = 0, s_loads = 0;
+            const uint32_t work = dc_meter_loop_us > dc_meter_wait_us ? dc_meter_loop_us - dc_meter_wait_us : 0;
+            if (work > 100000) s_loads++;
+            else { s_sum += work; s_n++; if (work > s_worst) s_worst = work; }
+            if (s_n >= 150) {
+                printf("[WORK] average %lu us a frame, worst %lu us, %lu loads\n", (unsigned long)(s_sum / s_n),
+                       (unsigned long)s_worst, (unsigned long)s_loads);
+                s_sum = s_worst = s_n = s_loads = 0;
+            }
+        }
         static int s_loops = 0;
         if (++s_loops % 600 == 0) {
             struct mallinfo mi = mallinfo();
