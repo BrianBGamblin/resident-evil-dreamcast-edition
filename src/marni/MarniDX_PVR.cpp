@@ -570,9 +570,50 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     if (converted == nullptr) return MARNI_NULL_HANDLE;
 
     pvr_ptr_t vram = pvr_mem_malloc(bytes);
+    if (vram == nullptr && p->freeNowCount + p->freeNextCount > 0) {
+        // Short of video memory with freed textures still parked (a room load
+        // frees and creates dozens with no frame presented in between). Let
+        // the frame in flight finish, release them now, and try again. The
+        // ones a collected draw may still use stay parked.
+        pvr_wait_ready();
+        for (int i = 0; i < p->freeNowCount; ++i) pvr_mem_free(p->freeNow[i]);
+        p->freeNowCount = 0;
+        bool drawsWaiting = false;
+        for (int i = 0; i < LIST_COUNT; ++i) drawsWaiting = drawsWaiting || p->lists[i].count > 0;
+        if (!drawsWaiting) {
+            for (int i = 0; i < p->freeNextCount; ++i) pvr_mem_free(p->freeNext[i]);
+            p->freeNextCount = 0;
+        }
+        vram = pvr_mem_malloc(bytes);
+    }
     if (vram == nullptr) {
         printf("[PVR] out of video memory for a %dx%d texture (%lu free)\n",
                potW, potH, (unsigned long)pvr_mem_available());
+#ifdef RE1_DC_TRACE
+        // What is holding the memory: live textures by size, once per shortage.
+        static bool s_listed = false;
+        if (!s_listed) {
+            s_listed = true;
+            struct { int w, h, pw, ph, n; } kinds[24];
+            int kindCount = 0;
+            unsigned long total = 0;
+            for (MarniHandle h = 1; h < MARNI_MAX_TEXTURES; ++h) {
+                const Impl::TexSlot& t = p->slots[h];
+                if (t.ptr == nullptr) continue;
+                total += (unsigned long)t.potW * t.potH * 2;
+                int k = 0;
+                for (; k < kindCount; ++k) if (kinds[k].w == t.w && kinds[k].h == t.h) break;
+                if (k == kindCount && kindCount < 24) { kinds[k] = { t.w, t.h, t.potW, t.potH, 0 }; kindCount++; }
+                if (k < kindCount) kinds[k].n++;
+            }
+            for (int k = 0; k < kindCount; ++k) {
+                printf("[PVR]   %3d x %dx%d (stored %dx%d) = %lu KB\n", kinds[k].n, kinds[k].w, kinds[k].h,
+                       kinds[k].pw, kinds[k].ph, (unsigned long)kinds[k].n * kinds[k].pw * kinds[k].ph * 2 / 1024);
+            }
+            printf("[PVR]   textures hold %lu KB, %d waiting to be freed\n", total / 1024,
+                   p->freeNowCount + p->freeNextCount);
+        }
+#endif
         free(converted);
         return MARNI_NULL_HANDLE;
     }
