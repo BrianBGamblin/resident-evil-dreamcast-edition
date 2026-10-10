@@ -553,7 +553,13 @@ void DebugScript_RequestRoom(int stage, int room)
 
 void DebugScript_RoomChangeIfRequested(void)
 {
+    // A sweep parks the player in every room for a while and enemies kill him (sweep 2 went
+    // through the death screen and the title three times in its first 23 rooms). Once a room
+    // has been asked for, his health is held at what it was at the first request.
+    static short s_sweepHealth = 0;
+    if (s_sweepHealth > 0) g_playerEntity.health = s_sweepHealth;
     if (s_scriptStage < 0) return;
+    if (s_sweepHealth == 0) s_sweepHealth = g_playerEntity.health;
     s_dbgStage = s_scriptStage;
     s_dbgRoom = s_scriptRoom;
     s_scriptStage = -1;
