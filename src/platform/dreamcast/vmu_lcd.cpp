@@ -144,7 +144,8 @@ void* LcdThread(void*)
             if (level >= 0) {
                 phase256 += dt * (uint32_t)kSpeed[level] * 256 / 1000;
                 word = (level == 3) ? "FINE" : (level == 0) ? "DANGER" : "CAUTION";
-                if ((g_playerEntity.healthStatusFlags & 0x0A) != 0 && ((now / 1000) & 1)) word = "POISON";
+                // the bits the status screen itself reads as poisoned (MainMenu.cpp: & 0x22)
+                if ((g_playerEntity.healthStatusFlags & 0x22) != 0 && ((now / 1000) & 1)) word = "POISON";
             }
             Trace(level >= 0 ? kSpacing[level] : 0, (int)(phase256 >> 8));
             Text(24, word);
