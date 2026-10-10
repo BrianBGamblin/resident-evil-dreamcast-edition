@@ -1,0 +1,323 @@
+// video.cpp - Dreamcast movie player (the plat_video_* backend).
+//
+// The disc carries the movies as .GDV under their original .avi names
+// (dc/make_movies.py): MPEG-1 pictures, decoded here with pl_mpeg, each
+// followed by the raw PCM that plays during it. One sequential read off the
+// disc, no audio decoding.
+//
+// src/video/VideoPlayback.cpp owns the state machine (skip masks, the
+// prologue's cut); this file opens, decodes, shows and times the pictures.
+// Timing is the wall clock from the moment playback starts. Each picture goes
+// into one 512x256 RGB565 texture and is drawn as a full-screen quad in a PVR
+// scene of its own - the game is not drawing while a movie is up.
+//
+// Not done: the overlay callback (PS1 credits and subtitles drawn over the
+// movie) is accepted and never called.
+#include <kos.h>
+#include <dc/pvr.h>
+
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../platform.h"
+#include "third_party/pl_mpeg.h"
+
+void plat_audio_movie_write(const int16_t* pcm, int frames, int channels);
+void plat_audio_movie_reset(void);
+
+#define MOVIE_W   320
+#define MOVIE_H   240
+#define TEX_W     512
+#define TEX_H     256
+#define PCM_MAX   (16 * 1024)   // bytes of sound for one picture
+
+namespace {
+
+struct Movie {
+    file_t        fd = FILEHND_INVALID;
+    plm_buffer_t* buffer = NULL;
+    plm_video_t*  decoder = NULL;
+    uint32_t      fps1000 = 0;
+    uint32_t      pictures = 0;      // in the file
+    uint32_t      channels = 2;
+    uint32_t      nextRecord = 0;    // next picture record to read from the file
+    uint32_t      shown = 0;         // pictures decoded so far
+    uint32_t      endPicture = 0;    // the segment being played stops here
+    uint32_t      startPicture = 0;  // the picture shown at startMs
+    DWORD         startMs = 0;
+    bool          active = false;    // a segment is playing
+    bool          endEvent = false;
+    bool          havePicture = false;
+};
+
+Movie s_movie;
+pvr_ptr_t s_texture = NULL;
+uint16_t* s_pixels = NULL;           // TEX_W x TEX_H, 32-byte aligned
+uint8_t*  s_record = NULL;           // one picture's MPEG-1 bytes
+uint32_t  s_recordCap = 0;
+int16_t   s_pcm[PCM_MAX / 2];
+
+// ---- YCbCr 4:2:0 (BT.601, video range) -> RGB565 by table (tool chest) ----
+int16_t t_y[256], t_rv[256], t_gu[256], t_gv[256], t_bu[256];
+uint16_t t_r[1024], t_g[1024], t_b[1024];   // index value + 384, clamped
+bool s_tablesReady = false;
+
+void Tables(void)
+{
+    if (s_tablesReady) return;
+    s_tablesReady = true;
+    for (int i = 0; i < 256; i++) {
+        t_y[i]  = (int16_t)(((i - 16) * 298 >> 8) + 384);
+        t_rv[i] = (int16_t)((i - 128) * 409 >> 8);
+        t_gu[i] = (int16_t)((i - 128) * 100 >> 8);
+        t_gv[i] = (int16_t)((i - 128) * 208 >> 8);
+        t_bu[i] = (int16_t)((i - 128) * 516 >> 8);
+    }
+    for (int i = 0; i < 1024; i++) {
+        int v = i - 384;
+        v = v < 0 ? 0 : v > 255 ? 255 : v;
+        t_r[i] = (uint16_t)((v >> 3) << 11);
+        t_g[i] = (uint16_t)((v >> 2) << 5);
+        t_b[i] = (uint16_t)(v >> 3);
+    }
+}
+
+void ToRgb565(plm_frame_t* f, uint16_t* out)
+{
+    int w = (int)f->width < MOVIE_W ? (int)f->width : MOVIE_W;
+    int h = (int)f->height < MOVIE_H ? (int)f->height : MOVIE_H;
+    for (int y = 0; y < h; y += 2) {
+        const uint8_t* y0 = f->y.data + y * f->y.width;
+        const uint8_t* y1 = y0 + f->y.width;
+        const uint8_t* cb = f->cb.data + (y >> 1) * f->cb.width;
+        const uint8_t* cr = f->cr.data + (y >> 1) * f->cr.width;
+        uint16_t* o0 = out + y * TEX_W;
+        uint16_t* o1 = o0 + TEX_W;
+        for (int x = 0; x < w; x += 2) {
+            int u = *cb++, v = *cr++;
+            const uint16_t* R = t_r + t_rv[v];
+            const uint16_t* G = t_g - (t_gu[u] + t_gv[v]);
+            const uint16_t* B = t_b + t_bu[u];
+            int a = t_y[y0[x]], c = t_y[y0[x + 1]], d = t_y[y1[x]], e = t_y[y1[x + 1]];
+            o0[x]     = (uint16_t)(R[a] | G[a] | B[a]);
+            o0[x + 1] = (uint16_t)(R[c] | G[c] | B[c]);
+            o1[x]     = (uint16_t)(R[d] | G[d] | B[d]);
+            o1[x + 1] = (uint16_t)(R[e] | G[e] | B[e]);
+        }
+    }
+}
+
+// Read the next picture record: its MPEG-1 bytes into s_record, its sound to
+// the mixer (unless `silent`). Returns the video byte count, 0 at the end.
+uint32_t ReadRecord(bool silent)
+{
+    Movie& m = s_movie;
+    if (m.nextRecord >= m.pictures) return 0;
+
+    uint32_t sizes[2];
+    if (fs_read(m.fd, sizes, 8) != 8) return 0;
+    uint32_t videoBytes = sizes[0], audioBytes = sizes[1];
+    if (videoBytes > s_recordCap) {
+        free(s_record);
+        s_recordCap = videoBytes + 16 * 1024;
+        s_record = (uint8_t*)malloc(s_recordCap);
+        if (s_record == NULL) { s_recordCap = 0; return 0; }
+    }
+    if (fs_read(m.fd, s_record, videoBytes) != (ssize_t)videoBytes) return 0;
+
+    while (audioBytes > 0) {
+        uint32_t n = audioBytes < PCM_MAX ? audioBytes : PCM_MAX;
+        if (fs_read(m.fd, s_pcm, n) != (ssize_t)n) return 0;
+        if (!silent) plat_audio_movie_write(s_pcm, (int)(n / (2 * m.channels)), (int)m.channels);
+        audioBytes -= n;
+    }
+    m.nextRecord++;
+    return videoBytes;
+}
+
+// pl_mpeg ran out of data: hand it the next picture.
+void LoadCallback(plm_buffer_t* buffer, void*)
+{
+    uint32_t n = ReadRecord(false);
+    if (n == 0) { plm_buffer_signal_end(buffer); return; }
+    plm_buffer_write(buffer, s_record, n);
+}
+
+void OpenDecoder(void)
+{
+    Movie& m = s_movie;
+    if (m.decoder != NULL) plm_video_destroy(m.decoder);   // frees the buffer too
+    m.buffer = plm_buffer_create_with_capacity(128 * 1024);
+    plm_buffer_set_load_callback(m.buffer, LoadCallback, NULL);
+    m.decoder = plm_video_create_with_buffer(m.buffer, 1);
+    plm_video_set_no_delay(m.decoder, 1);   // no B-frames: a picture comes out as it is decoded
+}
+
+void Draw(void)
+{
+    pvr_poly_cxt_t cxt;
+    pvr_poly_hdr_t hdr;
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED,
+                     TEX_W, TEX_H, s_texture, PVR_FILTER_BILINEAR);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    pvr_poly_compile(&hdr, &cxt);
+
+    const float u1 = (float)MOVIE_W / TEX_W, v1 = (float)MOVIE_H / TEX_H;
+    pvr_vertex_t v[4];
+    memset(v, 0, sizeof(v));
+    for (int i = 0; i < 4; i++) { v[i].flags = PVR_CMD_VERTEX; v[i].z = 1.0f; v[i].argb = 0xFFFFFFFF; }
+    v[0].x = 0.0f;   v[0].y = 480.0f; v[0].u = 0.0f; v[0].v = v1;
+    v[1].x = 0.0f;   v[1].y = 0.0f;   v[1].u = 0.0f; v[1].v = 0.0f;
+    v[2].x = 640.0f; v[2].y = 480.0f; v[2].u = u1;   v[2].v = v1;
+    v[3].x = 640.0f; v[3].y = 0.0f;   v[3].u = u1;   v[3].v = 0.0f;
+    v[3].flags = PVR_CMD_VERTEX_EOL;
+
+    pvr_wait_ready();
+    pvr_set_bg_color(0.0f, 0.0f, 0.0f);
+    pvr_scene_begin();
+    pvr_list_begin(PVR_LIST_OP_POLY);
+    if (s_movie.havePicture) {
+        pvr_prim(&hdr, sizeof(hdr));
+        pvr_prim(v, sizeof(v));
+    }
+    pvr_list_finish();
+    pvr_scene_finish();
+}
+
+void CloseMovie(void)
+{
+    Movie& m = s_movie;
+    if (m.decoder != NULL) plm_video_destroy(m.decoder);
+    if (m.fd != FILEHND_INVALID) fs_close(m.fd);
+    m = Movie();
+    plat_audio_movie_reset();
+}
+
+// Start playing at picture `from`, up to `to`. Pictures before `from` are
+// skipped without decoding, up to a record that starts a group of pictures
+// (the decoder can only start on one).
+void StartSegment(uint32_t from, uint32_t to)
+{
+    Movie& m = s_movie;
+    if (from > m.nextRecord) {
+        OpenDecoder();
+        uint32_t pending = 0;
+        while (m.nextRecord < m.pictures) {
+            pending = ReadRecord(true);
+            if (pending == 0) break;
+            const bool groupStart = pending >= 4 && s_record[0] == 0 && s_record[1] == 0 &&
+                                    s_record[2] == 1 && (s_record[3] == 0xB3 || s_record[3] == 0xB8);
+            if (m.nextRecord > from && groupStart) break;
+            pending = 0;
+        }
+        if (pending != 0) plm_buffer_write(m.buffer, s_record, pending);
+        m.shown = m.nextRecord > 0 ? m.nextRecord - 1 : 0;
+        plat_audio_movie_reset();
+    }
+    m.startPicture = m.shown;
+    m.endPicture = to < m.pictures ? to : m.pictures;
+    m.startMs = plat_time_ms();
+    m.active = true;
+    m.endEvent = false;
+}
+
+}  // namespace
+
+void plat_video_set_overlay_callback(PlatVideoOverlayCallback) {}
+
+BOOL plat_video_init(void) { return TRUE; }
+
+BOOL plat_video_open_and_play(const char* path, int playToMs)
+{
+    CloseMovie();
+    Tables();
+
+    if (s_texture == NULL) s_texture = pvr_mem_malloc(TEX_W * TEX_H * 2);
+    if (s_pixels == NULL) s_pixels = (uint16_t*)memalign(32, TEX_W * TEX_H * 2);
+    if (s_texture == NULL || s_pixels == NULL) return FALSE;
+    memset(s_pixels, 0, TEX_W * TEX_H * 2);
+
+    Movie& m = s_movie;
+    m.fd = fs_open(path, O_RDONLY);
+    if (m.fd == FILEHND_INVALID) return FALSE;
+
+    uint32_t hdr[5];
+    if (fs_read(m.fd, hdr, 20) != 20 || hdr[0] != 0x31564447 || hdr[1] == 0) {   // 'GDV1'
+        printf("[VIDEO] not a GDV movie: %s\n", path);
+        CloseMovie();
+        return FALSE;
+    }
+    m.fps1000 = hdr[1];
+    m.pictures = hdr[2];
+    m.channels = (hdr[4] == 1) ? 1 : 2;
+    OpenDecoder();
+
+    uint32_t to = m.pictures;
+    if (playToMs > 0) to = (uint32_t)((uint64_t)playToMs * m.fps1000 / 1000000);
+    StartSegment(0, to);
+    printf("[VIDEO] %s: %lu pictures at %lu.%03lu fps\n", path, (unsigned long)m.pictures,
+           (unsigned long)(m.fps1000 / 1000), (unsigned long)(m.fps1000 % 1000));
+    return TRUE;
+}
+
+void plat_video_play_from(int fromMs)
+{
+    Movie& m = s_movie;
+    if (m.fd == FILEHND_INVALID) return;
+    StartSegment((uint32_t)((uint64_t)fromMs * m.fps1000 / 1000000), m.pictures);
+}
+
+void plat_video_stop(void) { CloseMovie(); }
+
+void plat_video_close(void)
+{
+    CloseMovie();
+    if (s_texture != NULL) { pvr_mem_free(s_texture); s_texture = NULL; }
+    free(s_pixels); s_pixels = NULL;
+    free(s_record); s_record = NULL; s_recordCap = 0;
+}
+
+BOOL plat_video_is_active(void)
+{
+    return (s_movie.fd != FILEHND_INVALID && s_movie.active) ? TRUE : FALSE;
+}
+
+BOOL plat_video_take_end_event(void)
+{
+    if (!s_movie.endEvent) return FALSE;
+    s_movie.endEvent = false;
+    return TRUE;
+}
+
+void plat_video_tick(void)
+{
+    Movie& m = s_movie;
+    if (m.fd == FILEHND_INVALID) return;
+
+    if (m.active) {
+        // The picture due now. Behind by more than one: decode two this tick.
+        uint32_t due = m.startPicture +
+                       (uint32_t)((uint64_t)(plat_time_ms() - m.startMs) * m.fps1000 / 1000000);
+        plm_frame_t* frame = NULL;
+        for (int n = 0; n < 2 && m.shown <= due && m.shown < m.endPicture; n++) {
+            plm_frame_t* f = plm_video_decode(m.decoder);
+            if (f == NULL) { m.shown = m.endPicture; break; }
+            frame = f;
+            m.shown++;
+        }
+        if (frame != NULL) {
+            ToRgb565(frame, s_pixels);
+            pvr_txr_load(s_pixels, s_texture, TEX_W * TEX_H * 2);
+            m.havePicture = true;
+        }
+        if (m.shown >= m.endPicture) {
+            m.active = false;
+            m.endEvent = true;
+        }
+    }
+    Draw();
+}
+
+void plat_video_set_window_mode(BOOL) {}

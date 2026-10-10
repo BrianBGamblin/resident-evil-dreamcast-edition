@@ -32,6 +32,17 @@ if [ -n "$DC" ]; then
 else
     rm -rf $R/DC $R/.dc.stamp
 fi
+# The movies, converted by dc/make_movies.py (run it once; ../movies_out). They keep their .avi
+# names. NOMOVIES=1 leaves them off (a smaller, faster test disc).
+M=../movies_out
+if [ -z "$NOMOVIES" ] && [ -d $M ]; then
+    if [ "$(cat $R/.movies.stamp 2>/dev/null)" != "$(stamp "$M")" ]; then
+        rm -rf $R/USA/Movie && mkdir -p $R/USA/Movie && cp $M/*.avi $R/USA/Movie/
+        stamp "$M" > $R/.movies.stamp
+    fi
+else
+    rm -rf $R/USA/Movie $R/.movies.stamp
+fi
 # the Director's Cut disc also runs in Director's Cut mode
 if [ -n "$DC" ]; then sed 's/^Mode=OG/Mode=DC/' dc/config.ini > $R/config.ini
 else cp dc/config.ini $R/config.ini; fi

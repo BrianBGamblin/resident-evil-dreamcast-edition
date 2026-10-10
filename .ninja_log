@@ -215,3 +215,7 @@
 8	587	8132949990222470	build/dc/obj/marni/MarniDX_PVR.o	1d4e1025a71194cd
 3	1045	8132949990064252	build/dc/obj/game/SpriteRenderer.o	972e1834341bcc7e
 1046	1420	8132950000596694	build/dc/re1.elf	9ff43ce9d1e81a5a
+25	443	8132954215894670	build/dc/obj/platform/dreamcast/video.o	db4f763f10eca2f2
+12	554	8132954215717505	build/dc/obj/platform/dreamcast/audio.o	10cf613493d04d45
+3	1292	8132954426570017	build/dc/obj/platform/dreamcast/plm_impl.o	abc00bd4b186dd4d
+1292	1675	8132954439514733	build/dc/re1.elf	cd9712a3db2bbd41

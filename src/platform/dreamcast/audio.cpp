@@ -77,6 +77,12 @@ mutex_t s_ioLock = MUTEX_INITIALIZER;
 snd_stream_hnd_t s_stream = SND_STREAM_INVALID;
 int s_suspended = 0;
 
+// Movie sound: the video player (video.cpp) pushes the PCM that goes with each
+// picture into this ring; the mixer plays it out. Counters are in frames.
+#define MOVIE_FIFO_FRAMES 16384
+int16_t s_movie[MOVIE_FIFO_FRAMES * 2];
+uint32_t s_movieRead = 0, s_movieWrite = 0;
+
 int16_t s_out[MIX_FRAMES_MAX * 2];
 int32_t s_acc[MIX_FRAMES_MAX * 2];
 
@@ -159,6 +165,12 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     memset(s_acc, 0, (size_t)frames * 2 * sizeof(int32_t));
 
     mutex_lock(&s_lock);
+    for (int f = 0; f < frames && s_movieRead != s_movieWrite; ++f) {
+        const int16_t* m = s_movie + (s_movieRead % MOVIE_FIFO_FRAMES) * 2;
+        s_acc[f * 2 + 0] += m[0];
+        s_acc[f * 2 + 1] += m[1];
+        s_movieRead++;
+    }
     if (!s_suspended) {
         for (int i = 1; i < MAX_BANKS; ++i) {
             Bank& b = s_banks[i];
@@ -508,3 +520,28 @@ void InitializeSoundSystem(void)
 }
 
 void CleanupSoundManagerResources(void) {}
+
+// ---------------------------------------------------------------------------
+// Movie sound (video.cpp). PCM is s16 at OUT_RATE, mono or stereo. Frames that
+// do not fit in the ring are dropped.
+// ---------------------------------------------------------------------------
+
+void plat_audio_movie_write(const int16_t* pcm, int frames, int channels)
+{
+    mutex_lock(&s_lock);
+    for (int f = 0; f < frames; ++f) {
+        if (s_movieWrite - s_movieRead >= MOVIE_FIFO_FRAMES) break;
+        int16_t* m = s_movie + (s_movieWrite % MOVIE_FIFO_FRAMES) * 2;
+        m[0] = pcm[f * channels];
+        m[1] = pcm[f * channels + (channels > 1 ? 1 : 0)];
+        s_movieWrite++;
+    }
+    mutex_unlock(&s_lock);
+}
+
+void plat_audio_movie_reset(void)
+{
+    mutex_lock(&s_lock);
+    s_movieRead = s_movieWrite = 0;
+    mutex_unlock(&s_lock);
+}

@@ -1,0 +1,94 @@
+"""make_movies.py [src_dir] [out_dir] - the PC release's movies (Cinepak AVI, 320x240, 10 fps) as
+.GDV files for src/platform/dreamcast/video.cpp: MPEG-1 video without B-frames (decoded with
+pl_mpeg) and the sound as raw PCM at the mixer's rate, interleaved per picture so playback is one
+sequential read off the disc. Adapted from the tool chest's make_videos.py.
+
+The output keeps the .avi name: the game looks for <root>/Movie/<name>.avi and hands that path
+to the player, which checks for the GDV1 tag.
+
+GDV layout (little endian):
+  'GDV1', u32 fps*1000, u32 pictures, u32 audio rate, u32 channels
+  per picture: u32 video bytes, u32 audio bytes, the MPEG-1 bytes (sequence/GOP headers kept in
+  front of the picture they precede), then the PCM (s16 interleaved) that plays during it.
+
+MPEG-1 has no 10 fps: the stream is written as 24 fps with exactly one picture per source frame,
+and the header carries the real rate, which is what the player times by.
+
+Needs ffmpeg and ffprobe on PATH. Default: ../assets/USA/Movie -> ../movies_out. Files that are
+up to date are skipped.
+"""
+import os, shutil, struct, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', '..', 'assets', 'USA', 'Movie')
+OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, '..', '..', 'movies_out')
+RATE, CH = 22050, 2
+FF = shutil.which('ffmpeg') or os.path.expanduser(r'~\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe')
+FP = shutil.which('ffprobe') or os.path.expanduser(r'~\AppData\Local\Microsoft\WinGet\Links\ffprobe.exe')
+VENC = ['-an', '-c:v', 'mpeg1video', '-b:v', '900k', '-maxrate', '1400k', '-bufsize', '1200k',
+        '-bf', '0', '-g', '15', '-r', '24', '-f', 'mpeg1video']
+
+
+def pictures(es):
+    """split an MPEG-1 elementary stream at picture start codes; headers go with the next picture"""
+    starts = []
+    i = es.find(b'\x00\x00\x01\x00')
+    while i >= 0:
+        starts.append(i)
+        i = es.find(b'\x00\x00\x01\x00', i + 4)
+    bounds = [0]
+    for k in range(1, len(starts)):
+        b = starts[k]
+        for code in (b'\x00\x00\x01\xb3', b'\x00\x00\x01\xb8'):     # sequence / GOP header
+            h = es.find(code, starts[k - 1] + 4, starts[k])
+            if 0 <= h < b: b = h
+        bounds.append(b)
+    bounds.append(len(es))
+    return [es[bounds[k]:bounds[k + 1]] for k in range(len(starts))]
+
+
+def source_fps(src):
+    out = subprocess.run([FP, '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate',
+                          '-of', 'csv=p=0', src], capture_output=True, text=True, check=True).stdout.strip()
+    num, den = out.split('/')
+    return float(num) / float(den)
+
+
+def convert(src, dst):
+    fps = source_fps(src)
+    tmp = tempfile.mkdtemp()
+    m1v, pcm = os.path.join(tmp, 'v.m1v'), os.path.join(tmp, 'a.raw')
+    # '-r 24' in front of the input reads the source's frames as 24 a second: one picture each
+    subprocess.run([FF, '-v', 'error', '-y', '-r', '24', '-i', src] + VENC + [m1v], check=True)
+    subprocess.run([FF, '-v', 'error', '-y', '-i', src, '-vn', '-ac', str(CH), '-ar', str(RATE), '-f', 's16le', pcm], check=True)
+    es, au = open(m1v, 'rb').read(), open(pcm, 'rb').read()
+    shutil.rmtree(tmp)
+    pics = pictures(es)
+    per = RATE / fps
+    want = int(round(len(pics) * per)) * CH * 2
+    if len(au) < want: au += bytes(want - len(au))      # sound a little shorter than the pictures: pad with silence
+    out = bytearray(b'GDV1' + struct.pack('<4I', int(round(fps * 1000)), len(pics), RATE, CH))
+    done = 0
+    for n, p in enumerate(pics):
+        upto = int(round((n + 1) * per)) * CH * 2
+        a = au[done:upto]
+        done = upto
+        out += struct.pack('<2I', len(p), len(a)) + p + a
+    open(dst, 'wb').write(out)
+    print('%s: %d pictures at %.3f fps (%.1f s), video %d KB, %d KB' % (os.path.basename(dst), len(pics), fps, len(pics) / fps, len(es) // 1024, len(out) // 1024))
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    total = 0
+    for name in sorted(os.listdir(SRC)):
+        if not name.lower().endswith('.avi'): continue
+        src, dst = os.path.join(SRC, name), os.path.join(OUT, name.lower())
+        if not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
+            convert(src, dst)
+        total += os.path.getsize(dst)
+    print('total %d MB in %s' % (total // (1024 * 1024), os.path.abspath(OUT)))
+
+
+if __name__ == '__main__':
+    main()
