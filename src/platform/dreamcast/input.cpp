@@ -53,6 +53,7 @@ static int s_healthCount = 0;
 // "<seconds> ENDING <n>" ends the game as completed (n: 1 = partner lived, 2 = second
 // survivor lived, 3 = both, 0 = alone), to test the ending movies, results and credits.
 void DebugScript_RequestEnding(int survivors);
+void DebugScript_Typewriter(void);      // "<seconds> TYPEWRITER": the save flow of a typewriter
 extern "C" unsigned dc_sim_seeks;   // kos_fs_iso9660.c: seeks counted by the slow-drive test
 extern int dc_sim_slow_movie_ms;    // video.cpp: "<any> SLOWMOVIE <ms>" slows the movie decoder
 static DWORD s_endingAtMs = 0;
@@ -94,6 +95,10 @@ static DWORD ScriptMask(void)
                     float at = 0.0f; int value = 0;
                     if (sscanf(line, "%f LOADDOORS %d", &at, &value) == 2) {    // the options switch, for A/B timing
                         g_dcSet.loadDoors = (int8_t)(value != 0);
+                        continue;
+                    }
+                    if (sscanf(line, "%f TYPEWRITE%c", &at, name) == 2) {
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 2000, false };
                         continue;
                     }
                     if (sscanf(line, "%f SMOOTH %d", &at, &value) == 2) {       // PICTURE SMOOTHING, for comparisons
@@ -156,6 +161,7 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value == 2000) { DebugScript_Typewriter(); continue; }
             if (s_healths[i].value >= 1000) { g_dcSet.smooth = (int8_t)(s_healths[i].value - 1000); continue; }
             if (s_healths[i].value == 999) g_playerEntity.healthStatusFlags |= 2;
             else g_playerEntity.health = (short)s_healths[i].value;

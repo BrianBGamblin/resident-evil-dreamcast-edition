@@ -556,6 +556,34 @@ void DebugScript_RequestRoom(int stage, int room)
 // bit 0 = the partner lived, bit 1 = the second survivor did (ending_select_id).
 static int s_scriptEnding = -1;
 
+// A test script's "TYPEWRITER": start the save flow exactly as check_typewriter
+// (PlayerAnimations.cpp) does when the player presses the action button at a typewriter,
+// wherever the player stands. The ribbon slot is looked up the same way (Chris on a
+// first play-through saves without one).
+extern int get_item_slot(unsigned char itemId);     // GameStart.cpp
+
+void DebugScript_Typewriter(void)
+{
+    static unsigned char s_entry[16];
+    if (g_typewriter_state != 0) return;
+    // no ribbon in the inventory: three in the first empty slot, as if picked up
+    if (get_item_slot(ITEM_INK_RIBBONS) < 0) {
+        extern void CountHeldItems(void);       // GameStart.cpp
+        unsigned char* slots = (unsigned char*)g_ItemSlotsPointer;
+        const unsigned int i = (unsigned int)g_TotalHeldItems;     // held items are packed: this is the first empty slot
+        if (i < 6) {
+            slots[i * 2] = ITEM_INK_RIBBONS;
+            slots[i * 2 + 1] = 3;
+            CountHeldItems();
+        }
+    }
+    *(unsigned short*)(s_entry + 2) = (unsigned short)get_item_slot(ITEM_INK_RIBBONS);
+    g_pRoomActionEntry = s_entry;
+    g_typewriter_state = 1;
+    g_message_flags = (unsigned short)g_message_flags & 0xffba;
+    dbg_printf("[debugmenu] script typewriter: ribbon slot %d\n", (int)(short)*(unsigned short*)(s_entry + 2));
+}
+
 void DebugScript_RequestEnding(int survivors)
 {
     s_scriptEnding = survivors & 3;
