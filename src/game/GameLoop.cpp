@@ -22,6 +22,8 @@
 #include "../DebugPrint.h"
 #include "../system/AssetPath.h"
 
+void DebugScript_RoomChangeIfRequested(void);   // DebugMenu.cpp
+
 // Forward declarations for functions only used within game_loop
 extern void FUN_00473f10(int* baseAddr, unsigned int bitIndex);
 extern void run_command_functions(unsigned short* scd_opcodes);
@@ -353,6 +355,9 @@ LAB_00480e89:
                     update_2d_effects();
                     DrawRoomSpr();
                 }
+
+                // Port-added: a room change asked for by a test script.
+                DebugScript_RoomChangeIfRequested();
 
                 // 0x00480f70-0x00480f90: Debug save menu
                 if (g_displayDebugSaveMenu == 0) {

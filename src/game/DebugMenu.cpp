@@ -539,6 +539,31 @@ static void DebugRoom_DecodeDest(unsigned char dest, unsigned char curStage,
     }
 }
 
+// Port-added test hook: a room change asked for from outside the menu (the
+// Dreamcast build's input script, to visit every room in a test run). The
+// request is taken up by game_loop's frame loop, where the menu's own trigger
+// may sleep the task.
+static int s_scriptStage = -1, s_scriptRoom = -1;
+
+void DebugScript_RequestRoom(int stage, int room)
+{
+    s_scriptStage = stage;
+    s_scriptRoom = room;
+}
+
+void DebugScript_RoomChangeIfRequested(void)
+{
+    if (s_scriptStage < 0) return;
+    s_dbgStage = s_scriptStage;
+    s_dbgRoom = s_scriptRoom;
+    s_scriptStage = -1;
+    if (s_dbgStage > DebugStageMax() || s_dbgRoom >= s_dbgStageRooms[s_dbgStage].count) {
+        dbg_printf("[debugmenu] script room change: no stage %d room %d\n", s_dbgStage, s_dbgRoom);
+        return;
+    }
+    DebugRoomChange_Trigger();
+}
+
 void DebugRoomChange_ApplyPendingPlacement(void)
 {
     if (s_dbgRoomChangeArmed == 0) {

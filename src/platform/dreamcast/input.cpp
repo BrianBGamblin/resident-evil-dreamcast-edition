@@ -39,6 +39,12 @@ static int s_scriptCount = -1;   // -1 = not loaded yet
 // "DCOPT" opens Dreamcast Options, as L + R + START does on the pad.
 #define SCRIPT_DCOPT 0x40000000u
 #define SCRIPT_SAVE 0x80000000u
+// "<seconds> ROOM <stage> <room>" jumps to a room (stage 0-based, room in hex
+// as the game numbers it), through the debug menu's room change. For sweeps.
+void DebugScript_RequestRoom(int stage, int room);
+#define SCRIPT_ROOM 0x20000000u
+static struct { DWORD atMs; int stage, room; bool done; } s_rooms[160];
+static int s_roomCount = 0;
 void DebugQuick_SaveSlot(int slot);
 
 static DWORD ScriptButton(const char* name)
@@ -66,6 +72,13 @@ static DWORD ScriptMask(void)
         if (f != NULL) {
             char line[96], name[16];
             while (fgets(line, sizeof(line), f) != NULL && s_scriptCount < SCRIPT_MAX) {
+                {
+                    float at = 0.0f; int stage = 0; unsigned room = 0;
+                    if (sscanf(line, "%f ROOM %d %x", &at, &stage, &room) == 3) {
+                        if (s_roomCount < 160) s_rooms[s_roomCount++] = { (DWORD)(at * 1000.0f), stage, (int)room, false };
+                        continue;
+                    }
+                }
                 const bool ticks = (line[0] == 'f');
                 float t = 0.0f, hold = ticks ? 6.0f : 0.2f;
                 if (sscanf(line + (ticks ? 1 : 0), "%f %15s %f", &t, name, &hold) < 2) continue;
@@ -93,6 +106,13 @@ static DWORD ScriptMask(void)
         static bool s_saved = false;
         if (!s_saved) { s_saved = true; DebugQuick_SaveSlot(0); }
         mask &= ~SCRIPT_SAVE;
+    }
+    for (int i = 0; i < s_roomCount; i++) {
+        if (!s_rooms[i].done && now >= s_rooms[i].atMs) {
+            s_rooms[i].done = true;
+            printf("[SWEEP] stage %d room %02X\n", s_rooms[i].stage, s_rooms[i].room);
+            DebugScript_RequestRoom(s_rooms[i].stage, s_rooms[i].room);
+        }
     }
     if (mask & SCRIPT_DCOPT) {
         dcopt_request();
