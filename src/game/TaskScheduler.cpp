@@ -53,7 +53,13 @@
 #include "../Globals.h"
 #include "../platform/platform.h"
 
+#ifdef RE1_DREAMCAST
+// 16 MB machine: the deepest a task stack was seen to go is 10 KB (the trace's
+// [MEM] line, attract demo and opening rooms), so 64 KB each instead of 256.
+#define TASK_STACK_SIZE   65536
+#else
 #define TASK_STACK_SIZE   262144      // 256KB per task
+#endif
 #define TASK_MAX           3
 #define TASK_SUSPENDED     0x40       // Bit 6: suspend flag
 #define TASK_DEAD          0x00

@@ -4,9 +4,11 @@
 // Marni system, then drives main_loop() at the engine's 33 ms tick.
 #include <kos.h>
 
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "Globals.h"
 #include "platform/platform.h"
@@ -27,6 +29,7 @@ static const int kFrameIntervalMs = 33;
 
 void plat_input_poll(void);
 void plat_saves_from_card(void);
+size_t plat_task_stack_high_water(void);
 #ifdef RE1_DC_PROF
 void prof_start(kthread_t* target);
 #endif
@@ -119,6 +122,19 @@ static void* game_main(void*)
         const int alive = main_loop();
         dc_meter_loop_us = (uint32_t)(timer_us_gettime64() - loopStart);
         if (alive == 0) break;
+
+#ifdef RE1_DC_TRACE
+        // Memory headroom, every 20 seconds or so: what malloc holds, what it
+        // has free inside that, and how far the heap can still grow.
+        static int s_loops = 0;
+        if (++s_loops % 600 == 0) {
+            struct mallinfo mi = mallinfo();
+            printf("[MEM] heap %d KB in use, %d KB free inside it, %d KB left to grow; video memory %lu KB free; deepest task stack %d KB\n",
+                   mi.uordblks / 1024, mi.fordblks / 1024,
+                   (int)((0x8d000000u - (uintptr_t)sbrk(0)) / 1024), (unsigned long)(pvr_mem_available() / 1024),
+                   (int)(plat_task_stack_high_water() / 1024));
+        }
+#endif
 
         if ((int)(g_dwSystemTimer1 + 1000) < (int)now) {
             g_dwSystemTimer1 = now;

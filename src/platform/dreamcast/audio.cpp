@@ -30,8 +30,8 @@
 
 #define OUT_RATE        22050
 #define MAX_BANKS       81              // 1..80
-#define RAM_BANK_MAX    (192 * 1024)    // bytes of PCM
-#define RAM_TOTAL_MAX   (2 * 1024 * 1024)
+#define RAM_BANK_MAX    (128 * 1024)    // bytes of PCM
+#define RAM_TOTAL_MAX   (1280 * 1024)   // the heap has little over 1 MB to spare in a busy room
 #define WINDOW_BYTES    (32 * 1024)     // disc window of a streamed bank (two per bank)
 #define STREAM_BUFFER   8192            // bytes handed to the AICA per refill
 #define MIX_FRAMES_MAX  (STREAM_BUFFER / 4)

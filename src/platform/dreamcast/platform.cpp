@@ -291,12 +291,34 @@ void plat_audio_restore_volume(void) {}
 // other platforms, [G0][S0][G1][S1]...[Gcount].
 // ---------------------------------------------------------------------------
 
+static unsigned char* s_taskStacks = NULL;
+static int s_taskStackCount = 0;
+static size_t s_taskStackSize = 0, s_taskStackStep = 0;
+
+// The deepest any task stack has been, in bytes: stacks grow down from the top
+// of zero-filled memory, so the first non-zero byte from the bottom marks it.
+size_t plat_task_stack_high_water(void)
+{
+    size_t deepest = 0;
+    for (int i = 0; i < s_taskStackCount; i++) {
+        const unsigned char* base = s_taskStacks + (size_t)i * s_taskStackStep;
+        size_t untouched = 0;
+        while (untouched < s_taskStackSize && base[untouched] == 0) untouched++;
+        if (s_taskStackSize - untouched > deepest) deepest = s_taskStackSize - untouched;
+    }
+    return deepest;
+}
+
 void* plat_alloc_guarded_stacks(int count, size_t stackSize, size_t guardSize)
 {
     size_t total = (size_t)count * (stackSize + guardSize) + guardSize;
     unsigned char* mem = (unsigned char*)memalign(32, total);
     if (mem == NULL) return NULL;
     memset(mem, 0, total);
+    s_taskStacks = mem + guardSize;
+    s_taskStackCount = count;
+    s_taskStackSize = stackSize;
+    s_taskStackStep = stackSize + guardSize;
     return mem + guardSize;
 }
 

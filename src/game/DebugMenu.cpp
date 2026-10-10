@@ -1,4 +1,4 @@
-﻿// DebugMenu.cpp - F1 debug menu (port-only, debug builds)
+// DebugMenu.cpp - F1 debug menu (port-only, debug builds)
 //
 // Not in the original binary. An interactive pause overlay in the spirit of
 // the PS1 retail debug menu: F1 freezes gameplay and opens a menu whose
@@ -622,8 +622,16 @@ void DebugRoomChange_ApplyPendingPlacement(void)
                     hexDigits[nRoom >> 4],
                     hexDigits[nRoom & 0xF]);
 
-            static unsigned char s_neighbourRdt[768 * 1024];   // largest shipped RDT is ~630KB
-            size_t size = LoadFile(path, s_neighbourRdt, 1);
+            // Largest shipped RDT is ~630KB. Heap scratch, freed when this scope
+            // ends: as a static array it cost 768 KB of the Dreamcast's 16 MB all
+            // the time, for a debug-menu feature.
+            struct RdtScratch {
+                unsigned char* p;
+                RdtScratch() : p((unsigned char*)malloc(768 * 1024)) {}
+                ~RdtScratch() { free(p); }
+            } rdtScratch;
+            unsigned char* s_neighbourRdt = rdtScratch.p;
+            size_t size = (s_neighbourRdt != NULL) ? LoadFile(path, s_neighbourRdt, 1) : 0;
             if (size > 0x94 + 0x100) {
                 unsigned int init = *(unsigned int*)(s_neighbourRdt + 0x60);
                 if (init > 0x94 && init < size - 4) {
