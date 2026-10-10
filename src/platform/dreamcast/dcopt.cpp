@@ -46,6 +46,7 @@ static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
 
 DcSettings g_dcSet = kDefaults;
+int dc_fsaa = 0;
 volatile uint32_t dc_meter_loop_us, dc_meter_wait_us, dc_meter_mix_us;
 struct kthread* dc_game_thread;
 
@@ -148,6 +149,7 @@ const Option kOptions[] = {
     { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
     { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON },
     { "SPEED UP DOORS (A OR B)", &g_dcSet.doorSkip, 0, 1,   K_OFFON },
+    { "SMOOTH EDGES (NEXT START)", &g_dcSet.edgeAA, 0, 1,  K_OFFON },
     { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
     { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
     { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS },
@@ -233,7 +235,7 @@ void ReportScreen(void)
 void dcopt_apply(void)
 {
     // A VGA picture is 480p and uses none of this.
-    if (vid_check_cable() == CT_VGA) { PVR_SET(PVR_SCALER_CFG, 0x400); return; }
+    if (vid_check_cable() == CT_VGA) { PVR_SET(PVR_SCALER_CFG, 0x400 | (dc_fsaa ? 0x10000 : 0)); return; }
 
     // TV cables. The game always draws 640x480; what changes is how the video
     // chip puts it out. The numbers are KOS's 640x480 interlaced mode (vid_mode),
@@ -250,7 +252,7 @@ void dcopt_apply(void)
         // on a PVM. The chip's vertical scaler squeezes the 480 drawn lines to
         // 240 (factor 0x800 = two lines into one), so models keep the extra
         // detail as smoothing, and the lines are stored one after another.
-        PVR_SET(PVR_SCALER_CFG, 0x800);
+        PVR_SET(PVR_SCALER_CFG, 0x800 | (dc_fsaa ? 0x10000 : 0));
         PVR_SET(PVR_FB_SIZE, (stride4 - 1) | (1u << 20) | ((uint32_t)(vid_mode->height / 2 - 1) << 10));
         PVR_SET(PVR_IL_CFG, 0x100);
         PVR_SET(PVR_SCAN_CLK, ((uint32_t)(vid_mode->scanlines / 2) << 16) | vid_mode->clocks);
@@ -259,7 +261,7 @@ void dcopt_apply(void)
         // 480i: the two fields are every other line of the 480 stored lines.
         // The blend filter (0x401, KOS's default for TV cables) trades
         // sharpness for less flicker on thin horizontal edges; 0x400 is off.
-        PVR_SET(PVR_SCALER_CFG, g_dcSet.flicker ? 0x401 : 0x400);
+        PVR_SET(PVR_SCALER_CFG, (g_dcSet.flicker ? 0x401 : 0x400) | (dc_fsaa ? 0x10000 : 0));
         PVR_SET(PVR_FB_SIZE, (stride4 - 1) | ((stride4 + 1) << 20) | ((uint32_t)(vid_mode->height / 2 - 1) << 10));
         PVR_SET(PVR_IL_CFG, 0x100 | 0x10 | ((vid_mode->flags & VID_PAL) ? 0x80 : 0x40));
         PVR_SET(PVR_SCAN_CLK, ((uint32_t)vid_mode->scanlines << 16) | vid_mode->clocks);
@@ -354,7 +356,7 @@ void dcopt_frame(void)
 
     Text(176, 36, COL_TITLE, "DREAMCAST OPTIONS");
     for (int i = 0; i < kOptionCount; i++) {
-        const int y = 72 + i * 20;
+        const int y = 70 + i * 18;
         const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, kOptions[i].label);

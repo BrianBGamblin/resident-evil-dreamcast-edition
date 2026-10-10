@@ -302,7 +302,8 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
     // Picture position and size (dc_picture_xform), worked out once for the batch:
     // x' = x * sx + ox. At the default 100% and no offset that is x itself, exactly.
     const float xfSx = (float)g_dcSet.width * 0.01f, xfSy = (float)g_dcSet.height * 0.01f;
-    const float xfOx = 320.0f - 320.0f * xfSx + (float)g_dcSet.posX * 2.0f;
+    const float xfMul = dc_fsaa ? 2.0f : 1.0f;      // SMOOTH EDGES: 1280 columns
+    const float xfOx = (320.0f - 320.0f * xfSx + (float)g_dcSet.posX * 2.0f) * xfMul;
     const float xfOy = 240.0f - 240.0f * xfSy + (float)g_dcSet.posY * 2.0f;
 
     float wMin = 1e30f, wMax = 0.0f;
@@ -319,7 +320,7 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
         }
         if (++corner == 3) { corner = 0; out[i].flags = PVR_CMD_VERTEX_EOL; }
         else out[i].flags = PVR_CMD_VERTEX;
-        out[i].x = v[0] * xfSx + xfOx;
+        out[i].x = v[0] * xfSx * xfMul + xfOx;
         out[i].y = v[1] * xfSy + xfOy;
         out[i].z = w;
         out[i].u = v[4] * su;
@@ -410,11 +411,24 @@ BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
 
     // Translucent polygons are drawn in submission order (autosort off): the
     // depth value already carries the order.
+    // SMOOTH EDGES: the picture is drawn 1280 wide and the scaler blends each pair of
+    // columns into one. It cannot be switched while running (pvr_init owns the tile
+    // layout), so the setting is read here, once. A test disc forces it with a line
+    // holding FSAA in its input script.
+    dc_fsaa = g_dcSet.edgeAA ? 1 : 0;
+    {
+        FILE* f = fopen("/cd/input.txt", "r");
+        if (f != NULL) {
+            char line[96];
+            while (fgets(line, sizeof(line), f) != NULL) if (strstr(line, "FSAA") != NULL) dc_fsaa = 1;
+            fclose(f);
+        }
+    }
     pvr_init_params_t params = {
         { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32 },
         512 * 1024,   // vertex buffer
         0,            // DMA
-        0,            // FSAA
+        dc_fsaa,      // FSAA
         1,            // autosort disabled
     };
     if (pvr_init(&params) < 0) {
@@ -423,7 +437,7 @@ BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
     }
     // KOS turns on the vertical blend filter for every TV cable, which blurs
     // the whole picture on a real console. Off.
-    PVR_SET(PVR_SCALER_CFG, 0x400);
+    PVR_SET(PVR_SCALER_CFG, 0x400 | (dc_fsaa ? 0x10000 : 0));
     // Punch-through alpha reference: a texel passes at alpha >= 0x80. The
     // textures on that list are ARGB1555, so alpha is all or nothing.
     PVR_SET(0x011c, 0x80);

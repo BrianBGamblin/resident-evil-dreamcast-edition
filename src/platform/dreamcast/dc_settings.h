@@ -24,10 +24,14 @@ struct DcSettings {
     int8_t vmuBeat;     // 1 = heartbeat trace on the memory card's screen (vmu_lcd.cpp)
     int8_t loadDoors;   // 1 = the next room loads while its door animation plays (kos_fs_iso9660.c, cooperative reads)
     int8_t doorSkip;    // SPEED UP DOORS: 1 = A or B ends a door animation early (the PC game's own skip); off by default
-    int8_t reserved[5];
+    int8_t edgeAA;      // SMOOTH EDGES: 1 = the PVR draws 1280 wide and blends down to 640; read once at start-up
+    int8_t reserved[4];
 };
 
 extern DcSettings g_dcSet;
+// 1 while the PVR runs with horizontal supersampling (set once, before pvr_init, from
+// g_dcSet.edgeAA): every x handed to the PVR is doubled and the scaler register keeps bit 16.
+extern int dc_fsaa;
 
 // Load the settings from the memory card (defaults when there is none).
 void dcopt_load(void);
@@ -52,6 +56,7 @@ static inline void dc_picture_xform(float* x, float* y)
     const float sy = (float)g_dcSet.height * 0.01f;
     *x = 320.0f + (*x - 320.0f) * sx + (float)g_dcSet.posX * 2.0f;
     *y = 240.0f + (*y - 240.0f) * sy + (float)g_dcSet.posY * 2.0f;
+    if (dc_fsaa) *x *= 2.0f;
 }
 
 // Performance meter counters (microseconds), filled by main.cpp, the renderer
