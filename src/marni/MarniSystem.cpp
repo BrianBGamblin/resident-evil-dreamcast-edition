@@ -798,6 +798,44 @@ void MarniDrawSceneSprite(float x, float y, float w, float h,
 #endif
 }
 
+// A room mask or an effect sprite that FlushTmdObjects draws in between the model
+// triangles, with the view-space depth it is sorted by. On the PC backends the depth
+// buffer is one for the whole frame, so a flat sprite between two runs of triangles
+// changes nothing for them. The Dreamcast backend stacks every run of depth-tested
+// draws ("band") in front of the one before it, and a flat sprite in between cut a
+// character in two: the half sorted behind the sprite and the half sorted in front
+// were layered whole, triangle by triangle, and a sleeve came through a vest whenever
+// gun smoke was drawn at the character's depth. Here the sprite is given its real
+// depth and joins the band: a mask tests and writes depth like the scenery it is, an
+// effect only tests.
+void MarniDrawSceneSpriteZ(float x, float y, float w, float h,
+                           float u0, float v0, float u1, float v1,
+                           DWORD color, MarniHandle tex, float viewZ, BOOL isMask)
+{
+#ifdef _arch_dreamcast
+    CMarniDirect3D* pD3D = (CMarniDirect3D*)g_pMarniDirect3D;
+    if (!pD3D || !pD3D->m_isInitialized) return;
+    if (viewZ < 1.0f) viewZ = 1.0f;
+    const float r = ((color >> 16) & 0xFF) / 255.0f, g = ((color >> 8) & 0xFF) / 255.0f;
+    const float b = (color & 0xFF) / 255.0f, a = ((color >> 24) & 0xFF) / 255.0f;
+    const float x1 = x + w, y1 = y + h;
+    const float verts[6 * 10] = {
+        x,  y,  0.0f, viewZ, u0, v0, r, g, b, a,
+        x1, y,  0.0f, viewZ, u1, v0, r, g, b, a,
+        x,  y1, 0.0f, viewZ, u0, v1, r, g, b, a,
+        x,  y1, 0.0f, viewZ, u0, v1, r, g, b, a,
+        x1, y,  0.0f, viewZ, u1, v0, r, g, b, a,
+        x1, y1, 0.0f, viewZ, u1, v1, r, g, b, a,
+    };
+    pD3D->m_pDX->DrawTriangles3D(verts, 2, tex, isMask ? MARNI_SAMPLER_SCENE : MARNI_SAMPLER_POINT,
+                                 MARNI_BLEND_ALPHA, isMask != FALSE);
+#else
+    (void)viewZ;
+    if (isMask) MarniDrawSceneSprite(x, y, w, h, u0, v0, u1, v1, color, tex);
+    else MarniDrawSprite(x, y, w, h, u0, v0, u1, v1, color, tex);
+#endif
+}
+
 // Only the ground shadow / blood pool (AddFadePoly, type 12) draws through
 // here, and it stretches a 26x29 gradient over a quad several times that size.
 // Point sampling turned the soft blob into visible texel blocks with straight

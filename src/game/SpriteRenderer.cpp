@@ -314,8 +314,13 @@ void FlushSpriteCommandsRange(unsigned int minDepth, unsigned int maxDepth,
         if (cmd->spriteFlags & SPRITE_FLAG_MIRROR_U) { float t = u0; u0 = u1; u1 = t; }
         if (cmd->spriteFlags & SPRITE_FLAG_MIRROR_V) { float t = v0; v0 = v1; v1 = t; }
 
-        if (cmd->sortClass == SPRITE_CLASS_ROOMMASK) MarniDrawSceneSprite(x, y, w, h, u0, v0, u1, v1, color, srv);
-        else MarniDrawSprite(x, y, w, h, u0, v0, u1, v1, color, srv);
+        if (cmd->sortClass == SPRITE_CLASS_ROOMMASK || cmd->sortClass == SPRITE_CLASS_EFFECT) {
+            // drawn in between the model triangles, at the depth it is sorted by
+            MarniDrawSceneSpriteZ(x, y, w, h, u0, v0, u1, v1, color, srv, (float)cmd->depthSort,
+                                  cmd->sortClass == SPRITE_CLASS_ROOMMASK);
+        } else {
+            MarniDrawSprite(x, y, w, h, u0, v0, u1, v1, color, srv);
+        }
     }
 }
 
