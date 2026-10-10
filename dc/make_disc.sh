@@ -34,6 +34,11 @@ if [ -n "$DC" ]; then
 else
     rm -rf $R/DC $R/.dc.stamp
 fi
+# The Dreamcast Edition title picture (dc/make_title.py; ../title_out), over the game's own
+T=../title_out/title.pix
+if [ -f $T ]; then
+    if [ -n "$DC" ]; then cp $T $R/DC/Data/title.pix; else cp $T $R/USA/Data/TITLE.PIX; fi
+fi
 # The movies, converted by dc/make_movies.py (run it once; ../movies_out). They keep their .avi
 # names. NOMOVIES=1 leaves them off (a smaller, faster test disc). MOVIES=<folder> picks another
 # converted set (go.ps1 -Movies ../movies_smooth).
