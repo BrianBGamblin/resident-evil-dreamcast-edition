@@ -53,6 +53,7 @@ static int s_healthCount = 0;
 // "<seconds> ENDING <n>" ends the game as completed (n: 1 = partner lived, 2 = second
 // survivor lived, 3 = both, 0 = alone), to test the ending movies, results and credits.
 void DebugScript_RequestEnding(int survivors);
+extern int dc_sim_slow_movie_ms;    // video.cpp: "<any> SLOWMOVIE <ms>" slows the movie decoder
 static DWORD s_endingAtMs = 0;
 static int s_endingSurvivors = 0;
 
@@ -90,6 +91,10 @@ static DWORD ScriptMask(void)
                 }
                 {
                     float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f SLOWMOVIE %d", &at, &value) == 2) {    // from the start, whatever the time
+                        dc_sim_slow_movie_ms = value;
+                        continue;
+                    }
                     if (sscanf(line, "%f ENDING %d", &at, &value) == 2) {
                         s_endingAtMs = (DWORD)(at * 1000.0f); s_endingSurvivors = value;
                         continue;

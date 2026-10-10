@@ -34,6 +34,10 @@ void plat_audio_movie_reset(void);
 #define TEX_H     256
 #define PCM_MAX   (16 * 1024)   // bytes of sound for one picture
 
+// Test only: extra milliseconds burned on every picture decoded, to see how the
+// player behaves on a decoder too slow for the movie (input script, SLOWMOVIE).
+int dc_sim_slow_movie_ms = 0;
+
 namespace {
 
 struct Movie {
@@ -55,6 +59,7 @@ struct Movie {
     uint32_t      decodeUs = 0, decoded = 0;   // pl_mpeg, per picture
     uint32_t      showUs = 0, showed = 0;      // colour conversion + texture upload
     uint32_t      doubles = 0;                 // ticks that had to decode two pictures
+    uint32_t      dropped = 0;                 // pictures passed over to get back in step
 };
 
 Movie s_movie;
@@ -142,12 +147,33 @@ uint32_t ReadRecord(bool silent)
     return videoBytes;
 }
 
+// A record that starts a group of pictures: the decoder can begin on it.
+bool GroupStart(uint32_t n)
+{
+    return n >= 4 && s_record[0] == 0 && s_record[1] == 0 && s_record[2] == 1 &&
+           (s_record[3] == 0xB3 || s_record[3] == 0xB8);
+}
+
+// Set by the tick when the decoder has fallen well behind the clock (a console
+// that cannot decode a picture in the time one is shown for). A picture that
+// leans on the one before cannot be left out by itself, so pictures are passed
+// over, sound still played, up to the next group start. The movie hitches once
+// and is back in step with its sound, where otherwise it would slip further
+// behind for as long as it runs.
+bool s_skipToGroup = false;
+
 // pl_mpeg ran out of data: hand it the next picture.
 void LoadCallback(plm_buffer_t* buffer, void*)
 {
-    uint32_t n = ReadRecord(false);
-    if (n == 0) { plm_buffer_signal_end(buffer); return; }
-    plm_buffer_write(buffer, s_record, n);
+    Movie& m = s_movie;
+    for (;;) {
+        uint32_t n = ReadRecord(false);
+        if (n == 0) { plm_buffer_signal_end(buffer); return; }
+        if (s_skipToGroup && !GroupStart(n)) { m.shown++; m.dropped++; continue; }
+        s_skipToGroup = false;
+        plm_buffer_write(buffer, s_record, n);
+        return;
+    }
 }
 
 void OpenDecoder(void)
@@ -196,10 +222,20 @@ void CloseMovie(void)
 {
     Movie& m = s_movie;
     if (m.decoded > 0) {
-        printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu catch-up ticks\n",
-               (unsigned long)m.decoded, (unsigned long)(m.decodeUs / m.decoded), (unsigned long)m.showed,
-               (unsigned long)(m.showed ? m.showUs / m.showed : 0), (unsigned long)m.doubles);
+        const unsigned long each = (unsigned long)(m.decodeUs / m.decoded);
+        const unsigned long show = (unsigned long)(m.showed ? m.showUs / m.showed : 0);
+        printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu catch-up ticks; %lu dropped\n",
+               (unsigned long)m.decoded, each, (unsigned long)m.showed, show, (unsigned long)m.doubles, (unsigned long)m.dropped);
+        // With the performance meter on, the same on screen: a console has no log.
+        if (g_dcSet.meter) {
+            char a[40], b[40];
+            snprintf(a, sizeof(a), "MOVIE %lu + %lu MS A PICTURE", each / 1000, show / 1000);
+            snprintf(b, sizeof(b), "%lu LATE  %lu DROPPED OF %lu", (unsigned long)m.doubles, (unsigned long)m.dropped,
+                     (unsigned long)(m.decoded + m.dropped));
+            dc_notice(a, b);
+        }
     }
+    s_skipToGroup = false;
     if (m.decoder != NULL) plm_video_destroy(m.decoder);
     if (m.fd != FILEHND_INVALID) fs_close(m.fd);
     m = Movie();
@@ -320,9 +356,15 @@ void plat_video_tick(void)
                        (uint32_t)((uint64_t)(plat_time_ms() - m.startMs) * m.fps1000 / 1000000);
         plm_frame_t* frame = NULL;
         for (int n = 0; n < 2 && m.shown <= due && m.shown < m.endPicture; n++) {
+            // more than a third of a second behind: give up on catching up picture by picture
+            if (due > m.shown + m.fps1000 / 3000) s_skipToGroup = true;
             const uint64_t t0 = timer_us_gettime64();
             plm_frame_t* f = plm_video_decode(m.decoder);
             if (f == NULL) { m.shown = m.endPicture; break; }
+            if (dc_sim_slow_movie_ms > 0) {        // test: a decoder this much slower (input script SLOWMOVIE)
+                const uint64_t until = timer_us_gettime64() + (uint64_t)dc_sim_slow_movie_ms * 1000;
+                while (timer_us_gettime64() < until) {}
+            }
             m.decodeUs += (uint32_t)(timer_us_gettime64() - t0);
             m.decoded++;
             if (n == 1) m.doubles++;
