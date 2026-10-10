@@ -21,7 +21,8 @@ struct DcSettings {
     int8_t swapLR;      // 1 = L and R triggers trade places
     int8_t meter;       // 1 = performance bars at the top of the picture
     int8_t tv240;       // TV cables (RGB, S-Video, composite): 0 = 480i, 1 = 240p
-    int8_t reserved[8];
+    int8_t vmuBeat;     // 1 = heartbeat trace on the memory card's screen (vmu_lcd.cpp)
+    int8_t reserved[7];
 };
 
 extern DcSettings g_dcSet;

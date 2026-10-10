@@ -6,7 +6,7 @@
 //               (480i), smoothing
 //   Sound:      stereo / mono
 //   Movies:     the logo and title movies at start-up
-//   Controller: swap A and B, swap L and R
+//   Controller: swap A and B, swap L and R, heartbeat on the memory card's screen
 //   Tools:      performance meter, speed report, restore defaults
 //
 // The settings are saved on the memory card (file RE1DCOPT) when the screen is
@@ -33,10 +33,11 @@ int plat_card_write(const char* name, const char* description, const void* data,
 int plat_card_read(const char* name, void* data, int size);
 uint32_t plat_script_cont_buttons(void);
 
-#define SET_MAGIC 0x31434452   // 'RDC1'
+#define SET_MAGIC 0x32434452   // 'RDC2'
 #define SET_FILE  "RE1DCOPT"
 
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, {0} };
+// A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on).
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, {0} };
 
 DcSettings g_dcSet = kDefaults;
 volatile uint32_t dc_meter_loop_us, dc_meter_wait_us, dc_meter_mix_us;
@@ -138,6 +139,7 @@ const Option kOptions[] = {
     { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
     { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON },
     { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON },
+    { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
     { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
     { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
     { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS },
@@ -315,7 +317,7 @@ void dcopt_frame(void)
 
     Text(176, 36, COL_TITLE, "DREAMCAST OPTIONS");
     for (int i = 0; i < kOptionCount; i++) {
-        const int y = 72 + i * 24;
+        const int y = 72 + i * 22;
         const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, kOptions[i].label);

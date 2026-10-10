@@ -46,6 +46,10 @@ void DebugScript_RequestRoom(int stage, int room);
 static struct { DWORD atMs; int stage, room; bool done; } s_rooms[160];
 static int s_roomCount = 0;
 void DebugQuick_SaveSlot(int slot);
+// "<seconds> HEALTH <n>" sets the player's health (999 = poison him instead), to
+// test what follows from his condition, like the memory card's heartbeat.
+static struct { DWORD atMs; int value; bool done; } s_healths[8];
+static int s_healthCount = 0;
 
 static DWORD ScriptButton(const char* name)
 {
@@ -76,6 +80,13 @@ static DWORD ScriptMask(void)
                     float at = 0.0f; int stage = 0; unsigned room = 0;
                     if (sscanf(line, "%f ROOM %d %x", &at, &stage, &room) == 3) {
                         if (s_roomCount < 160) s_rooms[s_roomCount++] = { (DWORD)(at * 1000.0f), stage, (int)room, false };
+                        continue;
+                    }
+                }
+                {
+                    float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f HEALTH %d", &at, &value) == 2) {
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), value, false };
                         continue;
                     }
                 }
@@ -112,6 +123,15 @@ static DWORD ScriptMask(void)
             s_rooms[i].done = true;
             printf("[SWEEP] stage %d room %02X\n", s_rooms[i].stage, s_rooms[i].room);
             DebugScript_RequestRoom(s_rooms[i].stage, s_rooms[i].room);
+        }
+    }
+    for (int i = 0; i < s_healthCount; i++) {
+        if (!s_healths[i].done && now >= s_healths[i].atMs) {
+            s_healths[i].done = true;
+            if (s_healths[i].value == 999) g_playerEntity.healthStatusFlags |= 2;
+            else g_playerEntity.health = (short)s_healths[i].value;
+            printf("[SCRIPT] health %d of %d, status flags 0x%02x\n", (int)g_playerEntity.health,
+                   (int)g_playerEntity.maxHealth, (unsigned)g_playerEntity.healthStatusFlags);
         }
     }
     if (mask & SCRIPT_DCOPT) {

@@ -23,6 +23,7 @@
 #include "../system/AssetPath.h"
 
 void DebugScript_RoomChangeIfRequested(void);   // DebugMenu.cpp
+void dc_vmu_game_frame(void);                   // platform/dreamcast/vmu_lcd.cpp
 
 // Forward declarations for functions only used within game_loop
 extern void FUN_00473f10(int* baseAddr, unsigned int bitIndex);
@@ -358,6 +359,9 @@ LAB_00480e89:
 
                 // Port-added: a room change asked for by a test script.
                 DebugScript_RoomChangeIfRequested();
+#ifdef RE1_DREAMCAST
+                dc_vmu_game_frame();    // the memory card's screen shows the heartbeat while a game runs
+#endif
 
                 // 0x00480f70-0x00480f90: Debug save menu
                 if (g_displayDebugSaveMenu == 0) {

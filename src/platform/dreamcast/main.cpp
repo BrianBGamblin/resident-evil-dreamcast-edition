@@ -40,6 +40,7 @@ extern "C" int dc_sim_slow_drive;
 extern "C" unsigned dc_index_entries(void);
 
 void audio_trace_flush(void);   // audio.cpp
+void dc_vmu_lcd_start(void);    // vmu_lcd.cpp
 
 static void* game_main(void*)
 {
@@ -75,6 +76,7 @@ static void* game_main(void*)
     }
 
     dcopt_apply();
+    dc_vmu_lcd_start();
 
     g_bWindowFocused = TRUE;
     g_bWindowActive  = TRUE;
