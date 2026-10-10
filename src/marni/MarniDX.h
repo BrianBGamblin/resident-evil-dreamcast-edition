@@ -205,6 +205,19 @@ public:
                          MarniBlend  blend   = MARNI_BLEND_ALPHA,
                          bool depthWrite = true);
 
+#ifdef RE1_DREAMCAST
+    // The Dreamcast's short cut for a model's solid triangles: the caller's per-vertex
+    // arrays (screen x and y, view-space z, colour 0..1, texture coordinates at `uv` every
+    // `uvStride` floats) and three indices a triangle go straight into the display list,
+    // depth-tested and depth-writing, as DrawTriangles3D would have left them. FALSE when
+    // the texture needs the translucent list (the caller then takes the usual road).
+    bool CanDrawIndexed3D(MarniHandle tex) const;
+    bool DrawIndexedTris3D(const float* sx, const float* sy, const float* vz,
+                           const float* cr, const float* cg, const float* cb,
+                           const float* uv, int uvStride, int vtxCount,
+                           const unsigned short* idx, int triCount, MarniHandle tex);
+#endif
+
     // ----------------------------------------------------------------------
     // Backbuffer readback (used by CMarniBits::SaveBitmapToFile, the original
     // +0x2064 framebuffer-proxy path). Allocates a contiguous RGBA8 buffer via

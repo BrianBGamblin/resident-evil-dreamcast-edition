@@ -712,6 +712,23 @@ void FlushTmdObjects(void)
                 }
             }
 
+#ifdef RE1_DREAMCAST
+            // Dreamcast: a solid object's triangles go to the display list by index
+            // (MarniDX::DrawIndexedTris3D) and never enter the sort pool. Only a
+            // translucent object, or one whose texture needs the translucent list,
+            // takes the road below.
+            static WORD* s_directIdx = NULL;
+            static int   s_directCap = 0;
+            int  directTris = 0;
+            bool direct = triAlpha >= 0.999f && Marni_DX()->CanDrawIndexed3D((MarniHandle)tex);
+            if (direct && listCount * 6 > s_directCap) {
+                free(s_directIdx);
+                s_directCap = listCount * 6 + 384;
+                s_directIdx = (WORD*)malloc(sizeof(WORD) * (size_t)s_directCap);
+                if (s_directIdx == NULL) { s_directCap = 0; direct = false; }
+            }
+#endif
+
             // Emit triangles
             for (int pIdx = 0; pIdx < listCount; pIdx++) {
                 WORD idx[4];
@@ -764,6 +781,14 @@ void FlushTmdObjects(void)
                     x1 = sx[i1]; y1 = sy[i1];
                     x2 = sx[i2]; y2 = sy[i2];
 
+#ifdef RE1_DREAMCAST
+                    if (direct) {
+                        WORD* d = s_directIdx + directTris * 3;
+                        d[0] = i0; d[1] = i1; d[2] = i2;
+                        directTris++;
+                        continue;
+                    }
+#endif
                     if (collected >= TMD_MAX_TRIS_COLLECT) continue;
 
                     TmdTri* t3 = &g_tmdTris[collected];
@@ -823,6 +848,12 @@ void FlushTmdObjects(void)
                     }
                 }
             }
+#ifdef RE1_DREAMCAST
+            if (direct && directTris > 0) {
+                Marni_DX()->DrawIndexedTris3D(sx, sy, vzArr, cr, cg, cb, vbuf + 9, 11, vtxCount,
+                                              s_directIdx, directTris, (MarniHandle)tex);
+            }
+#endif
 
         }
 

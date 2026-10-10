@@ -334,6 +334,91 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
     }
 }
 
+// A model's solid triangles, from the renderer's own per-vertex arrays (TmdRenderer.cpp).
+// The usual road copies every triangle four times on its way here: into the renderer's
+// sort pool, into a batch, into this file's display list, and out to the PVR. Solid
+// triangles need no sorting - the depth test decides between them, and the PVR draws the
+// opaque and punch-through lists before anything translucent whatever the order of the
+// calls - so they skip the first two copies, and the work that is the same for every use
+// of a vertex (the picture transform, the colour packing, the texture scale) is done once
+// a vertex, not once a corner. Same list choice, band and depth as DrawBatch.
+bool MarniDX::CanDrawIndexed3D(MarniHandle tex) const
+{
+    const Impl* p = m_pImpl;
+    if (p == nullptr || !p->ready) return false;
+    if (tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES || p->slots[tex].ptr == nullptr) return true;   // drawn white
+    return p->slots[tex].fmt != PVR_TXRFMT_ARGB4444;
+}
+
+bool MarniDX::DrawIndexedTris3D(const float* sx, const float* sy, const float* vz,
+                                const float* cr, const float* cg, const float* cb,
+                                const float* uv, int uvStride, int vtxCount,
+                                const unsigned short* idx, int triCount, MarniHandle tex)
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || !p->ready || triCount <= 0 || vtxCount <= 0) return true;
+    if (tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES || p->slots[tex].ptr == nullptr) {
+        tex = p->whiteHandle;
+    }
+    if (tex == MARNI_NULL_HANDLE) return true;
+    const MarniDX::Impl::TexSlot& s = p->slots[tex];
+    if (s.fmt == PVR_TXRFMT_ARGB4444) return false;
+
+    struct Prepared { float x, y, z, u, v; uint32_t argb; };
+    static Prepared* s_prep = nullptr;
+    static int s_prepCap = 0;
+    if (vtxCount > s_prepCap) {
+        free(s_prep);
+        s_prepCap = vtxCount + 64;
+        s_prep = (Prepared*)malloc(sizeof(Prepared) * (size_t)s_prepCap);
+        if (s_prep == nullptr) { s_prepCap = 0; return false; }
+    }
+
+    const int list = (s.fmt == PVR_TXRFMT_RGB565) ? LIST_OP : LIST_PT;
+    if (!p->inBand) { p->NewBand(); p->inBand = true; }
+    const int band = p->bandCount - 1;
+    DrawList* dl = &p->lists[list];
+    WriteHeader(p, dl, list, tex, MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA, true, true);
+    pvr_vertex_t* out = dl->Reserve(triCount * 3);
+    if (out == nullptr) return true;
+    p->AddSegment(list, dl->count - triCount * 3, triCount * 3, band);
+
+    const float su = (float)s.w / (float)s.potW, sv = (float)s.h / (float)s.potH;
+    const float xfMul = dc_fsaa ? 2.0f : 1.0f;
+    const float xfSx = (float)g_dcSet.width * 0.01f * xfMul, xfSy = (float)g_dcSet.height * 0.01f;
+    const float xfOx = (320.0f - 320.0f * (float)g_dcSet.width * 0.01f + (float)g_dcSet.posX * 2.0f) * xfMul;
+    const float xfOy = 240.0f - 240.0f * xfSy + (float)g_dcSet.posY * 2.0f;
+    for (int i = 0; i < vtxCount; ++i) {
+        Prepared& q = s_prep[i];
+        float w = vz[i];
+        if (!(w >= 0.01f)) w = 0.01f;
+        q.x = sx[i] * xfSx + xfOx;
+        q.y = sy[i] * xfSy + xfOy;
+        q.z = w;
+        q.u = uv[i * uvStride] * su;
+        q.v = uv[i * uvStride + 1] * sv;
+        q.argb = PackColor(cr[i], cg[i], cb[i], 1.0f);
+    }
+
+    float wMin = 1e30f, wMax = 0.0f;
+    for (int t = 0; t < triCount; ++t) {
+        for (int c = 0; c < 3; ++c) {
+            const Prepared& q = s_prep[idx[t * 3 + c]];
+            pvr_vertex_t& o = out[t * 3 + c];
+            o.flags = (c == 2) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+            o.x = q.x; o.y = q.y; o.z = q.z;
+            o.u = q.u; o.v = q.v;
+            o.argb = q.argb;
+            o.oargb = 0;
+            if (q.z < wMin) wMin = q.z;
+            if (q.z > wMax) wMax = q.z;
+        }
+    }
+    if (wMin < p->bands[band].wMin) p->bands[band].wMin = wMin;
+    if (wMax > p->bands[band].wMax) p->bands[band].wMax = wMax;
+    return true;
+}
+
 // Turn the collected draws' depths into the 1/w values the PVR sorts and
 // textures by (see the note at the top of the file). Walks the draws in call
 // order with a cursor that only grows.

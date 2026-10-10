@@ -8,7 +8,7 @@
 # Names: A B X Y START UP DOWN LEFT RIGHT L R. Flycast's window must not be minimised.
 # -Cable picks the video cable the console sees: 0 VGA (default), 2 RGB, 3 composite. The TV cables
 # give an interlaced 480i picture, which is a different path in the page flip (dc_video.cpp).
-param([int]$Secs = 60, [string]$Tag = "run", [int[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp, [switch]$NoCard, [string]$Emu = 'flycast_re1', [switch]$Framebuffer)
+param([int]$Secs = 60, [string]$Tag = "run", [double[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp, [switch]$NoCard, [string]$Emu = 'flycast_re1', [switch]$Framebuffer)
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $fc = "$root\tools\$Emu"   # -Emu flycast_re1b = the second copy, for a run alongside another
 if (-not $Disc) { $Disc = "$root\disc_out\re1.cdi" }
