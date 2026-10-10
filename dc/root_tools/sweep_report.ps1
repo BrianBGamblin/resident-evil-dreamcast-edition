@@ -13,7 +13,7 @@ $work = @{}; $retries = 0
 foreach ($l in $log) {
     if ($l -match '^\[SWEEP\] (.+)$') { $room = $Matches[1]; $visited++; continue }
     if ($l -match 'KallistiOS v') { $boots++; if ($boots -gt 1) { $trouble.Add("${room}: THE CONSOLE RESTARTED") } }
-    if ($l -notmatch '^\[assets\]' -and $l -match 'out of video memory|Unhandled|exception|assert|room change blocked|script room change: no stage|\[AUDIO\] no file|not a PCM WAV|too large') {
+    if ($l -notmatch '^\[assets\]' -and $l -match 'out of video memory|Unhandled|exception|assert|room change blocked|script room change: no stage|\[AUDIO\] no file|not a PCM WAV|too large|NULL command|FAILED TO LOAD|unfilled queue entry') {
         $msg = "${room}: " + $l.Substring(0, [Math]::Min(110, $l.Length))
         if (-not $trouble.Contains($msg)) { $trouble.Add($msg) }
     }
