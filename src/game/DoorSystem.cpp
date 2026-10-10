@@ -1097,7 +1097,7 @@ static void DoorComposeChain(ScaMatrixData* node, MATRIX* out)
     CompMatrix(&g_RoomCameraData, &node->worldMatrix, out);
 }
 
-int dc_door_skip_allowed(void);     // platform/dreamcast/dcopt.cpp (Dreamcast Options, SKIP DOORS WITH A OR B)
+int dc_door_skip_allowed(void);     // platform/dreamcast/dcopt.cpp (Dreamcast Options, SPEED UP DOORS)
 
 // Port-added: set by room_transition_load while it builds the destination room.
 static volatile int g_dcRoomLoadInFlight = 0;

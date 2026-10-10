@@ -39,10 +39,10 @@ uint32_t plat_script_cont_buttons(void);
 #define SET_FILE  "RE1DCOPT"
 
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
-// RDC3: loading during the door animation, on; RDC4: skipping doors with A or B, on).
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, {0} };
+// RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off).
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, {0} };
 
-// DoorSystem.cpp asks before it lets A or B end a door animation early.
+// DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
 
 DcSettings g_dcSet = kDefaults;
@@ -147,7 +147,7 @@ const Option kOptions[] = {
     { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON },
     { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
     { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON },
-    { "SKIP DOORS WITH A OR B",  &g_dcSet.doorSkip, 0, 1,   K_OFFON },
+    { "SPEED UP DOORS (A OR B)", &g_dcSet.doorSkip, 0, 1,   K_OFFON },
     { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
     { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
     { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS },
