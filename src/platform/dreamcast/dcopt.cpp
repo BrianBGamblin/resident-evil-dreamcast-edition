@@ -229,7 +229,12 @@ void dcopt_apply(void)
     // TV cables. The game always draws 640x480; what changes is how the video
     // chip puts it out. The numbers are KOS's 640x480 interlaced mode (vid_mode),
     // which is what the console starts in.
-    const uint32_t stride4 = (uint32_t)(vid_mode->width * 16) / 4;      // RGB565: 32-bit words a line
+    // RGB565 is 2 bytes a pixel: 640 pixels are 320 32-bit words (KOS video.c writes
+    // width * bytes / 4 - 1 here). This read "width * 16 / 4" at first, 2560, which
+    // overflows the register's 10-bit width field into the height and modulus fields:
+    // a scrambled picture on every TV cable of a real console, 480i included, that the
+    // emulator showed as perfect because it does not scan out through this register.
+    const uint32_t stride4 = (uint32_t)(vid_mode->width * 2) / 4;
     if (g_dcSet.tv240) {
         // 240p: one field of 240 lines sixty times a second, no interlace, the
         // way the PlayStation original went out. No flicker, visible scanlines

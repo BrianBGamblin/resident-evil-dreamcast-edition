@@ -605,6 +605,36 @@ void FlushTmdObjects(void)
             // First normal (flat-shaded primitives only fill vertex 0)
             float flatN[3] = { vbuf[3], vbuf[4], vbuf[5] };
 
+            // Lighting set up once for the object (the profiler had the per-vertex
+            // version, TmdComputeLight, at 16% of a heavy room's whole frame on the
+            // Dreamcast). The same arithmetic, regrouped: TmdComputeLight rotates
+            // each normal into view space and dots it with the light,
+            //     d = -((R n) . L)
+            // which is n dotted with the light carried back into the object's own
+            // space, -(R^T L), a vector that does not change from vertex to vertex.
+            // The ambient colour's three divisions leave the vertex loop as well,
+            // and a light with no colour adds nothing, so it is left out.
+            float ambR = 0.0f, ambG = 0.0f, ambB = 0.0f;
+            float litDir[3][3], litCol[3][3];
+            int   litCount = 0;
+            if (!unlit) {
+                const TmdLightState* ls = &g_tmdLight[i];
+                ambR = (float)((ls->ambient >> 16) & 0xFF) / 255.0f;
+                ambG = (float)((ls->ambient >> 8)  & 0xFF) / 255.0f;
+                ambB = (float)( ls->ambient        & 0xFF) / 255.0f;
+                for (int li = 0; li < 3; li++) {
+                    const float lx = ls->dir[li][0], ly = ls->dir[li][1], lz = ls->dir[li][2];
+                    const float* c = ls->col[li];
+                    if (c[0] == 0.0f && c[1] == 0.0f && c[2] == 0.0f) continue;
+                    litDir[litCount][0] = -(M[0] * lx + M[1] * ly + M[2]  * lz);
+                    litDir[litCount][1] = -(M[4] * lx + M[5] * ly + M[6]  * lz);
+                    litDir[litCount][2] = -(M[8] * lx + M[9] * ly + M[10] * lz);
+                    litCol[litCount][0] = c[0]; litCol[litCount][1] = c[1]; litCol[litCount][2] = c[2];
+                    litCount++;
+                }
+            }
+            float* depthNdc = sx + vtxCount * 3;    // the depth-buffer value, once a vertex
+
             for (int v = 0; v < vtxCount; v++) {
                 const float* vtx = vbuf + v * 11;
                 float x = vtx[0], y = vtx[1], z = vtx[2];
@@ -613,6 +643,7 @@ void FlushTmdObjects(void)
                 float vz = M[2] * x + M[6] * y + M[10] * z + M[14];
 
                 vzArr[v] = vz;
+                depthNdc[v] = TmdDepthNdc(vz);
                 if (vz < nearZ) {
                     clipped[v] = 1;
                     sx[v] = sy[v] = 0.0f;
@@ -651,7 +682,18 @@ void FlushTmdObjects(void)
                     // the first vertex's normal.
                     const float* n = vtx + 3;
                     if (n[0] == 0.0f && n[1] == 0.0f && n[2] == 0.0f) n = flatN;
-                    TmdComputeLight(&g_tmdLight[i], n, M, &cr[v], &cg[v], &cb[v]);
+                    float lr = ambR, lg = ambG, lb = ambB;
+                    for (int li = 0; li < litCount; li++) {
+                        const float d = n[0] * litDir[li][0] + n[1] * litDir[li][1] + n[2] * litDir[li][2];
+                        if (d > 0.0f) {
+                            lr += d * litCol[li][0];
+                            lg += d * litCol[li][1];
+                            lb += d * litCol[li][2];
+                        }
+                    }
+                    cr[v] = (lr > 1.0f) ? 1.0f : lr;
+                    cg[v] = (lg > 1.0f) ? 1.0f : lg;
+                    cb[v] = (lb > 1.0f) ? 1.0f : lb;
                     cr[v] *= vtx[6]; cg[v] *= vtx[7]; cb[v] *= vtx[8];
                     // The original multiplies the lit colour by the object's
                     // colour scale before the 0..255 clamp: 0x00447169
@@ -729,15 +771,15 @@ void FlushTmdObjects(void)
                     const float* v0 = vbuf + i0 * 11;
                     const float* v1 = vbuf + i1 * 11;
                     const float* v2 = vbuf + i2 * 11;
-                    o[0]  = x0; o[1]  = y0; o[2]  = TmdDepthNdc(vzArr[i0]);
+                    o[0]  = x0; o[1]  = y0; o[2]  = depthNdc[i0];
                     o[3]  = vzArr[i0];
                     o[4]  = v0[9];  o[5]  = v0[10];
                     o[6]  = cr[i0]; o[7]  = cg[i0]; o[8]  = cb[i0]; o[9]  = triAlpha;
-                    o[10] = x1; o[11] = y1; o[12] = TmdDepthNdc(vzArr[i1]);
+                    o[10] = x1; o[11] = y1; o[12] = depthNdc[i1];
                     o[13] = vzArr[i1];
                     o[14] = v1[9];  o[15] = v1[10];
                     o[16] = cr[i1]; o[17] = cg[i1]; o[18] = cb[i1]; o[19] = triAlpha;
-                    o[20] = x2; o[21] = y2; o[22] = TmdDepthNdc(vzArr[i2]);
+                    o[20] = x2; o[21] = y2; o[22] = depthNdc[i2];
                     o[23] = vzArr[i2];
                     o[24] = v2[9];  o[25] = v2[10];
                     o[26] = cr[i2]; o[27] = cg[i2]; o[28] = cb[i2]; o[29] = triAlpha;

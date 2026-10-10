@@ -16,6 +16,7 @@
 #include <kos.h>
 #include <dc/maple.h>
 #include <dc/maple/vmu.h>
+#include <dc/vmufs.h>
 
 #include <string.h>
 
@@ -93,6 +94,19 @@ void Trace(int spacing, int phase)    // spacing 0 = flat line
     }
 }
 
+// Send the picture, and hold the memory card file system's lock until the card has
+// taken it. vmu_draw_lcd only queues the exchange and returns; until the next vertical
+// blank the card's one transfer frame stays in use, and a save that starts in that
+// window fails at its first block read (KOS's vmu_block_read gives up at once on a
+// busy frame). With the lock held a save simply waits the few milliseconds.
+void Send(maple_device_t* dev)
+{
+    vmufs_mutex_lock();
+    vmu_draw_lcd_rotated(dev, s_lcd);
+    for (int i = 0; i < 20 && dev->frame.state != MAPLE_FRAME_VACANT; i++) thd_sleep(5);
+    vmufs_mutex_unlock();
+}
+
 void* LcdThread(void*)
 {
     bool cleared = false;
@@ -108,12 +122,13 @@ void* LcdThread(void*)
 
         memset(s_lcd, 0, sizeof(s_lcd));
         if (!g_dcSet.vmuBeat) {
-            if (!cleared) { vmu_draw_lcd_rotated(dev, s_lcd); cleared = true; }
+            if (!cleared) { Send(dev); cleared = true; }
             continue;
         }
         cleared = false;
 
-        if (s_lastGameFrameMs == 0 || now - s_lastGameFrameMs > IN_GAME_MS) {
+        // signed: the game's thread may stamp a time just after `now` was read
+        if (s_lastGameFrameMs == 0 || (int32_t)(now - s_lastGameFrameMs) > IN_GAME_MS) {
             Text(6, "RESIDENT");
             Text(18, "EVIL");
         } else {
@@ -134,7 +149,7 @@ void* LcdThread(void*)
             Trace(level >= 0 ? kSpacing[level] : 0, (int)(phase256 >> 8));
             Text(24, word);
         }
-        vmu_draw_lcd_rotated(dev, s_lcd);
+        Send(dev);
     }
     return NULL;
 }

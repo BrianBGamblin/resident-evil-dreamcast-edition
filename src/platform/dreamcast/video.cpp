@@ -148,18 +148,60 @@ uint32_t ReadRecord(bool silent)
 }
 
 // A record that starts a group of pictures: the decoder can begin on it.
-bool GroupStart(uint32_t n)
+bool GroupStart(const uint8_t* p, uint32_t n)
 {
-    return n >= 4 && s_record[0] == 0 && s_record[1] == 0 && s_record[2] == 1 &&
-           (s_record[3] == 0xB3 || s_record[3] == 0xB8);
+    return n >= 4 && p[0] == 0 && p[1] == 0 && p[2] == 1 && (p[3] == 0xB3 || p[3] == 0xB8);
+}
+
+// Records read ahead of the decoder. The sound of a record goes to the mixer the
+// moment the record is read, so reading has to keep to the clock whatever the
+// decoder is doing: about half a second of records is kept read (Pump), their
+// pictures waiting here. Before this the decoder pulled each record as it
+// needed it, and a slow decoder starved the sound and then ran it late.
+#define QUEUE_MAX 16
+struct Queued { uint8_t* data; uint32_t cap, size; };
+Queued s_queue[QUEUE_MAX];
+uint32_t s_queueHead = 0, s_queueCount = 0;
+
+void QueueClear(void) { s_queueHead = s_queueCount = 0; }
+
+// Read one record into the queue. FALSE at the end of the file or when it is full.
+bool QueueRead(void)
+{
+    if (s_queueCount >= QUEUE_MAX) return false;
+    uint32_t n = ReadRecord(false);
+    if (n == 0) return false;
+    Queued& q = s_queue[(s_queueHead + s_queueCount) % QUEUE_MAX];
+    if (n > q.cap) {
+        free(q.data);
+        q.cap = n + 4 * 1024;
+        q.data = (uint8_t*)malloc(q.cap);
+        if (q.data == NULL) { q.cap = 0; return false; }
+    }
+    memcpy(q.data, s_record, n);
+    q.size = n;
+    s_queueCount++;
+    return true;
+}
+
+// Keep the records up to half a second past the picture due now read. One record
+// past the segment's end is allowed: the decoder finishes a picture when it sees
+// the start of the next.
+void Pump(uint32_t due)
+{
+    Movie& m = s_movie;
+    const uint32_t ahead = due + m.fps1000 / 2000 + 1;
+    uint32_t limit = m.endPicture + 1 < m.pictures ? m.endPicture + 1 : m.pictures;
+    while (m.nextRecord < ahead && m.nextRecord < limit) {
+        if (!QueueRead()) break;
+    }
 }
 
 // Set by the tick when the decoder has fallen well behind the clock (a console
 // that cannot decode a picture in the time one is shown for). A picture that
-// leans on the one before cannot be left out by itself, so pictures are passed
-// over, sound still played, up to the next group start. The movie hitches once
-// and is back in step with its sound, where otherwise it would slip further
-// behind for as long as it runs.
+// leans on the one before cannot be left out by itself, so the waiting pictures
+// are passed over up to the next group start. The picture hitches once and is
+// back with the clock, and with the sound, which never left it.
 bool s_skipToGroup = false;
 
 // pl_mpeg ran out of data: hand it the next picture.
@@ -167,15 +209,20 @@ void LoadCallback(plm_buffer_t* buffer, void*)
 {
     Movie& m = s_movie;
     for (;;) {
-        uint32_t n = ReadRecord(false);
-        if (n == 0) { plm_buffer_signal_end(buffer); return; }
-        if (s_skipToGroup && !GroupStart(n)) { m.shown++; m.dropped++; continue; }
+        if (s_queueCount == 0) {
+            const uint32_t limit = m.endPicture + 1 < m.pictures ? m.endPicture + 1 : m.pictures;
+            if (m.nextRecord >= m.pictures) { plm_buffer_signal_end(buffer); return; }
+            if (m.nextRecord >= limit || !QueueRead()) return;     // the segment's end: nothing more for now
+        }
+        Queued& q = s_queue[s_queueHead];
+        s_queueHead = (s_queueHead + 1) % QUEUE_MAX;
+        s_queueCount--;
+        if (s_skipToGroup && !GroupStart(q.data, q.size)) { m.shown++; m.dropped++; continue; }
         s_skipToGroup = false;
-        plm_buffer_write(buffer, s_record, n);
+        plm_buffer_write(buffer, q.data, q.size);
         return;
     }
 }
-
 void OpenDecoder(void)
 {
     Movie& m = s_movie;
@@ -236,6 +283,7 @@ void CloseMovie(void)
         }
     }
     s_skipToGroup = false;
+    QueueClear();
     if (m.decoder != NULL) plm_video_destroy(m.decoder);
     if (m.fd != FILEHND_INVALID) fs_close(m.fd);
     m = Movie();
@@ -248,14 +296,15 @@ void CloseMovie(void)
 void StartSegment(uint32_t from, uint32_t to)
 {
     Movie& m = s_movie;
+    s_skipToGroup = false;
     if (from > m.nextRecord) {
+        QueueClear();              // read ahead for the part being jumped over
         OpenDecoder();
         uint32_t pending = 0;
         while (m.nextRecord < m.pictures) {
             pending = ReadRecord(true);
             if (pending == 0) break;
-            const bool groupStart = pending >= 4 && s_record[0] == 0 && s_record[1] == 0 &&
-                                    s_record[2] == 1 && (s_record[3] == 0xB3 || s_record[3] == 0xB8);
+            const bool groupStart = GroupStart(s_record, pending);
             if (m.nextRecord > from && groupStart) break;
             pending = 0;
         }
@@ -331,6 +380,7 @@ void plat_video_close(void)
     if (s_texture != NULL) { pvr_mem_free(s_texture); s_texture = NULL; }
     free(s_pixels); s_pixels = NULL;
     free(s_record); s_record = NULL; s_recordCap = 0;
+    for (int i = 0; i < QUEUE_MAX; i++) { free(s_queue[i].data); s_queue[i].data = NULL; s_queue[i].cap = 0; }
 }
 
 BOOL plat_video_is_active(void)
@@ -358,6 +408,7 @@ void plat_video_tick(void)
         // second in the slowed-decoder test where this shows 13.)
         uint32_t due = m.startPicture +
                        (uint32_t)((uint64_t)(plat_time_ms() - m.startMs) * m.fps1000 / 1000000);
+        Pump(due);
         plm_frame_t* frame = NULL;
         for (int n = 0; n < 1 && m.shown <= due && m.shown < m.endPicture; n++) {
             // more than a third of a second behind: give up on catching up picture by picture

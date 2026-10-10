@@ -8,7 +8,7 @@
 # Names: A B X Y START UP DOWN LEFT RIGHT L R. Flycast's window must not be minimised.
 # -Cable picks the video cable the console sees: 0 VGA (default), 2 RGB, 3 composite. The TV cables
 # give an interlaced 480i picture, which is a different path in the page flip (dc_video.cpp).
-param([int]$Secs = 60, [string]$Tag = "run", [int[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp, [switch]$NoCard, [string]$Emu = 'flycast_re1')
+param([int]$Secs = 60, [string]$Tag = "run", [int[]]$Shots = @(), [string]$Disc = "", [switch]$KeepVmu, [int]$Cable = 0, [switch]$Ram32, [string[]]$Pad = @(), [switch]$JumpPack, [int]$Pads = 1, [switch]$Interp, [switch]$NoCard, [string]$Emu = 'flycast_re1', [switch]$Framebuffer)
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $fc = "$root\tools\$Emu"   # -Emu flycast_re1b = the second copy, for a run alongside another
 if (-not $Disc) { $Disc = "$root\disc_out\re1.cdi" }
@@ -48,6 +48,13 @@ $ram = if ($Ram32) { "yes" } else { "no" }
 $cfg = $cfg -replace "Dreamcast\.RamMod32MB = \w+", "Dreamcast.RamMod32MB = $ram"
 # -JumpPack puts a vibration pack in the second slot of controller A instead of the second memory
 # card (the game saves to the first), to exercise the rumble code.
+# -Framebuffer makes the emulator show the picture the way a television gets it: read back from
+# video memory through the display registers (size, line step, interlace). Without it Flycast
+# shows what was drawn and never looks at them, which is how a wrong FB_SIZE value that scrambles
+# every TV-cable picture on a console looked perfect here. Use it with -Cable 2 or 3 whenever the
+# video registers are touched.
+$emuFb = if ($Framebuffer) { "yes" } else { "no" }
+$cfg = $cfg -replace "rend\.EmulateFramebuffer = \w+", "rend.EmulateFramebuffer = $emuFb"
 $slot2 = if ($JumpPack) { 3 } else { 1 }
 # -NoCard leaves both slots of controller A empty: no memory card and no screen on it.
 $slot1 = 1; if ($NoCard) { $slot1 = 10; $slot2 = 10 }
