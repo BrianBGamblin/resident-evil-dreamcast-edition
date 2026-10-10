@@ -386,3 +386,25 @@ void CleanupVideoConfigAndSaveAllSettings(void)
     g_bHasFinalizedSettings = TRUE;
     ConfigFile_Save();
 }
+
+// ---- loading while the door animation plays (kos_fs_iso9660.c, cooperative reads) ----
+extern "C" {
+extern int (*dc_cd_coop_wanted)(void);
+extern void (*dc_cd_coop_yield)(void);
+}
+
+// The caller may wait a frame at a time when it is the game's loading task (task 0, in
+// the game's own thread) and a door animation is running to fill those frames.
+static int CoopWanted(void)
+{
+    return g_dcSet.loadDoors && thd_get_current() == (kthread_t*)dc_game_thread && g_CurrentTaskID == 0 &&
+           (g_main_state_flags & MSF_ROOM_TRANSITION) != 0;
+}
+
+static void CoopYield(void) { Task_sleep(1); }
+
+void dc_coop_install(void)
+{
+    dc_cd_coop_wanted = CoopWanted;
+    dc_cd_coop_yield = CoopYield;
+}

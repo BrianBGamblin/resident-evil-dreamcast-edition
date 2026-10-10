@@ -41,6 +41,7 @@ extern "C" unsigned dc_index_entries(void);
 
 void audio_trace_flush(void);   // audio.cpp
 void dc_vmu_lcd_start(void);    // vmu_lcd.cpp
+void dc_coop_install(void);     // platform.cpp
 
 static void* game_main(void*)
 {
@@ -77,6 +78,7 @@ static void* game_main(void*)
 
     dcopt_apply();
     dc_vmu_lcd_start();
+    dc_coop_install();
 
     g_bWindowFocused = TRUE;
     g_bWindowActive  = TRUE;

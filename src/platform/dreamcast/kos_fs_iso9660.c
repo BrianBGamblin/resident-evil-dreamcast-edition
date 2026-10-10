@@ -42,6 +42,8 @@ ISO9660 systems, as these were used as references as well.
 
 #include <kos/thread.h>
 #include <kos/mutex.h>
+#include <kos/sem.h>
+#include <stdbool.h>
 #include <kos/fs.h>
 #include <kos/opts.h>
 #include <kos/dbglog.h>
@@ -1157,7 +1159,7 @@ static const uint8_t *dc_ra_get(iso_fd_t *fd, uint32_t sector) {
 }
 
 /* Read from a file */
-static ssize_t iso_read(void * h, void *buf, size_t bytes) {
+static ssize_t iso_read_sync(void * h, void *buf, size_t bytes) {
     int rv, c;
     size_t toread, thissect;
     uint8 * outbuf;
@@ -1338,6 +1340,75 @@ read_error:
     errno = EIO;
     mutex_unlock(&fh_mutex);
     return -1;
+}
+
+/*
+ * Reads that let the game go on drawing. The PlayStation game loads the next room while
+ * its door animation plays: the CD read runs by itself and the loading task sleeps until
+ * it is done. The PC game this port comes from reads the whole room in one go before the
+ * door moves, which on a hard disk nobody sees and on a disc drive is three or four
+ * seconds of a frozen black screen followed by the full six-second door.
+ *
+ * When the game says it can wait (dc_cd_coop_wanted: its loading task is the caller and a
+ * door animation is running), a larger read is handed to a helper thread and the caller
+ * yields a frame at a time (dc_cd_coop_yield) until it is done. The door animates through
+ * the read, and a door change costs the longer of the two, not their sum.
+ */
+int (*dc_cd_coop_wanted)(void) = NULL;
+void (*dc_cd_coop_yield)(void) = NULL;
+unsigned dc_cd_coop_reads = 0;
+
+/* The game's loaders come through stdio, which asks for a file in pieces of 32 KB or less,
+   so the bar has to sit below that: at 48 KB nothing qualified and nothing was gained.
+   Smaller reads (headers, short sounds) are done on the spot. */
+#define DC_COOP_MIN_BYTES (16 * 1024)
+static struct {
+    void *h, *buf;
+    size_t bytes;
+    ssize_t result;
+    int err;
+    volatile int done;
+    int busy;               /* touched by the game's thread only */
+    int started;
+    semaphore_t go;
+} coop;
+
+static void *dc_coop_worker(void *param) {
+    (void)param;
+    for(;;) {
+        sem_wait(&coop.go);
+        errno = 0;
+        coop.result = iso_read_sync(coop.h, coop.buf, coop.bytes);
+        coop.err = errno;
+        coop.done = 1;
+    }
+    return NULL;
+}
+
+static ssize_t iso_read(void * h, void *buf, size_t bytes) {
+    if(bytes >= DC_COOP_MIN_BYTES && !coop.busy && dc_cd_coop_wanted && dc_cd_coop_yield && dc_cd_coop_wanted()) {
+        if(!coop.started) {
+            kthread_attr_t attr = { 0 };
+            sem_init(&coop.go, 0);
+            attr.stack_size = 32 * 1024;
+            attr.label = "disc read";
+            attr.create_detached = true;
+            if(thd_create_ex(&attr, dc_coop_worker, NULL) == NULL)
+                return iso_read_sync(h, buf, bytes);
+            coop.started = 1;
+        }
+        coop.busy = 1;
+        coop.h = h; coop.buf = buf; coop.bytes = bytes;
+        coop.done = 0;
+        sem_signal(&coop.go);
+        while(!coop.done)
+            dc_cd_coop_yield();
+        coop.busy = 0;
+        dc_cd_coop_reads++;
+        if(coop.result < 0) errno = coop.err;
+        return coop.result;
+    }
+    return iso_read_sync(h, buf, bytes);
 }
 
 /* Seek elsewhere in a file */

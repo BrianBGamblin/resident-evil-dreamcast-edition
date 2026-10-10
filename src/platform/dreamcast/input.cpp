@@ -92,6 +92,10 @@ static DWORD ScriptMask(void)
                 }
                 {
                     float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f LOADDOORS %d", &at, &value) == 2) {    // the options switch, for A/B timing
+                        g_dcSet.loadDoors = (int8_t)(value != 0);
+                        continue;
+                    }
                     if (sscanf(line, "%f SLOWMOVIE %d", &at, &value) == 2) {    // from the start, whatever the time
                         dc_sim_slow_movie_ms = value;
                         continue;
