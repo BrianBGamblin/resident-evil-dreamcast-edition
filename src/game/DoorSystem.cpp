@@ -968,9 +968,20 @@ static int door_op_message(void)
 }
 
 // 0x20: play_sfx - waits for the BGM-ready flag (flags2 bit 0x800000) to clear
+// Port-added: set once the destination room has begun loading during this door.
+// Declared here for door_op_sfx; see room_transition_load and the end of DoorAnimLoop.
+static volatile int g_dcRoomLoadSeen = 0;
+
 static int door_op_sfx(void)
 {
-    if ((g_main_state_flags2 & MSF2_SND_BUSY) != 0) {
+    // The wait is for a flag the destination room's own script raises while it loads and
+    // update_room_bgm lowers after the door has finished. In the PC order of things the
+    // room is loaded before the door's script runs, and the script's own clear (op 0x25)
+    // comes ahead of its sounds, so the wait never bites. With the room loading during
+    // the door (LOAD DURING DOORS) the flag can go up after that clear, and the door then
+    // stood still for twelve seconds waiting for something that only happens once it is
+    // over (stage 0 room 01 in the sweep). Once the load has begun, do not wait.
+    if ((g_main_state_flags2 & MSF2_SND_BUSY) != 0 && g_dcRoomLoadSeen == 0) {
         g_doorState &= ~2u;             // suspend dispatch until the flag clears
         return 0;
     }
@@ -1133,7 +1144,7 @@ static void DoorAnimLoop(void)
                 }
                 g_doorCmdCur++;
             }
-        } else if ((g_main_state_flags2 & MSF2_SND_BUSY) == 0) {
+        } else if ((g_main_state_flags2 & MSF2_SND_BUSY) == 0 || g_dcRoomLoadSeen != 0) {
             g_doorState |= 2;
         }
 
@@ -1451,6 +1462,7 @@ void room_transition_load(void)
 
     g_roomTransitionBusy   = 1;
     g_AttractModeIdleTimer = 1;
+    g_dcRoomLoadSeen       = 0;     // port-added (door_op_sfx)
 
     object_delete_00442170(0);
     SetScreenOffset(160, 120);
@@ -1529,6 +1541,7 @@ void room_transition_load(void)
     // stage change needs the heavier init_room, which re-points the stage data
     // and BGM tables first.
     g_dcRoomLoadInFlight = 1;     // port-added: see the end of DoorAnimLoop
+    g_dcRoomLoadSeen = 1;         // and door_op_sfx
     if ((flags & 0x80) == 0) {
         BuildEnemySnap();
         g_AttractMode_RoomCameraId = g_roomId;
