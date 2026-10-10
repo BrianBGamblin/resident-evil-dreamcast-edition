@@ -11,8 +11,12 @@ GDV layout (little endian):
   per picture: u32 video bytes, u32 audio bytes, the MPEG-1 bytes (sequence/GOP headers kept in
   front of the picture they precede), then the PCM (s16 interleaved) that plays during it.
 
-MPEG-1 has no 10 fps: the stream is written as 24 fps with exactly one picture per source frame,
+MPEG-1 has no 10 or 15 fps: the stream is written as 24 fps with exactly one picture per frame,
 and the header carries the real rate, which is what the player times by.
+
+Smoothing: the PC movies are only 10 fps. Sources slower than SMOOTH_FPS get in-between frames
+by motion interpolation (ffmpeg minterpolate) up to SMOOTH_FPS. 15 is about what the console's
+decoder can keep up with at 320x240. 'make_movies.py <src> <out> plain' leaves the rate alone.
 
 Needs ffmpeg and ffprobe on PATH. Default: ../assets/USA/Movie -> ../movies_out. Files that are
 up to date are skipped.
@@ -23,6 +27,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', '..', 'assets', 'USA', 'Movie')
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, '..', '..', 'movies_out')
 RATE, CH = 22050, 2
+SMOOTH_FPS = 0 if (len(sys.argv) > 3 and sys.argv[3] == 'plain') else 15
+MINTERP = 'minterpolate=fps=%d:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff'
 FF = shutil.which('ffmpeg') or os.path.expanduser(r'~\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe')
 FP = shutil.which('ffprobe') or os.path.expanduser(r'~\AppData\Local\Microsoft\WinGet\Links\ffprobe.exe')
 VENC = ['-an', '-c:v', 'mpeg1video', '-b:v', '900k', '-maxrate', '1400k', '-bufsize', '1200k',
@@ -58,8 +64,14 @@ def convert(src, dst):
     fps = source_fps(src)
     tmp = tempfile.mkdtemp()
     m1v, pcm = os.path.join(tmp, 'v.m1v'), os.path.join(tmp, 'a.raw')
-    # '-r 24' in front of the input reads the source's frames as 24 a second: one picture each
-    subprocess.run([FF, '-v', 'error', '-y', '-r', '24', '-i', src] + VENC + [m1v], check=True)
+    if SMOOTH_FPS and fps < SMOOTH_FPS - 0.5:
+        # interpolate to SMOOTH_FPS, then renumber the frames as 24 a second: one picture each
+        vf = (MINTERP % SMOOTH_FPS) + ',setpts=N/(24*TB)'
+        subprocess.run([FF, '-v', 'error', '-y', '-i', src, '-vf', vf] + VENC + [m1v], check=True)
+        fps = float(SMOOTH_FPS)
+    else:
+        # '-r 24' in front of the input reads the source's frames as 24 a second: one picture each
+        subprocess.run([FF, '-v', 'error', '-y', '-r', '24', '-i', src] + VENC + [m1v], check=True)
     subprocess.run([FF, '-v', 'error', '-y', '-i', src, '-vn', '-ac', str(CH), '-ar', str(RATE), '-f', 's16le', pcm], check=True)
     es, au = open(m1v, 'rb').read(), open(pcm, 'rb').read()
     shutil.rmtree(tmp)

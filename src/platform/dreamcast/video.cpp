@@ -51,6 +51,10 @@ struct Movie {
     bool          active = false;    // a segment is playing
     bool          endEvent = false;
     bool          havePicture = false;
+    // how the decoder keeps up (printed when the movie closes)
+    uint32_t      decodeUs = 0, decoded = 0;   // pl_mpeg, per picture
+    uint32_t      showUs = 0, showed = 0;      // colour conversion + texture upload
+    uint32_t      doubles = 0;                 // ticks that had to decode two pictures
 };
 
 Movie s_movie;
@@ -191,6 +195,11 @@ void Draw(void)
 void CloseMovie(void)
 {
     Movie& m = s_movie;
+    if (m.decoded > 0) {
+        printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu catch-up ticks\n",
+               (unsigned long)m.decoded, (unsigned long)(m.decodeUs / m.decoded), (unsigned long)m.showed,
+               (unsigned long)(m.showed ? m.showUs / m.showed : 0), (unsigned long)m.doubles);
+    }
     if (m.decoder != NULL) plm_video_destroy(m.decoder);
     if (m.fd != FILEHND_INVALID) fs_close(m.fd);
     m = Movie();
@@ -311,14 +320,21 @@ void plat_video_tick(void)
                        (uint32_t)((uint64_t)(plat_time_ms() - m.startMs) * m.fps1000 / 1000000);
         plm_frame_t* frame = NULL;
         for (int n = 0; n < 2 && m.shown <= due && m.shown < m.endPicture; n++) {
+            const uint64_t t0 = timer_us_gettime64();
             plm_frame_t* f = plm_video_decode(m.decoder);
             if (f == NULL) { m.shown = m.endPicture; break; }
+            m.decodeUs += (uint32_t)(timer_us_gettime64() - t0);
+            m.decoded++;
+            if (n == 1) m.doubles++;
             frame = f;
             m.shown++;
         }
         if (frame != NULL) {
+            const uint64_t t0 = timer_us_gettime64();
             ToRgb565(frame, s_pixels);
             pvr_txr_load(s_pixels, s_texture, TEX_W * TEX_H * 2);
+            m.showUs += (uint32_t)(timer_us_gettime64() - t0);
+            m.showed++;
             m.havePicture = true;
         }
         if (m.shown >= m.endPicture) {
