@@ -297,7 +297,14 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
     if (out == nullptr) return;
     p->AddSegment(list, dl->count - triCount * 3, triCount * 3, band);
 
+    // Picture position and size (dc_picture_xform), worked out once for the batch:
+    // x' = x * sx + ox. At the default 100% and no offset that is x itself, exactly.
+    const float xfSx = (float)g_dcSet.width * 0.01f, xfSy = (float)g_dcSet.height * 0.01f;
+    const float xfOx = 320.0f - 320.0f * xfSx + (float)g_dcSet.posX * 2.0f;
+    const float xfOy = 240.0f - 240.0f * xfSy + (float)g_dcSet.posY * 2.0f;
+
     float wMin = 1e30f, wMax = 0.0f;
+    int corner = 0;
     for (int i = 0; i < triCount * 3; ++i) {
         const float* v = verts + i * 10;
         // z holds the view-space depth until AssignDepth turns it into 1/w
@@ -308,10 +315,10 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
             if (w < wMin) wMin = w;
             if (w > wMax) wMax = w;
         }
-        out[i].flags = ((i % 3) == 2) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
-        out[i].x = v[0];
-        out[i].y = v[1];
-        dc_picture_xform(&out[i].x, &out[i].y);
+        if (++corner == 3) { corner = 0; out[i].flags = PVR_CMD_VERTEX_EOL; }
+        else out[i].flags = PVR_CMD_VERTEX;
+        out[i].x = v[0] * xfSx + xfOx;
+        out[i].y = v[1] * xfSy + xfOy;
         out[i].z = w;
         out[i].u = v[4] * su;
         out[i].v = v[5] * sv;
