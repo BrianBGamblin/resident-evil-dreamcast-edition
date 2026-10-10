@@ -24,6 +24,7 @@
 
 void DebugScript_RoomChangeIfRequested(void);   // DebugMenu.cpp
 int  DebugScript_EndingRequested(void);         // DebugMenu.cpp
+void dc_rumble_game_frame(void);                // platform/dreamcast/rumble.cpp
 void dc_vmu_game_frame(void);                   // platform/dreamcast/vmu_lcd.cpp
 
 // Forward declarations for functions only used within game_loop
@@ -363,6 +364,7 @@ LAB_00480e89:
                 if (DebugScript_EndingRequested()) return 0;   // test script: straight to the ending
 #ifdef RE1_DREAMCAST
                 dc_vmu_game_frame();    // the memory card's screen shows the heartbeat while a game runs
+                dc_rumble_game_frame(); // the vibration pack answers a hit
 #endif
 
                 // 0x00480f70-0x00480f90: Debug save menu

@@ -35,12 +35,12 @@ int plat_card_write(const char* name, const char* description, const void* data,
 int plat_card_read(const char* name, void* data, int size);
 uint32_t plat_script_cont_buttons(void);
 
-#define SET_MAGIC 0x34434452   // 'RDC4'
+#define SET_MAGIC 0x35434452   // 'RDC5'
 #define SET_FILE  "RE1DCOPT"
 
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
-// RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off).
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, {0} };
+// RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off; RDC5: VIBRATION, on).
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, {0} };
 
 // DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
@@ -146,6 +146,7 @@ const Option kOptions[] = {
     { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
     { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON },
     { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON },
+    { "VIBRATION",               &g_dcSet.rumble,  0,  1,   K_OFFON },
     { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
     { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON },
     { "SPEED UP DOORS (A OR B)", &g_dcSet.doorSkip, 0, 1,   K_OFFON },
@@ -356,7 +357,7 @@ void dcopt_frame(void)
 
     Text(176, 36, COL_TITLE, "DREAMCAST OPTIONS");
     for (int i = 0; i < kOptionCount; i++) {
-        const int y = 70 + i * 18;
+        const int y = 60 + i * 18;
         const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, kOptions[i].label);

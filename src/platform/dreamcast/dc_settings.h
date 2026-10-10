@@ -25,7 +25,8 @@ struct DcSettings {
     int8_t loadDoors;   // 1 = the next room loads while its door animation plays (kos_fs_iso9660.c, cooperative reads)
     int8_t doorSkip;    // SPEED UP DOORS: 1 = A or B ends a door animation early (the PC game's own skip); off by default
     int8_t edgeAA;      // SMOOTH EDGES: 1 = the PVR draws 1280 wide and blends down to 640; read once at start-up
-    int8_t reserved[4];
+    int8_t rumble;      // VIBRATION: 1 = the vibration pack kicks with a shot and a hit (rumble.cpp)
+    int8_t reserved[3];
 };
 
 extern DcSettings g_dcSet;

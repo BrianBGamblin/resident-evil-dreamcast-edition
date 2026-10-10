@@ -4603,6 +4603,7 @@ static void player_behavior_13_gun_hold_input(void)
 // Sets the auto-aim raise pose (motion (dir+2)*3), spawns the lock-on fan
 // billboards, then runs the fire state in the same frame.
 // ============================================================================
+void dc_rumble_fire(int weaponIdx);     // platform/dreamcast/rumble.cpp
 static void player_behavior_14_autoaim_fire(void);
 static void player_behavior_14_autoaim_raise(void)
 {
@@ -4641,6 +4642,9 @@ static void player_behavior_14_autoaim_fire(void)
     // ---- ammo decrement + muzzle billboard (g_weaponFireBillboard b0 = frame)
     if (g_weaponFireBillboard[weaponIdx].b0 == g_playerEntity.animation_frame_id) {
         ((unsigned char*)g_ItemSlotsPointer)[g_EquippedItemId * 2 - 1] -= 1;
+#ifdef RE1_DREAMCAST
+        dc_rumble_fire(weaponIdx);     // the vibration pack kicks with the shot
+#endif
 
         if (weaponIdx == 8) {   // special weapon: alternate billboard entry
             unsigned char ammo = weapon_autoaim_check();
