@@ -1,8 +1,9 @@
 // dcopt.cpp - Dreamcast Options: the console's own adjustments, in a screen of
 // the port's own, opened anywhere by holding L + R and pressing START.
 //
-//   Picture:    position across / down, width, height, flicker filter (TV
-//               cables), smoothing
+//   Picture:    position across / down, width, height, TV picture (480i or
+//               240p on the TV cables; VGA is always 480p), flicker filter
+//               (480i), smoothing
 //   Sound:      stereo / mono
 //   Movies:     the logo and title movies at start-up
 //   Controller: swap A and B, swap L and R
@@ -35,7 +36,7 @@ uint32_t plat_script_cont_buttons(void);
 #define SET_MAGIC 0x31434452   // 'RDC1'
 #define SET_FILE  "RE1DCOPT"
 
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, {0} };
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, {0} };
 
 DcSettings g_dcSet = kDefaults;
 volatile uint32_t dc_meter_loop_us, dc_meter_wait_us, dc_meter_mix_us;
@@ -123,14 +124,15 @@ void Text(int x, int y, uint32_t color, const char* s)
 }
 
 // ---- the options -------------------------------------------------------------
-enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_REPORT, K_DEFAULTS };
+enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_REPORT, K_DEFAULTS };
 struct Option { const char* label; int8_t* value; int lo, hi, kind; };
 const Option kOptions[] = {
     { "PICTURE POSITION ACROSS", &g_dcSet.posX,   -16, 16,  K_VALUE },
     { "PICTURE POSITION DOWN",   &g_dcSet.posY,   -16, 16,  K_VALUE },
     { "PICTURE WIDTH (PERCENT)", &g_dcSet.width,   80, 100, K_PERCENT },
     { "PICTURE HEIGHT (PERCENT)",&g_dcSet.height,  80, 100, K_PERCENT },
-    { "FLICKER FILTER (TV)",     &g_dcSet.flicker, 0,  1,   K_OFFON },
+    { "TV PICTURE",              &g_dcSet.tv240,   0,  1,   K_TVMODE },
+    { "FLICKER FILTER (480I)",   &g_dcSet.flicker, 0,  1,   K_OFFON },
     { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  1,   K_OFFON },
     { "SOUND",                   &g_dcSet.mono,    0,  1,   K_SOUND },
     { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
@@ -149,6 +151,7 @@ void ValueText(const Option& o, char* out, size_t size)
     case K_PERCENT:  snprintf(out, size, "%d", (int)*o.value); break;   // the font has no percent sign
     case K_OFFON:    snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); break;
     case K_SOUND:    snprintf(out, size, "%s", *o.value ? "MONO" : "STEREO"); break;
+    case K_TVMODE:   snprintf(out, size, "%s", vid_check_cable() == CT_VGA ? "VGA 480P" : (*o.value ? "240P" : "480I")); break;
     case K_REPORT:   snprintf(out, size, "PRESS A"); break;
     default:         snprintf(out, size, "PRESS A"); break;
     }
@@ -181,7 +184,7 @@ void Change(const Option& o, int dir)
 {
     if (o.value == NULL) return;
     int v = *o.value + dir;
-    if (o.kind == K_OFFON || o.kind == K_SOUND) {
+    if (o.kind == K_OFFON || o.kind == K_SOUND || o.kind == K_TVMODE) {
         v = *o.value ? 0 : 1;
     } else {
         if (v < o.lo) v = o.lo;
@@ -216,10 +219,35 @@ void ReportScreen(void)
 
 void dcopt_apply(void)
 {
-    // The PVR's vertical blend filter. KOS turns it on for every TV cable
-    // (value 0x401); 0x400 is off. A VGA picture never uses it.
-    const bool tv = (vid_check_cable() != CT_VGA);
-    PVR_SET(PVR_SCALER_CFG, (tv && g_dcSet.flicker) ? 0x401 : 0x400);
+    // A VGA picture is 480p and uses none of this.
+    if (vid_check_cable() == CT_VGA) { PVR_SET(PVR_SCALER_CFG, 0x400); return; }
+
+    // TV cables. The game always draws 640x480; what changes is how the video
+    // chip puts it out. The numbers are KOS's 640x480 interlaced mode (vid_mode),
+    // which is what the console starts in.
+    const uint32_t stride4 = (uint32_t)(vid_mode->width * 16) / 4;      // RGB565: 32-bit words a line
+    if (g_dcSet.tv240) {
+        // 240p: one field of 240 lines sixty times a second, no interlace, the
+        // way the PlayStation original went out. No flicker, visible scanlines
+        // on a PVM. The chip's vertical scaler squeezes the 480 drawn lines to
+        // 240 (factor 0x800 = two lines into one), so models keep the extra
+        // detail as smoothing, and the lines are stored one after another.
+        PVR_SET(PVR_SCALER_CFG, 0x800);
+        PVR_SET(PVR_FB_SIZE, (stride4 - 1) | (1u << 20) | ((uint32_t)(vid_mode->height / 2 - 1) << 10));
+        PVR_SET(PVR_IL_CFG, 0x100);
+        PVR_SET(PVR_SCAN_CLK, ((uint32_t)(vid_mode->scanlines / 2) << 16) | vid_mode->clocks);
+        PVR_SET(PVR_BORDER_Y, ((uint32_t)(vid_mode->bordery1 / 2) << 16) | (uint32_t)(vid_mode->bordery2 / 2));
+    } else {
+        // 480i: the two fields are every other line of the 480 stored lines.
+        // The blend filter (0x401, KOS's default for TV cables) trades
+        // sharpness for less flicker on thin horizontal edges; 0x400 is off.
+        PVR_SET(PVR_SCALER_CFG, g_dcSet.flicker ? 0x401 : 0x400);
+        PVR_SET(PVR_FB_SIZE, (stride4 - 1) | ((stride4 + 1) << 20) | ((uint32_t)(vid_mode->height / 2 - 1) << 10));
+        PVR_SET(PVR_IL_CFG, 0x100 | 0x10 | ((vid_mode->flags & VID_PAL) ? 0x80 : 0x40));
+        PVR_SET(PVR_SCAN_CLK, ((uint32_t)vid_mode->scanlines << 16) | vid_mode->clocks);
+        PVR_SET(PVR_BORDER_Y, ((uint32_t)vid_mode->bordery1 << 16) | vid_mode->bordery2);
+    }
+    printf("[DCOPT] TV picture: %s, scaler 0x%lx\n", g_dcSet.tv240 ? "240p" : "480i", (unsigned long)PVR_GET(PVR_SCALER_CFG));
 }
 
 void dcopt_load(void)

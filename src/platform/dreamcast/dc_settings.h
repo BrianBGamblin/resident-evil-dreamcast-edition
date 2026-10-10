@@ -20,7 +20,8 @@ struct DcSettings {
     int8_t swapAB;      // 1 = A and B trade places
     int8_t swapLR;      // 1 = L and R triggers trade places
     int8_t meter;       // 1 = performance bars at the top of the picture
-    int8_t reserved[9];
+    int8_t tv240;       // TV cables (RGB, S-Video, composite): 0 = 480i, 1 = 240p
+    int8_t reserved[8];
 };
 
 extern DcSettings g_dcSet;
@@ -33,7 +34,7 @@ void dcopt_request(void);
 // calls dcopt_frame instead of the game.
 bool dcopt_active(void);
 void dcopt_frame(void);
-// Push the settings that live in hardware registers (flicker filter).
+// Push the settings that live in hardware registers (TV picture mode, flicker filter).
 void dcopt_apply(void);
 
 // Picture position and size: map a point of the 640x480 picture to the screen.
