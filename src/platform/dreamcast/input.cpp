@@ -53,6 +53,7 @@ static int s_healthCount = 0;
 // "<seconds> ENDING <n>" ends the game as completed (n: 1 = partner lived, 2 = second
 // survivor lived, 3 = both, 0 = alone), to test the ending movies, results and credits.
 void DebugScript_RequestEnding(int survivors);
+extern "C" unsigned dc_sim_seeks;   // kos_fs_iso9660.c: seeks counted by the slow-drive test
 extern int dc_sim_slow_movie_ms;    // video.cpp: "<any> SLOWMOVIE <ms>" slows the movie decoder
 static DWORD s_endingAtMs = 0;
 static int s_endingSurvivors = 0;
@@ -136,6 +137,7 @@ static DWORD ScriptMask(void)
         if (!s_rooms[i].done && now >= s_rooms[i].atMs) {
             s_rooms[i].done = true;
             printf("[SWEEP] stage %d room %02X\n", s_rooms[i].stage, s_rooms[i].room);
+            printf("[LOAD] asked at %lu ms, %u drive seeks so far\n", (unsigned long)now, dc_sim_seeks);
             DebugScript_RequestRoom(s_rooms[i].stage, s_rooms[i].room);
         }
     }

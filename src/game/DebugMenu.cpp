@@ -590,12 +590,21 @@ void DebugScript_RoomChangeIfRequested(void)
     DebugRoomChange_Trigger();
 }
 
+#ifdef RE1_DREAMCAST
+extern "C" unsigned dc_sim_seeks;     // kos_fs_iso9660.c
+#endif
+
 void DebugRoomChange_ApplyPendingPlacement(void)
 {
     if (s_dbgRoomChangeArmed == 0) {
         return;
     }
     s_dbgRoomChangeArmed = 0;
+#ifdef RE1_DREAMCAST
+    {   // how long the room took to load, and what it cost the drive (sweep_report reads this)
+        dbg_printf("[LOAD] room ready at %lu ms, %u drive seeks so far\n", (unsigned long)plat_time_ms(), dc_sim_seeks);
+    }
+#endif
 
     // Restore the stage-variant bit cleared by DebugRoomChange_Trigger.
     if (s_dbgRestoreVariant != 0) {
