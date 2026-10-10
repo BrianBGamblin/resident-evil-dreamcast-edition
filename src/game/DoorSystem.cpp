@@ -1086,6 +1086,9 @@ static void DoorComposeChain(ScaMatrixData* node, MATRIX* out)
     CompMatrix(&g_RoomCameraData, &node->worldMatrix, out);
 }
 
+// Port-added: set by room_transition_load while it builds the destination room.
+static volatile int g_dcRoomLoadInFlight = 0;
+
 // ============================================================================
 // DoorAnimLoop (0x00444540) - the animation main loop
 // ============================================================================
@@ -1189,6 +1192,25 @@ static void DoorAnimLoop(void)
         holdCounter = 0;
         g_doorPhase++;
         g_doorFrameCount++;
+    }
+
+    // Port-added. On the Dreamcast the destination room can still be loading when the
+    // door has finished (or was skipped): its reads run alongside this task (LOAD DURING
+    // DOORS, kos_fs_iso9660.c). The teardown after this loop marks the game active again
+    // and takes the door's models and texture page away, which must not happen under a
+    // half-built room, so the screen is held black until the loader is through - what
+    // the PlayStation shows when its drive is slower than its door.
+    while (g_dcRoomLoadInFlight != 0) {
+        g_rect.textureId = 0;
+        g_rect.r = 0;
+        g_rect.g = 0;
+        g_rect.b = 0;
+        g_rect.x = -160;
+        g_rect.y = -120;
+        g_rect.w = 320;
+        g_rect.h = 240;
+        draw_rect(&g_rect, 0, 0);
+        Task_sleep(1);
     }
 }
 
@@ -1506,6 +1528,7 @@ void room_transition_load(void)
     // +5 variants; armed by room scripts / save data, never by ported code). A
     // stage change needs the heavier init_room, which re-points the stage data
     // and BGM tables first.
+    g_dcRoomLoadInFlight = 1;     // port-added: see the end of DoorAnimLoop
     if ((flags & 0x80) == 0) {
         BuildEnemySnap();
         g_AttractMode_RoomCameraId = g_roomId;
@@ -1526,6 +1549,8 @@ void room_transition_load(void)
             init_room();
         }
     }
+
+    g_dcRoomLoadInFlight = 0;
 
     g_AttractModeIdleTimer = 1;
     // Waits for the door-animation task to clear bit 0x4000000. That task is not
