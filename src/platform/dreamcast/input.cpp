@@ -21,12 +21,22 @@ static bool s_padPresent = false;
 // ---------------------------------------------------------------------------
 // Test input script: /cd/input.txt, one press per line,
 //   <seconds since boot> <button> [hold seconds, default 0.2]
+//   f<tick> <button> [hold ticks, default 6]
+// A tick is one input poll (30 a second while the game runs, none while it
+// loads), so tick times land on the same game moment from run to run; seconds
+// drift with how long the disc takes.
 // Buttons: A B X Y START UP DOWN LEFT RIGHT L R. Lets a test run drive the
 // game with no keyboard focus on the emulator. No file = no script.
 // ---------------------------------------------------------------------------
 #define SCRIPT_MAX 128
-static struct { DWORD startMs, endMs, mask; } s_script[SCRIPT_MAX];
+static struct { DWORD start, end, mask; bool ticks; } s_script[SCRIPT_MAX];
+static DWORD s_tick = 0;
 static int s_scriptCount = -1;   // -1 = not loaded yet
+
+// "SAVE" in the script is not a button: it writes the game to save slot 1 through
+// the debug quick save (the same file image the typewriter writes), to test saving.
+#define SCRIPT_SAVE 0x80000000u
+void DebugQuick_SaveSlot(int slot);
 
 static DWORD ScriptButton(const char* name)
 {
@@ -36,6 +46,7 @@ static DWORD ScriptButton(const char* name)
         { "X", MARNI_XI_BTN_X }, { "Y", MARNI_XI_BTN_Y },
         { "START", MARNI_XI_BTN_START },
         { "L", MARNI_XI_BTN_LB }, { "R", MARNI_XI_BTN_RB },
+        { "SAVE", SCRIPT_SAVE },
     };
     for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
         if (strcmp(name, kNames[i].name) == 0) return kNames[i].mask;
@@ -51,13 +62,16 @@ static DWORD ScriptMask(void)
         if (f != NULL) {
             char line[96], name[16];
             while (fgets(line, sizeof(line), f) != NULL && s_scriptCount < SCRIPT_MAX) {
-                float t = 0.0f, hold = 0.2f;
-                if (sscanf(line, "%f %15s %f", &t, name, &hold) < 2) continue;
+                const bool ticks = (line[0] == 'f');
+                float t = 0.0f, hold = ticks ? 6.0f : 0.2f;
+                if (sscanf(line + (ticks ? 1 : 0), "%f %15s %f", &t, name, &hold) < 2) continue;
                 DWORD mask = ScriptButton(name);
                 if (mask == 0) continue;
-                s_script[s_scriptCount].startMs = (DWORD)(t * 1000.0f);
-                s_script[s_scriptCount].endMs = (DWORD)((t + hold) * 1000.0f);
+                const float scale = ticks ? 1.0f : 1000.0f;
+                s_script[s_scriptCount].start = (DWORD)(t * scale);
+                s_script[s_scriptCount].end = (DWORD)((t + hold) * scale);
                 s_script[s_scriptCount].mask = mask;
+                s_script[s_scriptCount].ticks = ticks;
                 s_scriptCount++;
             }
             fclose(f);
@@ -68,7 +82,13 @@ static DWORD ScriptMask(void)
     DWORD now = plat_time_ms();
     DWORD mask = 0;
     for (int i = 0; i < s_scriptCount; i++) {
-        if (now >= s_script[i].startMs && now < s_script[i].endMs) mask |= s_script[i].mask;
+        const DWORD at = s_script[i].ticks ? s_tick : now;
+        if (at >= s_script[i].start && at < s_script[i].end) mask |= s_script[i].mask;
+    }
+    if (mask & SCRIPT_SAVE) {
+        static bool s_saved = false;
+        if (!s_saved) { s_saved = true; DebugQuick_SaveSlot(0); }
+        mask &= ~SCRIPT_SAVE;
     }
     return mask;
 }
@@ -127,12 +147,13 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
     pState->keyboardNewPress = (~oldPrev) & pState->keyboardCurr;
 
     JoystickEntry* pJoy = &pState->joysticks[0];
+    s_tick++;
     DWORD padMask = BuildPadMask();
 
 #ifdef RE1_DC_TRACE
     static DWORD s_lastMask = 0xFFFFFFFFu;
     if (padMask != s_lastMask) {
-        printf("[PAD] present=%d mask=0x%05x\n", (int)s_padPresent, (unsigned)padMask);
+        printf("[PAD] tick %lu mask=0x%05x\n", (unsigned long)s_tick, (unsigned)padMask);
         s_lastMask = padMask;
     }
 #endif

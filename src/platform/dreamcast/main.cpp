@@ -25,6 +25,7 @@ static const int kFrameIntervalMs = 33;
 #define GAME_STACK_SIZE (512 * 1024)
 
 void plat_input_poll(void);
+void plat_saves_from_card(void);
 #ifdef RE1_DC_PROF
 void prof_start(kthread_t* target);
 #endif
@@ -40,6 +41,8 @@ static void* game_main(void*)
 #ifdef RE1_DC_CDLOG
     dc_cdlog_live = 1;   // print every file open
 #endif
+
+    plat_saves_from_card();
 
     ConfigFile_EnsureExists();
     ConfigFile_Load();

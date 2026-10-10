@@ -108,14 +108,120 @@ void* plat_file_read_all(const char* path, size_t* outSize)
 // newlib's default stream buffer is 1 KB, so a file read through fread costs
 // one disc command per kilobyte, and each command blocks for at least a timer
 // tick: a 500 KB file took seconds. A 32 KB buffer makes it 16 sectors a go.
+
 extern "C" FILE* __real_fopen(const char* path, const char* mode);
+extern "C" int __real_fclose(FILE* f);
+
+// ---------------------------------------------------------------------------
+// Saves and the memory card
+//
+// The game reads and writes plain files, savedat<N>.dat, and expects to read
+// back exactly the bytes it wrote. A memory card stores whole 512-byte blocks
+// and wants a VMU header (name and icon for the console's file menu) in front
+// of the data. So the game's save folder is the RAM disk (config.ini [Save]
+// Path=/ram): at start-up the card's saves are unpacked into it, and when the
+// game closes a save it wrote, that file is packaged and stored on the card.
+// ---------------------------------------------------------------------------
+#define SAVE_RAM_DIR  "/ram"
+// The card is reached through KOS's low-level vmufs calls, not /vmu: the /vmu
+// file system strips the header on a read but still reports the padded size.
+static maple_device_t* SaveCard(void)
+{
+    return maple_enum_type(0, MAPLE_FUNC_MEMCARD);   // the first memory card found
+}
+
+static uint8_t s_vmuIcon[512];    // one 32x32 frame, 4 bits per pixel
+static FILE* s_saveFile = NULL;   // a save the game has open for writing
+static char  s_saveName[32];
+
+static void CardStore(const char* name)
+{
+    char path[64];
+    void* data = NULL;
+    snprintf(path, sizeof(path), SAVE_RAM_DIR "/%s", name);
+    ssize_t size = fs_load(path, &data);
+    if (size <= 0) return;
+
+    vmu_pkg_t pkg;
+    memset(&pkg, 0, sizeof(pkg));
+    strcpy(pkg.desc_short, "RESIDENT EVIL");
+    strcpy(pkg.desc_long, "Resident Evil save data");
+    strcpy(pkg.app_id, "RE1-GODA");
+    pkg.icon_cnt = 1;
+    pkg.eyecatch_type = VMUPKG_EC_NONE;
+    pkg.icon_pal[0] = 0xF000;   // black
+    pkg.icon_pal[1] = 0xFB00;   // red
+    // Placeholder icon: a red square with a black border.
+    memset(s_vmuIcon, 0, sizeof(s_vmuIcon));
+    for (int y = 4; y < 28; y++) {
+        for (int x = 4; x < 28; x++) s_vmuIcon[y * 16 + x / 2] |= (x & 1) ? 0x01 : 0x10;
+    }
+    pkg.icon_data = s_vmuIcon;
+    pkg.data_len = (int)size;
+    pkg.data = (const uint8_t*)data;
+
+    uint8_t* out = NULL;
+    int outSize = 0;
+    int written = -1;
+    maple_device_t* card = SaveCard();
+    if (card != NULL && vmu_pkg_build(&pkg, &out, &outSize) == 0) {
+        if (vmufs_write(card, name, out, outSize, VMUFS_OVERWRITE) == 0) written = outSize;
+        free(out);
+    }
+    free(data);
+    printf("[VMU] %s -> card: %d bytes of save, %d written%s\n", name, (int)size, written,
+           card ? "" : " (no memory card)");
+}
+
+// Unpack the card's saves into the RAM disk. Called once at start-up.
+void plat_saves_from_card(void)
+{
+    maple_device_t* card = SaveCard();
+    if (card == NULL) return;
+
+    for (int i = 1; i <= 8; i++) {
+        char name[16], path[64];
+        void* raw = NULL;
+        int size = 0;
+        snprintf(name, sizeof(name), "savedat%d.dat", i);
+        if (vmufs_read(card, name, &raw, &size) < 0 || raw == NULL) continue;
+
+        vmu_pkg_t pkg;
+        if (vmu_pkg_parse((uint8_t*)raw, (size_t)size, &pkg) == 0 && pkg.data_len > 0) {
+            snprintf(path, sizeof(path), SAVE_RAM_DIR "/%s", name);
+            file_t fd = fs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+            if (fd != FILEHND_INVALID) {
+                fs_write(fd, pkg.data, (size_t)pkg.data_len);
+                fs_close(fd);
+            }
+            printf("[VMU] card -> %s: %d bytes\n", name, pkg.data_len);
+        }
+        free(raw);
+    }
+}
 extern "C" FILE* __wrap_fopen(const char* path, const char* mode)
 {
     FILE* f = __real_fopen(path, mode);
-    if (f != NULL) setvbuf(f, NULL, _IOFBF, 32 * 1024);
+    if (f == NULL) return NULL;
+    setvbuf(f, NULL, _IOFBF, 32 * 1024);
+    const size_t dirLen = sizeof(SAVE_RAM_DIR "/") - 1;
+    if (strchr(mode, 'w') != NULL && strncmp(path, SAVE_RAM_DIR "/savedat", dirLen + 7) == 0) {
+        s_saveFile = f;
+        strncpy(s_saveName, path + dirLen, sizeof(s_saveName) - 1);
+        s_saveName[sizeof(s_saveName) - 1] = '\0';
+    }
     return f;
 }
 
+extern "C" int __wrap_fclose(FILE* f)
+{
+    int r = __real_fclose(f);
+    if (f != NULL && f == s_saveFile) {
+        s_saveFile = NULL;
+        CardStore(s_saveName);
+    }
+    return r;
+}
 // Main RAM is one flat readable region: 16 MB at 0x8c000000.
 size_t plat_readable_bytes(const void* p)
 {

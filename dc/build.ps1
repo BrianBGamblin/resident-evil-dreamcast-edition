@@ -30,7 +30,7 @@ $n = @()
 $n += "cxx =$tc/sh-elf/bin/sh-elf-g++.exe"
 $n += "cc = $tc/sh-elf/bin/sh-elf-gcc.exe"
 $n += "cflags = $common"
-$n += "ldflags = $arch -Wl,--gc-sections -Wl,--wrap=fopen -Wl,-Map=$out/re1.map -T$tc/kos/utils/ldscripts/shlelf.xc -nostdlib -L$tc/kos/lib/dreamcast -L$tc/kos/addons/lib/dreamcast -L$tc/kos-ports/lib"
+$n += "ldflags = $arch -Wl,--gc-sections -Wl,--wrap=fopen -Wl,--wrap=fclose -Wl,-Map=$out/re1.map -T$tc/kos/utils/ldscripts/shlelf.xc -nostdlib -L$tc/kos/lib/dreamcast -L$tc/kos/addons/lib/dreamcast -L$tc/kos-ports/lib"
 $n += 'rule cxx'
 $n += '  command = $cxx $cflags -std=gnu++17 -fno-rtti -MMD -MF $out.d -c $in -o $out'
 $n += '  depfile = $out.d'
