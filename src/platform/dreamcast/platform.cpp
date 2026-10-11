@@ -395,10 +395,19 @@ extern void (*dc_cd_coop_yield)(void);
 
 // The caller may wait a frame at a time when it is the game's loading task (task 0, in
 // the game's own thread) and a door animation is running to fill those frames.
+//
+// "A door animation is running" is DoorSystem's own flag for the room load inside a door
+// change, not MSF_ROOM_TRANSITION: InitializeGame sets that bit too, while it starts a new
+// game with no door anywhere. Yielding there let task 1 put the opening text up one step
+// early, before InitializeGame copied bio_card.dat over the whole game-state block - the
+// "message is showing" byte with it - so game_loop found no message to wait for and the
+// text was gone after a few letters (both console discs).
+int dc_door_room_load_in_flight(void);      // game/DoorSystem.cpp
+
 static int CoopWanted(void)
 {
     return g_dcSet.loadDoors && thd_get_current() == (kthread_t*)dc_game_thread && g_CurrentTaskID == 0 &&
-           (g_main_state_flags & MSF_ROOM_TRANSITION) != 0;
+           dc_door_room_load_in_flight();
 }
 
 static void CoopYield(void) { Task_sleep(1); }

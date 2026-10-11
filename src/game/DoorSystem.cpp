@@ -1102,6 +1102,9 @@ int dc_door_skip_allowed(void);     // platform/dreamcast/dcopt.cpp (Dreamcast O
 // Port-added: set by room_transition_load while it builds the destination room.
 static volatile int g_dcRoomLoadInFlight = 0;
 
+// For the Dreamcast's cooperative disc reads (platform.cpp): only this load may yield.
+int dc_door_room_load_in_flight(void) { return g_dcRoomLoadInFlight != 0; }
+
 // ============================================================================
 // DoorAnimLoop (0x00444540) - the animation main loop
 // ============================================================================
