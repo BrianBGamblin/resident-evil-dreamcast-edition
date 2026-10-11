@@ -485,10 +485,10 @@ static int DebugRoom_InWalkZone(int px, int pz)
     unsigned char  count = table[0];
     unsigned char* rec = table + 2;
     for (int i = 0; i < count; i++, rec += 0xC) {
-        short x1 = *(short*)(rec + 0);
-        short z1 = *(short*)(rec + 2);
-        short x2 = *(short*)(rec + 4);
-        short z2 = *(short*)(rec + 6);
+        short x1 = *(S16U*)(rec + 0);
+        short z1 = *(S16U*)(rec + 2);
+        short x2 = *(S16U*)(rec + 4);
+        short z2 = *(S16U*)(rec + 6);
         if (px >= x1 && px < x2 && pz >= z1 && pz < z2) {
             return 1;
         }
@@ -577,11 +577,11 @@ void DebugScript_Typewriter(void)
             CountHeldItems();
         }
     }
-    *(unsigned short*)(s_entry + 2) = (unsigned short)get_item_slot(ITEM_INK_RIBBONS);
+    *(U16U*)(s_entry + 2) = (unsigned short)get_item_slot(ITEM_INK_RIBBONS);
     g_pRoomActionEntry = s_entry;
     g_typewriter_state = 1;
     g_message_flags = (unsigned short)g_message_flags & 0xffba;
-    dbg_printf("[debugmenu] script typewriter: ribbon slot %d\n", (int)(short)*(unsigned short*)(s_entry + 2));
+    dbg_printf("[debugmenu] script typewriter: ribbon slot %d\n", (int)(short)*(U16U*)(s_entry + 2));
 }
 
 void DebugScript_RequestEnding(int survivors)
@@ -656,10 +656,10 @@ void DebugRoomChange_ApplyPendingPlacement(void)
             continue;
         }
 
-        unsigned short zx = *(unsigned short*)(rec + 0x00);
-        unsigned short zz = *(unsigned short*)(rec + 0x02);
-        unsigned short zw = *(unsigned short*)(rec + 0x04);
-        unsigned short zd = *(unsigned short*)(rec + 0x06);
+        unsigned short zx = *(U16U*)(rec + 0x00);
+        unsigned short zz = *(U16U*)(rec + 0x02);
+        unsigned short zw = *(U16U*)(rec + 0x04);
+        unsigned short zd = *(U16U*)(rec + 0x06);
 
         int cx = (int)zx + ((int)zw / 2);
         int cz = (int)zz + ((int)zd / 2);
@@ -755,13 +755,13 @@ void DebugRoomChange_ApplyPendingPlacement(void)
                         if (bStage != g_stageId || bRoom != g_roomId || r[10] > 0x21) {
                             continue;
                         }
-                        unsigned short ang = *(unsigned short*)(r + 20);
+                        unsigned short ang = *(U16U*)(r + 20);
                         if (ang > 0xFFF) {
                             continue;
                         }
-                        spotX = *(unsigned short*)(r + 14);
-                        spotY = (short)*(unsigned short*)(r + 16);
-                        spotZ = *(unsigned short*)(r + 18);
+                        spotX = *(U16U*)(r + 14);
+                        spotY = (short)*(U16U*)(r + 16);
+                        spotZ = *(U16U*)(r + 18);
                         spotAngle = (int)ang;
                         pairedArrival = 1;
                         dbg_printf("[debugmenu] room change: paired record in %s door %d -> arrival (%d,%d,%d) ang 0x%X\n",
