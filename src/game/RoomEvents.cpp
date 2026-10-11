@@ -175,7 +175,7 @@ static void scd_event_cmd_run_scd(void)
 static void scd_event_cmd_exec(void)
 {
     unsigned char* scriptData = g_pScdEventCurrent->scriptPtr;
-    unsigned short header = *(unsigned short*)scriptData;
+    unsigned short header = *(U16U*)scriptData;
 
     g_ScdOpcodes = scriptData + 2;
     g_pScdEventCurrent->scriptPtr = scriptData + (header >> 8);
@@ -262,8 +262,8 @@ static void scd_event_state2_movement(void)
 
     case 0x07: // Set absolute position (3 shorts)
         ent->scaMatrixData.localMatrix.t[0] = (int)(short)opcodes[1];
-        ent->scaMatrixData.localMatrix.t[1] = (int)*(short*)(g_pScdEventCurrent->scriptPtr + 4);
-        ent->scaMatrixData.localMatrix.t[2] = (int)*(short*)(g_pScdEventCurrent->scriptPtr + 6);
+        ent->scaMatrixData.localMatrix.t[1] = (int)*(S16U*)(g_pScdEventCurrent->scriptPtr + 4);
+        ent->scaMatrixData.localMatrix.t[2] = (int)*(S16U*)(g_pScdEventCurrent->scriptPtr + 6);
         g_pScdEventCurrent->scriptPtr += 8;
         return;
 
@@ -339,7 +339,7 @@ static void scd_event_state2_movement(void)
 // ============================================================================
 static int scd_event_state1_anim(void)
 {
-    unsigned short* opcodes = (unsigned short*)g_pScdEventCurrent->scriptPtr;
+    U16U* opcodes = (U16U*)g_pScdEventCurrent->scriptPtr;       // the stream is at any address
     Entity* ent = g_pScdEventCurrent->entity;
 
     switch ((unsigned char)*opcodes) {
@@ -662,7 +662,7 @@ event_dispatch:
                 case 0xF8: // Push counter with value
                     g_pScdEventCurrent->stackDepth++;
                     g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth] =
-                        *(short*)(g_pScdEventCurrent->scriptPtr + 2);
+                        *(S16U*)(g_pScdEventCurrent->scriptPtr + 2);
                     g_pScdEventCurrent->scriptPtr++;
                     // fall through
                 case 0xF9: // Decrement counter
@@ -676,7 +676,7 @@ event_dispatch:
                 case 0xFA: // Loop start with counter
                     g_pScdEventCurrent->stackDepth++;
                     g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth] =
-                        *(short*)(g_pScdEventCurrent->scriptPtr + 2);
+                        *(S16U*)(g_pScdEventCurrent->scriptPtr + 2);
                     g_pScdEventCurrent->scriptPtr += 4;
                     g_pScdEventCurrent->returnStack[(signed char)g_pScdEventCurrent->stackDepth] =
                         (unsigned int)g_pScdEventCurrent->scriptPtr;
@@ -894,7 +894,7 @@ void room_event_item_pickup(void)
     *evt = 0;                                     // deactivate the event entry
     ((unsigned char*)g_item_model_table[record[10]])[0] = 0;
     unsigned short fxSlot =
-        *(unsigned short*)((char*)g_item_model_table[record[10]] + 0x86);
+        *(U16U*)((char*)g_item_model_table[record[10]] + 0x86);
     if (fxSlot != 0) {
         g_freeEffectSlots++;
         // The original addresses the slot as pool_base + slot*0x21 dwords
@@ -1021,18 +1021,18 @@ void check_itembox_state(void)
         g_counter_increase = 1;
         g_itembox_state = 2;
         g_itembox_cover_pointer =
-            g_omodel_table[*(unsigned short*)((char*)g_pRoomActionEntry + 4)];
+            g_omodel_table[*(U16U*)((char*)g_pRoomActionEntry + 4)];
         // fall through
     case 2:
-        *(short*)((char*)g_itembox_cover_pointer + 0x76) -= g_short_itembox_open_timer;
+        *(S16U*)((char*)g_itembox_cover_pointer + 0x76) -= g_short_itembox_open_timer;
         g_short_itembox_open_timer = (unsigned short)(g_short_itembox_open_timer + g_counter_increase);
-        if (*(short*)((char*)g_itembox_cover_pointer + 0x76) < -199) {
+        if (*(S16U*)((char*)g_itembox_cover_pointer + 0x76) < -199) {
             g_itembox_state = 3;
             g_counter_increase = -g_counter_increase;
         }
         break;
     case 3:
-        *(short*)((char*)g_itembox_cover_pointer + 0x76) -= g_short_itembox_open_timer;
+        *(S16U*)((char*)g_itembox_cover_pointer + 0x76) -= g_short_itembox_open_timer;
         g_short_itembox_open_timer = (unsigned short)(g_short_itembox_open_timer + g_counter_increase);
         if (g_short_itembox_open_timer < 1) {
             // Lid settled: the box menu may open.
@@ -1044,7 +1044,7 @@ void check_itembox_state(void)
         break;
     case 4:
         g_itembox_state = 0;
-        *(short*)((char*)g_itembox_cover_pointer + 0x76) = 0;
+        *(S16U*)((char*)g_itembox_cover_pointer + 0x76) = 0;
         return;
     }
 }
@@ -1087,7 +1087,7 @@ void check_desk_state(void)
         if ((g_menu_choice_id & 0x80) == 0) {
             if ((g_menu_choice_id & 1) == 0) {
                 // "Yes": unlock and show the key-turned message.
-                Flg_on((int)g_LocksFlags, *(unsigned short*)((char*)g_pRoomActionEntry + 2));
+                Flg_on((int)g_LocksFlags, *(U16U*)((char*)g_pRoomActionEntry + 2));
                 play_sfx(2, 0x26, 0);
                 g_selectedItemId = Flg_ck((int)g_ScenarioFlags, SCENARIO_FLAG_HAS_LOCKPICK) ?
                                    lockpick_item_id() : (unsigned char)ITEM_DESK_KEY;
@@ -1100,7 +1100,7 @@ void check_desk_state(void)
     case 4:
         display_room_camera_bg();
         g_desk_check_state = 0;
-        ((unsigned char*)g_item_model_table[*(unsigned short*)((char*)g_pRoomActionEntry + 4)])[0] &=
+        ((unsigned char*)g_item_model_table[*(U16U*)((char*)g_pRoomActionEntry + 4)])[0] &=
             0xfe;
         return;
     case 5:
@@ -1110,7 +1110,7 @@ void check_desk_state(void)
         g_desk_check_state = 4;
         g_roomCameraId = g_cutId;
         g_pRoomActionEntry =
-            &g_RoomActionTable[*(unsigned short*)((char*)g_pRoomActionEntry + 4) * 12];
+            &g_RoomActionTable[*(U16U*)((char*)g_pRoomActionEntry + 4) * 12];
         return;
     case 35:
         StMask(0, 1);
@@ -1135,7 +1135,7 @@ void check_typewriter_state(void)
 {
     switch (g_typewriter_state) {
     case 1:
-        g_typewriter_id = *(unsigned short*)((char*)g_pRoomActionEntry + 2);
+        g_typewriter_id = *(U16U*)((char*)g_pRoomActionEntry + 2);
         if (((g_playerEntity.id == 1) || (g_playerEntity.id == 5)) &&
             (Flg_ck((int)g_ScenarioFlags, SCENARIO_FLAG_SECOND_PLAYTHROUGH) == 0)) {
             set_message_display(224, 0xff);   // "Will you save your progress?"

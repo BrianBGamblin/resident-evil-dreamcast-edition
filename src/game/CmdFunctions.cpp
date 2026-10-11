@@ -64,11 +64,11 @@ extern void*          g_RoomActionTail;         // 0x00d91bc0
 // Helper: read 16-bit value from SCD opcode stream
 // ============================================================================
 static inline unsigned short scd_read_u16(int offset) {
-    return *(unsigned short*)(g_ScdOpcodes + offset);
+    return *(U16U*)(g_ScdOpcodes + offset);
 }
 
 static inline short scd_read_s16(int offset) {
-    return *(short*)(g_ScdOpcodes + offset);
+    return *(S16U*)(g_ScdOpcodes + offset);
 }
 
 // ============================================================================
@@ -260,7 +260,7 @@ int cmd_state_byte_test(void)
 // ============================================================================
 int cmd_state_word_test(void)
 {
-    unsigned int op1 = *(unsigned int*)g_ScdOpcodes;
+    unsigned int op1 = *(U32U*)g_ScdOpcodes;
     g_ScdOpcodes += 6;
 
     unsigned short stateVal = ((short*)&g_fading_state)[(op1 & 0xff0000) >> 0x10];
@@ -306,11 +306,11 @@ int cmd_cut_lock_set(void)
     g_roomCameraId = *g_ScdOpcodes;
 
     // Walk cam_switch_zones to find matching camera
-    unsigned short camId = *(unsigned short*)((char*)g_RdtPointer->cam_switch_zones + 2);
+    unsigned short camId = *(U16U*)((char*)g_RdtPointer->cam_switch_zones + 2);
     unsigned int zonePtr = (unsigned int)g_RdtPointer->cam_switch_zones;
     while (camId != g_roomCameraId) {
         g_CurrentRdtDataTypePtr = (void*)(zonePtr + 0x14);
-        camId = *(unsigned short*)(zonePtr + 0x16);
+        camId = *(U16U*)(zonePtr + 0x16);
         zonePtr = (unsigned int)g_CurrentRdtDataTypePtr;
     }
     g_CurrentRdtDataTypePtr = (void*)zonePtr;
@@ -327,11 +327,11 @@ int cmd_cut_lock_set(void)
 int cmd_current_cut_set(void)
 {
     g_roomCameraId = g_cutId;
-    unsigned short camId = *(unsigned short*)((char*)g_RdtPointer->cam_switch_zones + 2);
+    unsigned short camId = *(U16U*)((char*)g_RdtPointer->cam_switch_zones + 2);
     unsigned int zonePtr = (unsigned int)g_RdtPointer->cam_switch_zones;
     while (camId != g_cutId) {
         g_CurrentRdtDataTypePtr = (void*)(zonePtr + 0x14);
-        camId = *(unsigned short*)(zonePtr + 0x16);
+        camId = *(U16U*)(zonePtr + 0x16);
         zonePtr = (unsigned int)g_CurrentRdtDataTypePtr;
     }
     g_CurrentRdtDataTypePtr = (void*)zonePtr;
@@ -372,8 +372,8 @@ int cmd_door_set(void)
     }
     entry[0] = 1;
     entry[1] = g_ScdOpcodes[0x19];
-    *(unsigned short*)(entry + 2) = (unsigned short)doorNumber;
-    *(unsigned int*)(entry + 8) = (unsigned int)(g_ScdOpcodes + 2);
+    *(U16U*)(entry + 2) = (unsigned short)doorNumber;
+    *(U32U*)(entry + 8) = (unsigned int)(g_ScdOpcodes + 2);
     g_ScdOpcodes += 0x1a;
     dbg_printf("DOOR_AT_SET END %s\n", "door_at_set");
     return 1;
@@ -398,10 +398,10 @@ int cmd_room_action_set(void)
     }
     entry[0] = g_ScdOpcodes[10];
     entry[1] = g_ScdOpcodes[11];
-    *(unsigned short*)(entry + 2) = *(unsigned short*)(g_ScdOpcodes + 12);
-    *(unsigned short*)(entry + 4) = *(unsigned short*)(g_ScdOpcodes + 14);
-    *(unsigned short*)(entry + 6) = *(unsigned short*)(g_ScdOpcodes + 16);
-    *(unsigned int*)(entry + 8) = (unsigned int)(g_ScdOpcodes + 2);
+    *(U16U*)(entry + 2) = *(U16U*)(g_ScdOpcodes + 12);
+    *(U16U*)(entry + 4) = *(U16U*)(g_ScdOpcodes + 14);
+    *(U16U*)(entry + 6) = *(U16U*)(g_ScdOpcodes + 16);
+    *(U32U*)(entry + 8) = (unsigned int)(g_ScdOpcodes + 2);
     g_ScdOpcodes += 18;
     return 1;
 }
@@ -427,9 +427,9 @@ int cmd_mirror_set(void)
     Entity* entityBkp = ENTITY;
     g_main_state_flags = (g_main_state_flags & ~(MSF_MIRROR_ENABLE | MSF_MIRROR_PLANE_X)) |
                          g_ScdOpcodes[1];
-    *(unsigned short*)&g_mirrorExtentMin = *(unsigned short*)(g_ScdOpcodes + 2);
-    *(unsigned short*)&g_mirrorExtentMax = *(unsigned short*)(g_ScdOpcodes + 4);
-    *(unsigned short*)&g_mirrorPlaneCoord = *(unsigned short*)(g_ScdOpcodes + 6);
+    *(unsigned short*)&g_mirrorExtentMin = *(U16U*)(g_ScdOpcodes + 2);
+    *(unsigned short*)&g_mirrorExtentMax = *(U16U*)(g_ScdOpcodes + 4);
+    *(unsigned short*)&g_mirrorPlaneCoord = *(U16U*)(g_ScdOpcodes + 6);
     ENTITY = (Entity*)&g_playerEntity;
     SetupEntityJointAnimation();
     FUN_0048bfe0();
@@ -474,9 +474,9 @@ int cmd_room_action_reset(void)
     g_ScdOpcodes += 10;
     g_RoomActionTable[base]     = g_ScdOpcodes[-8]; // param at +2 from original
     g_RoomActionTable[base + 1] = g_ScdOpcodes[-7]; // param at +3
-    *(unsigned short*)(&g_RoomActionTable[base + 2]) = *(unsigned short*)(g_ScdOpcodes - 6);
-    *(unsigned short*)(&g_RoomActionTable[base + 4]) = *(unsigned short*)(g_ScdOpcodes - 4);
-    *(unsigned short*)(&g_RoomActionTable[base + 6]) = *(unsigned short*)(g_ScdOpcodes - 2);
+    *(U16U*)(&g_RoomActionTable[base + 2]) = *(U16U*)(g_ScdOpcodes - 6);
+    *(U16U*)(&g_RoomActionTable[base + 4]) = *(U16U*)(g_ScdOpcodes - 4);
+    *(U16U*)(&g_RoomActionTable[base + 6]) = *(U16U*)(g_ScdOpcodes - 2);
     return 1;
 }
 
@@ -651,12 +651,12 @@ int cmd_item_model_set(void)
     // keeps using the pre-mask value (flags18). The write-back and the mask were
     // both missing, so entry+2 received the full 16-bit value.
     unsigned short flags18 = scd_read_u16(0x18);
-    *(unsigned short*)(g_ScdOpcodes + 0x18) = flags18 & 1;
+    *(U16U*)(g_ScdOpcodes + 0x18) = flags18 & 1;
     entry[1] = g_ScdOpcodes[0x17];
-    *(unsigned short*)(entry + 2) = scd_read_u16(0x18);
-    *(unsigned short*)(entry + 4) = (unsigned short)g_ScdOpcodes[0xc];
-    *(unsigned short*)(entry + 6) = (unsigned short)g_ScdOpcodes[0x16];
-    *(unsigned int*)(entry + 8) = (unsigned int)(g_ScdOpcodes + 2);
+    *(U16U*)(entry + 2) = scd_read_u16(0x18);
+    *(U16U*)(entry + 4) = (unsigned short)g_ScdOpcodes[0xc];
+    *(U16U*)(entry + 6) = (unsigned short)g_ScdOpcodes[0x16];
+    *(U32U*)(entry + 8) = (unsigned int)(g_ScdOpcodes + 2);
     if (entry > (unsigned char*)g_RoomActionTail) {
         g_RoomActionTail = entry;
     }
@@ -700,7 +700,7 @@ int cmd_item_model_set(void)
         }
         FUN_00473ea0(*itemModelData, modelPtr + 0xc, (ScaMatrixData*)(modelPtr + 0x1c));
         if ((char)g_ScdOpcodes[10] == ITEM_CRANK_HEX) {
-            FUN_004870d0(*(int*)(modelPtr + 0x18));
+            FUN_004870d0(*(S32U*)(modelPtr + 0x18));
         }
 
         // SCA parent: what the pos operands below are RELATIVE TO. They land in
@@ -722,13 +722,13 @@ int cmd_item_model_set(void)
             modelPtr[0x66] = 0; modelPtr[0x67] = 0;
             spriteInfo = (MATRIX*)(modelPtr + 0x20);
         } else if (parentType == 0xfe) {
-            *(int*)(modelPtr + 100) = (int)&g_playerEntity + 0x1c;
+            *(S32U*)(modelPtr + 100) = (int)&g_playerEntity + 0x1c;
             spriteInfo = &g_playerEntity.scaMatrixData.localMatrix;
         } else {
-            *(int*)(modelPtr + 100) = (int)g_omodel_table[parentType] + 0x1c;
+            *(S32U*)(modelPtr + 100) = (int)g_omodel_table[parentType] + 0x1c;
             spriteInfo = (MATRIX*)((int)g_omodel_table[parentType] + 0x20);
         }
-        InitScaMatrix(*(int*)(modelPtr + 100), (ScaMatrixData*)(modelPtr + 0x1c));
+        InitScaMatrix(*(S32U*)(modelPtr + 100), (ScaMatrixData*)(modelPtr + 0x1c));
     }
 
     modelPtr[0x86] = 0;
@@ -767,7 +767,7 @@ int cmd_item_model_set(void)
         }
         // spriteInfo is the one selected by the parent-type branch above.
         unsigned char effResult = Effect_CreateBillboard(0x0b, effectId, 0, spriteInfo, &g_playerPosScratch, 0);
-        *(short*)(modelPtr + 0x86) = (short)(char)effResult;
+        *(S16U*)(modelPtr + 0x86) = (short)(char)effResult;
     }
 
     // These two writes target the item model's byte 0 (`*pcVar5` in the original),
@@ -784,7 +784,7 @@ int cmd_item_model_set(void)
 
     modelPtr[1] = (char)g_ItemModelCount;
     modelPtr[0x72] = 0; modelPtr[0x73] = 0;
-    *(unsigned short*)(modelPtr + 0x74) = scd_read_u16(0x14);
+    *(U16U*)(modelPtr + 0x74) = scd_read_u16(0x14);
     modelPtr[0x76] = 0; modelPtr[0x77] = 0;
     modelPtr[0xc] = 0; modelPtr[0xd] = 0;
     modelPtr[0xe] = 0; modelPtr[0xf] = 0x40;
@@ -794,12 +794,12 @@ int cmd_item_model_set(void)
         modelPtr[0xe] = 0;   modelPtr[0xf] = 0x40;
     }
 
-    *(int*)(modelPtr + 0x34) = (int)scd_read_s16(0xe);
-    *(int*)(modelPtr + 0x38) = (int)scd_read_s16(0x10);
-    *(int*)(modelPtr + 0x3c) = (int)scd_read_s16(0x12);
+    *(S32U*)(modelPtr + 0x34) = (int)scd_read_s16(0xe);
+    *(S32U*)(modelPtr + 0x38) = (int)scd_read_s16(0x10);
+    *(S32U*)(modelPtr + 0x3c) = (int)scd_read_s16(0x12);
 
     if (g_stageId == STAGE_MANSION_RETURN_2F && g_roomId == ROOM_TROPHY_ROOM && (modelPtr[1] & 0x3f) == 1) {
-        *(int*)(modelPtr + 0x3c) = scd_read_s16(0x12) - 0x96;
+        *(S32U*)(modelPtr + 0x3c) = scd_read_s16(0x12) - 0x96;
     }
 
     *(char*)&g_ItemModelCount = (char)g_ItemModelCount + 1;
@@ -1002,7 +1002,7 @@ int cmd_omodel_set(void)
     unsigned int parentIdx;
 
     if (*modelData == 0) {
-        *(int*)(objPtr + 0x14) = 0;
+        *(S32U*)(objPtr + 0x14) = 0;
         goto setupObject;
     }
 
@@ -1124,88 +1124,88 @@ int cmd_omodel_set(void)
     parentByte = g_ScdOpcodes[3];
     parentIdx = (unsigned int)parentByte;
     if (parentIdx == 0xfe) {
-        *(int*)(objPtr + 100) = (int)&g_playerEntity + 0x1c;
+        *(S32U*)(objPtr + 100) = (int)&g_playerEntity + 0x1c;
     } else if (parentIdx == 0xff) {
-        *(int*)(objPtr + 100) = 0;
+        *(S32U*)(objPtr + 100) = 0;
     } else if (parentByte < 0x80) {
-        *(int*)(objPtr + 100) = (int)g_omodel_table[parentIdx] + 0x1c;
+        *(S32U*)(objPtr + 100) = (int)g_omodel_table[parentIdx] + 0x1c;
     } else {
         // Original: (parent & 0x7F) * 0x18C + 0xBE6480, i.e. the scaMatrixData (+0x1C)
         // of g_EnemiesList[parent & 0x7F] - g_EnemiesList is at 0x00BE6464. Must be
         // computed from the symbol: a literal 0xBE6480 does not point at the port's
         // array.
-        *(unsigned int*)(objPtr + 100) =
+        *(U32U*)(objPtr + 100) =
             (unsigned int)&g_EnemiesList[parentByte & 0x7f].scaMatrixData;
     }
-    InitScaMatrix(*(int*)(objPtr + 100), (ScaMatrixData*)(objPtr + 0x1c));
+    InitScaMatrix(*(S32U*)(objPtr + 100), (ScaMatrixData*)(objPtr + 0x1c));
 
 setupObject:
-    *(int*)(objPtr + 0xc) = 0x40000000;
+    *(S32U*)(objPtr + 0xc) = 0x40000000;
     if (g_ScdOpcodes[2] & 0x10) {
-        *(int*)(objPtr + 0xc) = 0x40000040;
+        *(S32U*)(objPtr + 0xc) = 0x40000040;
     }
 
     objPtr[0] = g_ScdOpcodes[2];
     objPtr[1] = g_ScdOpcodes[1] & 0x7f;
-    *(unsigned short*)(objPtr + 0x72) = 0;
+    *(U16U*)(objPtr + 0x72) = 0;
     unsigned short flags0a = scd_read_u16(0xa);
-    *(unsigned short*)(objPtr + 0x7e) = flags0a;
-    *(unsigned short*)(objPtr + 0x74) = flags0a;
-    *(unsigned short*)(objPtr + 0x76) = 0;
+    *(U16U*)(objPtr + 0x7e) = flags0a;
+    *(U16U*)(objPtr + 0x74) = flags0a;
+    *(U16U*)(objPtr + 0x76) = 0;
 
     // Set up entry data pointer
-    *(unsigned int*)(objPtr + 4) = (unsigned int)(objPtr + 0x88);
-    *(unsigned short*)(objPtr + 0x88) = 0x8000;
-    *(unsigned short*)(objPtr + 0x8a) = scd_read_u16(0x18);
-    *(unsigned short*)(objPtr + 0x8c) = scd_read_u16(0x16);
-    *(unsigned short*)(objPtr + 0x8e) = scd_read_u16(0x1a);
-    *(unsigned short*)(objPtr + 0x90) = scd_read_u16(0x16);
-    *(unsigned short*)(objPtr + 0x92) = scd_read_u16(0x14);
-    *(unsigned short*)(objPtr + 0x94) = scd_read_u16(0xc);
-    *(unsigned short*)(objPtr + 0x98) = scd_read_u16(0xe);
-    *(unsigned short*)(objPtr + 0x9c) = scd_read_u16(0x10);
-    *(unsigned short*)(objPtr + 0xa0) = scd_read_u16(0x12);
+    *(U32U*)(objPtr + 4) = (unsigned int)(objPtr + 0x88);
+    *(U16U*)(objPtr + 0x88) = 0x8000;
+    *(U16U*)(objPtr + 0x8a) = scd_read_u16(0x18);
+    *(U16U*)(objPtr + 0x8c) = scd_read_u16(0x16);
+    *(U16U*)(objPtr + 0x8e) = scd_read_u16(0x1a);
+    *(U16U*)(objPtr + 0x90) = scd_read_u16(0x16);
+    *(U16U*)(objPtr + 0x92) = scd_read_u16(0x14);
+    *(U16U*)(objPtr + 0x94) = scd_read_u16(0xc);
+    *(U16U*)(objPtr + 0x98) = scd_read_u16(0xe);
+    *(U16U*)(objPtr + 0x9c) = scd_read_u16(0x10);
+    *(U16U*)(objPtr + 0xa0) = scd_read_u16(0x12);
 
     // Set position
     short posX = scd_read_s16(4);
-    *(short*)(objPtr + 0x6c) = posX;
-    *(int*)(objPtr + 0x34) = (int)posX;
+    *(S16U*)(objPtr + 0x6c) = posX;
+    *(S32U*)(objPtr + 0x34) = (int)posX;
     short posY = scd_read_s16(6);
-    *(short*)(objPtr + 0x6e) = posY;
-    *(int*)(objPtr + 0x38) = (int)posY;
+    *(S16U*)(objPtr + 0x6e) = posY;
+    *(S32U*)(objPtr + 0x38) = (int)posY;
     short posZ = scd_read_s16(8);
-    *(short*)(objPtr + 0x70) = posZ;
-    *(int*)(objPtr + 0x3c) = (int)posZ;
+    *(S16U*)(objPtr + 0x70) = posZ;
+    *(S32U*)(objPtr + 0x3c) = (int)posZ;
 
     // Stage/room-specific position adjustments
     if (g_stageId == STAGE_MANSION_1F && g_roomId == ROOM_DINING_ROOM && g_playerEntity.id == 1 && (g_ScdOpcodes[1] & 0x3f) == 1) {
-        *(short*)(objPtr + 0x6e) = -5;
-        *(int*)(objPtr + 0x38) = -5;
+        *(S16U*)(objPtr + 0x6e) = -5;
+        *(S32U*)(objPtr + 0x38) = -5;
     }
     if ((get_stage_id() + 1) % 5 == MANSION_2F && g_roomId == ROOM_FRONT_LESSON_ROOM) {
         if ((g_ScdOpcodes[1] & 0x3f) == 0) {
             short adjZ = scd_read_s16(8) + 10;
-            *(short*)(objPtr + 0x70) = adjZ;
-            *(int*)(objPtr + 0x3c) = (int)adjZ;
+            *(S16U*)(objPtr + 0x70) = adjZ;
+            *(S32U*)(objPtr + 0x3c) = (int)adjZ;
         }
         if ((g_ScdOpcodes[1] & 0x3f) == 1) {
             short adjZ = scd_read_s16(8) - 0x28;
-            *(short*)(objPtr + 0x70) = adjZ;
-            *(int*)(objPtr + 0x3c) = (int)adjZ;
+            *(S16U*)(objPtr + 0x70) = adjZ;
+            *(S32U*)(objPtr + 0x3c) = (int)adjZ;
         }
     }
     if (g_stageId == STAGE_GUARDHOUSE) {
         if (g_roomId == ROOM_GUARDHOUSE_SAVE_ROOM && (g_ScdOpcodes[1] & 0x3f) == 0) {
-            *(short*)(objPtr + 0x6c) = scd_read_s16(4) + 0x1e;
-            *(int*)(objPtr + 0x34) = (int)*(short*)(objPtr + 0x6c);
-            *(short*)(objPtr + 0x6e) = scd_read_s16(6) - 10;
-            *(int*)(objPtr + 0x38) = (int)*(short*)(objPtr + 0x6e);
-            *(short*)(objPtr + 0x70) = scd_read_s16(8) + 0x82;
-            *(int*)(objPtr + 0x3c) = (int)*(short*)(objPtr + 0x70);
+            *(S16U*)(objPtr + 0x6c) = scd_read_s16(4) + 0x1e;
+            *(S32U*)(objPtr + 0x34) = (int)*(S16U*)(objPtr + 0x6c);
+            *(S16U*)(objPtr + 0x6e) = scd_read_s16(6) - 10;
+            *(S32U*)(objPtr + 0x38) = (int)*(S16U*)(objPtr + 0x6e);
+            *(S16U*)(objPtr + 0x70) = scd_read_s16(8) + 0x82;
+            *(S32U*)(objPtr + 0x3c) = (int)*(S16U*)(objPtr + 0x70);
         }
         if (g_roomId == ROOM_SECURITY_ROOM && (g_ScdOpcodes[1] & 0x3f) == 0) {
-            *(short*)(objPtr + 0x6e) = scd_read_s16(6) - 0x15e;
-            *(int*)(objPtr + 0x38) = (int)*(short*)(objPtr + 0x6e);
+            *(S16U*)(objPtr + 0x6e) = scd_read_s16(6) - 0x15e;
+            *(S32U*)(objPtr + 0x38) = (int)*(S16U*)(objPtr + 0x6e);
         }
     }
 
@@ -1690,7 +1690,7 @@ int cmd_boundary_set(void)
 
     unsigned short* boundary = (unsigned short*)(
         (op2 & 0xff) * 0xc +
-        *(int*)(((op1 >> 6) & 0xfffffffc) + 4 + (unsigned int)g_RdtPointer->boundaries));
+        *(S32U*)(((op1 >> 6) & 0xfffffffc) + 4 + (unsigned int)g_RdtPointer->boundaries));
 
     if ((op2 & 0xff00) != 0) {
         unsigned short flags = boundary[5];
@@ -1760,7 +1760,7 @@ int cmd_state_word_set(void)
         return 1;
     }
 
-    *(unsigned short*)((char*)&g_fading_state + byteOffset) = value;
+    *(U16U*)((char*)&g_fading_state + byteOffset) = value;
     return 1;
 }
 
@@ -1785,7 +1785,7 @@ int cmd_skip_4bytes(void)
 // ============================================================================
 int cmd_player_prop_set(void)
 {
-    unsigned short* params = (unsigned short*)(g_ScdOpcodes + 2);
+    U16U* params = (U16U*)(g_ScdOpcodes + 2);
     unsigned char subCmd = (unsigned char)(scd_read_u16(0) >> 8);
 
     switch (subCmd) {
@@ -1933,7 +1933,7 @@ int cmd_obj_field_test(void)
     g_ScdOpcodes += 2;
 
     unsigned short* objField = (unsigned short*)(
-        *(int*)((int)&g_omodel_table + ((op1 >> 6) & 0xfffffffc)) + 0x86);
+        *(S32U*)((int)&g_omodel_table + ((op1 >> 6) & 0xfffffffc)) + 0x86);
     unsigned short fieldVal = *objField;
     unsigned short compareVal = op2 >> 8;
 
@@ -2002,9 +2002,9 @@ int cmd_enemy_flags_get(void)
 int cmd_cut_zone_set(void)
 {
     unsigned char zoneIdx = g_ScdOpcodes[1];
-    *(unsigned short*)((unsigned int)zoneIdx * 0x14 + 2 + (unsigned int)g_RdtPointer->cam_switch_zones) =
+    *(U16U*)((unsigned int)zoneIdx * 0x14 + 2 + (unsigned int)g_RdtPointer->cam_switch_zones) =
         (unsigned short)g_ScdOpcodes[2];
-    *(unsigned short*)((unsigned int)zoneIdx * 0x14 + (unsigned int)g_RdtPointer->cam_switch_zones) =
+    *(U16U*)((unsigned int)zoneIdx * 0x14 + (unsigned int)g_RdtPointer->cam_switch_zones) =
         (unsigned short)g_ScdOpcodes[3];
     g_ScdOpcodes += 4;
     return 1;
@@ -2026,9 +2026,9 @@ int cmd_obj_rotation_set(void)
         objPtr = (char*)g_omodel_table[(op1 >> 8) & 0x7f];
     }
     if (*objPtr != 0) {
-        *(unsigned short*)(objPtr + 0x72) = scd_read_u16(0);
+        *(U16U*)(objPtr + 0x72) = scd_read_u16(0);
         g_ScdOpcodes += 2;
-        *(unsigned short*)(objPtr + 0x76) = scd_read_u16(0);
+        *(U16U*)(objPtr + 0x76) = scd_read_u16(0);
         g_ScdOpcodes += 2;
     } else {
         g_ScdOpcodes += 4;
@@ -2050,9 +2050,9 @@ int cmd_player_dist_test(void)
     if ((targetSpec & 0xff) == 0) {
         targetPos = g_EnemiesList[targetSpec >> 8].scaMatrixData.localMatrix.t;
     } else if ((targetSpec & 0xff) == 1) {
-        targetPos = (int*)(*(int*)((int)&g_omodel_table + ((targetSpec >> 6) & 0xfffffffc)) + 0x34);
+        targetPos = (int*)(*(S32U*)((int)&g_omodel_table + ((targetSpec >> 6) & 0xfffffffc)) + 0x34);
     } else if ((targetSpec & 0xff) == 2) {
-        targetPos = (int*)(*(int*)((int)&g_item_model_table + ((targetSpec >> 6) & 0xfffffffc)) + 0x34);
+        targetPos = (int*)(*(S32U*)((int)&g_item_model_table + ((targetSpec >> 6) & 0xfffffffc)) + 0x34);
     } else {
         return 0;
     }
@@ -2100,7 +2100,7 @@ int cmd_bullet_effect_spawn(void)
         // The original indexes with the ALREADY-shifted high byte (`uVar2 >> 6` where
         // uVar2 == typeParam >> 8), so the byte offset is always 0 - i.e. itembox 0.
         // Using `typeParam >> 6` instead picked a different object entirely.
-        spriteInfo = (MATRIX*)(*(int*)((char*)&g_omodel_table +
+        spriteInfo = (MATRIX*)(*(S32U*)((char*)&g_omodel_table +
                         (((unsigned int)(typeParam >> 8) >> 6) & 0xFFFFFFFC)) + 0x20);
     }
 
@@ -2143,7 +2143,7 @@ int cmd_player_dir_test(void)
 // ============================================================================
 int cmd_light_param_set(void)
 {
-    short* params = (short*)g_ScdOpcodes;
+    S16U* params = (S16U*)g_ScdOpcodes;
     g_ScdOpcodes += 16;
     int lightIdx = params[0] >> 8;
     int* light = (int*)((char*)&g_RdtPointer[1].lights + lightIdx * 0x2c - 4);
@@ -2170,7 +2170,7 @@ int cmd_entity_posy_set(void)
     if ((op1 & 0xff00) == 0) {
         *(unsigned short*)&g_playerEntity.posY = value;
     } else {
-        *(unsigned short*)((char*)&g_playerEntity + (unsigned int)(op1 >> 8) * 0x18c + 0x82) = value;
+        *(U16U*)((char*)&g_playerEntity + (unsigned int)(op1 >> 8) * 0x18c + 0x82) = value;
     }
     return 1;
 }
@@ -2251,14 +2251,14 @@ int cmd_room_lights_set(void)
         // Word write at +0x10 spans zero2/zero3; radius is at +0x12, not +0x14.
         // Writing +0x14 landed in the NEXT RDT_Light's pos_x (and past lights[2]
         // for the last iteration) - a silent out-of-bounds corruption.
-        *(unsigned short*)((char*)light + 0x10) = (unsigned short)g_ScdOpcodes[9];
-        *(short*)((char*)light + 0x12) = scd_read_s16(10);
+        *(U16U*)((char*)light + 0x10) = (unsigned short)g_ScdOpcodes[9];
+        *(S16U*)((char*)light + 0x12) = scd_read_s16(10);
         g_ScdOpcodes += 12;
     }
     // Ghidra rendered this as a walk from RDT+0x03; the three shorts it writes
     // are RDT+0x06/0x08/0x0A, i.e. the ambient light colour read just below.
     for (unsigned int i = 0; i < 6; i += 2) {
-        *(short*)((char*)&g_RdtPointer->ambient_light_r + i) = scd_read_s16(0);
+        *(S16U*)((char*)&g_RdtPointer->ambient_light_r + i) = scd_read_s16(0);
         g_ScdOpcodes += 2;
     }
     // RDT ambient_light is a COLOR of three SHORTS (Ghidra: COLOR at RDT+6,
@@ -2281,18 +2281,18 @@ int cmd_obj_transform_set(void)
     unsigned short slot = scd_read_u16(0);
     g_ScdOpcodes += 14;
     int objBase = (int)g_omodel_table[slot >> 8];
-    *(short*)(objBase + 0x72) = scd_read_s16(-12);
-    *(short*)(objBase + 0x74) = scd_read_s16(-10);
-    *(short*)(objBase + 0x76) = scd_read_s16(-8);
+    *(S16U*)(objBase + 0x72) = scd_read_s16(-12);
+    *(S16U*)(objBase + 0x74) = scd_read_s16(-10);
+    *(S16U*)(objBase + 0x76) = scd_read_s16(-8);
     short posX = scd_read_s16(-6);
-    *(short*)(objBase + 0x6c) = posX;
-    *(int*)(objBase + 0x34) = (int)posX;
+    *(S16U*)(objBase + 0x6c) = posX;
+    *(S32U*)(objBase + 0x34) = (int)posX;
     short posY = scd_read_s16(-4);
-    *(short*)(objBase + 0x6e) = posY;
-    *(int*)(objBase + 0x38) = (int)posY;
+    *(S16U*)(objBase + 0x6e) = posY;
+    *(S32U*)(objBase + 0x38) = (int)posY;
     short posZ = scd_read_s16(-2);
-    *(short*)(objBase + 0x70) = posZ;
-    *(int*)(objBase + 0x3c) = (int)posZ;
+    *(S16U*)(objBase + 0x70) = posZ;
+    *(S32U*)(objBase + 0x3c) = (int)posZ;
     return 1;
 }
 
@@ -2718,12 +2718,12 @@ static const float kTintScale = 0.032258064f;
 static void TmdObjectTintAdd(void* modelObj, int r, int g, int b)
 {
     unsigned char* obj = (unsigned char*)modelObj;
-    if (obj == NULL || *(int*)(obj + 0x10) != 0) {
+    if (obj == NULL || *(S32U*)(obj + 0x10) != 0) {
         return;   // complex-TMD path, not modelled (see the note above)
     }
 
     unsigned char* tmd = *(unsigned char**)(obj + 0x20);
-    if (tmd == NULL || (*(unsigned int*)(tmd + 0x4C0) & 0x7FFFFFFF) == 0) {
+    if (tmd == NULL || (*(U32U*)(tmd + 0x4C0) & 0x7FFFFFFF) == 0) {
         return;
     }
 
@@ -2735,40 +2735,40 @@ static void TmdObjectTintAdd(void* modelObj, int r, int g, int b)
     float dB   = (float)b * kTintScale - fmax;
 
     unsigned char* rec = tmd + 0x4D0;
-    unsigned int count = (unsigned int)(*(int*)(tmd + 0x4C0) * 2);
+    unsigned int count = (unsigned int)(*(S32U*)(tmd + 0x4C0) * 2);
 
     for (unsigned int i = 0; i < count; i++) {
-        *(unsigned int*)(rec + 0x80) |= 2;
+        *(U32U*)(rec + 0x80) |= 2;
 
         *(float*)(rec + 0x5C) += dR;
-        *(unsigned int*)(rec + 0x6C) = 0x40000000u;   // 2.0f
+        *(U32U*)(rec + 0x6C) = 0x40000000u;   // 2.0f
         *(float*)(rec + 0x60) += dG;
-        *(unsigned int*)(rec + 0x70) = 0x40000000u;   // 2.0f
+        *(U32U*)(rec + 0x70) = 0x40000000u;   // 2.0f
         *(float*)(rec + 0x64) += dB;
-        *(unsigned int*)(rec + 0x74) = 0x40000000u;   // 2.0f
+        *(U32U*)(rec + 0x74) = 0x40000000u;   // 2.0f
 
         // The clamps are integer compares on the float bit patterns, exactly as
         // the original: signed `> 0x3F800000` catches anything above 1.0f, and
         // unsigned `> 0x80000000` catches any negative value except -0.0f.
         for (int off = 0x5C; off <= 0x64; off += 4) {
-            if (*(int*)(rec + off) > 0x3F800000) {
-                *(unsigned int*)(rec + off) = 0x3F800000u;   // 1.0f
+            if (*(S32U*)(rec + off) > 0x3F800000) {
+                *(U32U*)(rec + off) = 0x3F800000u;   // 1.0f
             }
-            if (*(unsigned int*)(rec + off) > 0x80000000u) {
-                *(unsigned int*)(rec + off) = 0;
+            if (*(U32U*)(rec + off) > 0x80000000u) {
+                *(U32U*)(rec + off) = 0;
             }
         }
 
-        *(unsigned int*)(rec + 0x60) = 0;                    // 0x00485db3
+        *(U32U*)(rec + 0x60) = 0;                    // 0x00485db3
         if (*(float*)(rec + 0x64) < 0.36f) {
-            *(unsigned int*)(rec + 0x64) = 0;
+            *(U32U*)(rec + 0x64) = 0;
         }
 
         if (i == 0) {
             unsigned int pr = (unsigned int)(int)(*(float*)(rec + 0x5C) * 255.0f);
             unsigned int pg = (unsigned int)(int)(*(float*)(rec + 0x60) * 255.0f);
             unsigned int pb = (unsigned int)(int)(*(float*)(rec + 0x64) * 255.0f);
-            *(unsigned int*)(obj + 0x18) =
+            *(U32U*)(obj + 0x18) =
                 ((pr & 0xFF) << 16) | ((pg << 8) & 0xFF00) | (pb & 0xFF);
         }
 
@@ -2790,12 +2790,12 @@ static void TmdObjectTintAdd(void* modelObj, int r, int g, int b)
 static void TmdObjectTintSet(void* modelObj, int r, int g, int b)
 {
     unsigned char* obj = (unsigned char*)modelObj;
-    if (obj == NULL || *(int*)(obj + 0x10) != 0) {
+    if (obj == NULL || *(S32U*)(obj + 0x10) != 0) {
         return;   // complex-TMD path, not modelled
     }
 
     unsigned char* tmd = *(unsigned char**)(obj + 0x20);
-    if (tmd == NULL || (*(unsigned int*)(tmd + 0x4C0) & 0x7FFFFFFF) == 0) {
+    if (tmd == NULL || (*(U32U*)(tmd + 0x4C0) & 0x7FFFFFFF) == 0) {
         return;
     }
 
@@ -2808,7 +2808,7 @@ static void TmdObjectTintSet(void* modelObj, int r, int g, int b)
     if (fb > 0.0f) { fr -= fb; fg -= fb; fb = 0.0f; }
 
     unsigned char* rec = tmd + 0x4D0;
-    unsigned int count = (unsigned int)(*(int*)(tmd + 0x4C0) * 2);
+    unsigned int count = (unsigned int)(*(S32U*)(tmd + 0x4C0) * 2);
 
     for (unsigned int i = 0; i < count; i++) {
         *(float*)(rec + 0x5C) = fr + 1.0f;
@@ -2877,8 +2877,8 @@ void scd_model_tint_apply(short p1, short p2, short p3, unsigned short p4, unsig
     e[3] = (unsigned char)(e[3] + (char)p1);
     e[4] = (unsigned char)(e[4] + (char)p2);
     e[5] = (unsigned char)(e[5] + (char)p3);
-    *(unsigned short*)(e + 6) = p4;
-    *(unsigned short*)(e + 8) = p5;
+    *(U16U*)(e + 6) = p4;
+    *(U16U*)(e + 8) = p5;
 
     for (int i = 3; i <= 5; i++) {
         if ((char)e[i] < -0x1F) e[i] = 0xE1;    // -31
@@ -2937,8 +2937,8 @@ void FUN_00473d10(short p1, short p2, short p3, unsigned short p4, unsigned shor
             e[3] = p1;
             e[4] = (unsigned char)p2;
             e[5] = (unsigned char)p3;
-            *(unsigned short*)(e + 6) = p4;
-            *(unsigned short*)(e + 8) = p5;
+            *(U16U*)(e + 6) = p4;
+            *(U16U*)(e + 8) = p5;
             e[1] = 1;
             return;
         }
@@ -2961,8 +2961,8 @@ void FUN_00473d60(char p1, unsigned char p2, unsigned char p3)
             e[3] = 0;
             e[4] = 0;
             e[5] = 0;
-            *(unsigned short*)(e + 6) = p2;
-            *(unsigned short*)(e + 8) = p3;
+            *(U16U*)(e + 6) = p2;
+            *(U16U*)(e + 8) = p3;
             e[1] = 1;
             return;
         }
@@ -3010,7 +3010,7 @@ void FUN_00473ea0(int param1, void* param2, ScaMatrixData* param3)
     extern void SetAnimSlot(AnimSlot* slots, int slotPtr, int index);
     extern unsigned int* CreateAnimObject(int slotPtr, unsigned int* param2);
 
-    if (*(int*)(param1 + 4) == 0) {
+    if (*(S32U*)(param1 + 4) == 0) {
         ResolveAnimPointers((unsigned char*)(param1 + 4));
     }
     SetAnimSlot((AnimSlot*)(param1 + 0xc), (int)param2, 0);
@@ -3076,7 +3076,7 @@ void FUN_0047cf80(int param1, unsigned int param2, unsigned int param3, unsigned
 // ============================================================================
 void FUN_004870d0(int param)
 {
-    int base = *(int*)(param + 0x20);
+    int base = *(S32U*)(param + 0x20);
     int offset = 0;
     do {
         offset += 0x84;
@@ -3106,16 +3106,16 @@ void FUN_0048a190(void* param1, int param2, int param3, int param4)
 
     unsigned char* joint = (unsigned char*)param1;
     *joint |= 0x80;
-    g_playerDisplacement = *(int*)(*(int*)(joint + 0x14) + 0x14) * 2;
-    JointSetColorTint(*(int*)(joint + 0x18), (unsigned int)param2);
+    g_playerDisplacement = *(S32U*)(*(S32U*)(joint + 0x14) + 0x14) * 2;
+    JointSetColorTint(*(S32U*)(joint + 0x18), (unsigned int)param2);
 
     if ((g_main_state_flags & MSF_MIRROR_ENABLE) != 0) {
-        joint += (*(int*)((unsigned char*)ENTITY + 0xac) -
-                  *(int*)((unsigned char*)ENTITY + 0x98));
+        joint += (*(S32U*)((unsigned char*)ENTITY + 0xac) -
+                  *(S32U*)((unsigned char*)ENTITY + 0x98));
         g_tempVar = joint;
         *joint |= 0x80;
-        g_playerDisplacement = *(int*)(*(int*)(joint + 0x14) + 0x14) * 2;
-        JointSetColorTint(*(int*)(joint + 0x18), (unsigned int)param2);
+        g_playerDisplacement = *(S32U*)(*(S32U*)(joint + 0x14) + 0x14) * 2;
+        JointSetColorTint(*(S32U*)(joint + 0x18), (unsigned int)param2);
     }
 }
 
@@ -3156,8 +3156,8 @@ void FUN_0048c020(int param)
     extern void reverse_anim_frame_data(int animFieldAddr);
 
     unsigned char* ent = (unsigned char*)ENTITY;
-    int dst = *(int*)(ent + 0xac) + (unsigned int)(unsigned char)param * 0x7c;
-    int src = *(int*)(ent + 0x98) + (unsigned int)(unsigned char)param * 0x7c;
+    int dst = *(S32U*)(ent + 0xac) + (unsigned int)(unsigned char)param * 0x7c;
+    int src = *(S32U*)(ent + 0x98) + (unsigned int)(unsigned char)param * 0x7c;
 
     int* animSlot = *(int**)(src + 0x14);
     void* buf0 = *(void**)(ent + 0xb0);
@@ -3169,8 +3169,8 @@ void FUN_0048c020(int param)
     *(void**)(dst + 0x18) = buf1;
     SetAnimSlot((AnimSlot*)buf0, slotPtr, 0);
 
-    int* fixup = (int*)(*(int*)(dst + 0x14) + 0x10);
-    *fixup += *(int*)(dst + 0x14) - *(int*)(src + 0x14);
+    int* fixup = (int*)(*(S32U*)(dst + 0x14) + 0x10);
+    *fixup += *(S32U*)(dst + 0x14) - *(S32U*)(src + 0x14);
 
     reverse_anim_frame_data(slotPtr);
     CreateAnimObject(slotPtr, (unsigned int*)buf1);

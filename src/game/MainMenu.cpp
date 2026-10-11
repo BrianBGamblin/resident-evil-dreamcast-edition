@@ -3339,13 +3339,13 @@ static void map_display_load_textures(unsigned char* state)
             if (known == 0) {
                 // 12-byte marker header block at +0x10022 (just before the
                 // first room entry at +0x1002e)
-                unsigned int* pFirst = (unsigned int*)((unsigned char*)g_TimImageBuffer__bitmap + 0x10022);
+                U32U* pFirst = (U32U*)((unsigned char*)g_TimImageBuffer__bitmap + 0x10022);
                 pFirst[0] = 0; pFirst[1] = 0; pFirst[2] = 0;
             }
             // Tint the room markers in the loaded TIM buffer: visited rooms
             // keep their colour, unvisited go transparent, the current room
             // is blanked (its marker is shown by the highlight page).
-            unsigned int* pEntry = (unsigned int*)((unsigned char*)g_TimImageBuffer__bitmap + 0x1002e);
+            U32U* pEntry = (U32U*)((unsigned char*)g_TimImageBuffer__bitmap + 0x1002e);
             for (unsigned int room = 0; room < roomCount; room++) {
                 if (Flg_ck((int)g_RoomFlags, g_StageRoomFlagOffset[group] + room) == 0) {
                     if (known == 0) {
@@ -3383,10 +3383,10 @@ static void map_display_load_textures(unsigned char* state)
         if (hasMarkerSection) {
             int known = map_area_known(state[6]);
             if (known == 0) {
-                unsigned int* pFirst = (unsigned int*)((unsigned char*)g_TimImageBuffer__bitmap + 0x10022);
+                U32U* pFirst = (U32U*)((unsigned char*)g_TimImageBuffer__bitmap + 0x10022);
                 pFirst[0] = 0; pFirst[1] = 0; pFirst[2] = 0;
             }
-            unsigned int* pEntry = (unsigned int*)((unsigned char*)g_TimImageBuffer__bitmap + 0x1002e);
+            U32U* pEntry = (U32U*)((unsigned char*)g_TimImageBuffer__bitmap + 0x1002e);
             for (unsigned int room = 0; room < roomCount; room++) {
                 if ((Flg_ck((int)g_RoomFlags, g_StageRoomFlagOffset[group] + room) == 0) ||
                     (group != state[5]) || (state[7] != room)) {

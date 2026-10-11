@@ -546,8 +546,8 @@ static int door_op_clear(void)
     e->status = 0;
     e->counter = 0;
     e->data = NULL;
-    *(unsigned int*)((unsigned char*)e + 8) = 0;
-    *(unsigned short*)((unsigned char*)e + 0x28) = 0;
+    *(U32U*)((unsigned char*)e + 8) = 0;
+    *(U16U*)((unsigned char*)e + 0x28) = 0;
     return 0;
 }
 
@@ -612,7 +612,7 @@ static short g_doorShortVar0;
 static int door_op_jmp_short(void)
 {
     unsigned char* p = DATA;
-    short v = *(short*)(p + 4);
+    short v = *(S16U*)(p + 4);
     unsigned char relop = p[3];
     short var = g_doorShortVar0;
     bool taken;
@@ -636,8 +636,8 @@ static int door_op_loop_push(void)
     DoorCommandEntry* e = g_doorCmdCur;
     unsigned char* p = DATA;
     int n = e->counter;
-    *(int*)((unsigned char*)e + 8 + n * 4) = (int)(p + 4);
-    *(unsigned short*)((unsigned char*)e + 0x28 + n * 2) = *(unsigned short*)(p + 2);
+    *(S32U*)((unsigned char*)e + 8 + n * 4) = (int)(p + 4);
+    *(U16U*)((unsigned char*)e + 0x28 + n * 2) = *(U16U*)(p + 2);
     e->counter = (unsigned short)(n + 1);
     DATA = p + 4;
     return 1;
@@ -658,7 +658,7 @@ static int door_op_loop(void)
         DATA = p + 2;
         return 1;
     }
-    DATA = (unsigned char*)*(int*)((unsigned char*)e + 4 + n * 4);
+    DATA = (unsigned char*)*(S32U*)((unsigned char*)e + 4 + n * 4);
     return 0;
 }
 
@@ -667,14 +667,14 @@ static int door_op_loop(void)
 // byte offset into the relocated script table. Sets status = 1.
 static int door_op_activate(void)
 {
-    unsigned short w = *(unsigned short*)(DATA + 2);
+    unsigned short w = *(U16U*)(DATA + 2);
     int idx = w & 0xFF;
     int tableOff = (w >> 6) & ~3;
     DoorCommandEntry* e = &g_doorCommands[idx];
     e->status = 1;
     e->counter = 0;
-    e->data = (unsigned char*)*(int*)((unsigned char*)g_doorScriptTable + tableOff);
-    *(unsigned short*)((unsigned char*)e + 0x28) = 0;
+    e->data = (unsigned char*)*(S32U*)((unsigned char*)g_doorScriptTable + tableOff);
+    *(U16U*)((unsigned char*)e + 0x28) = 0;
     DATA += 4;
     return 1;
 }
@@ -687,8 +687,8 @@ static int door_op_clear_entry(void)
     e->status = 0;
     e->counter = 0;
     e->data = NULL;
-    *(unsigned int*)((unsigned char*)e + 8) = 0;
-    *(unsigned short*)((unsigned char*)e + 0x28) = 0;
+    *(U32U*)((unsigned char*)e + 8) = 0;
+    *(U16U*)((unsigned char*)e + 0x28) = 0;
     DATA += 2;
     return 1;
 }
@@ -729,13 +729,13 @@ static int door_op_bytevar_add(void)
 // 0x0C / 0x0D: short var set / add (var 0 only)
 static int door_op_shortvar_set(void)
 {
-    g_doorShortVar0 = *(short*)(DATA + 2);
+    g_doorShortVar0 = *(S16U*)(DATA + 2);
     DATA += 4;
     return 1;
 }
 static int door_op_shortvar_add(void)
 {
-    g_doorShortVar0 = (short)(g_doorShortVar0 + *(short*)(DATA + 2));
+    g_doorShortVar0 = (short)(g_doorShortVar0 + *(S16U*)(DATA + 2));
     DATA += 4;
     return 1;
 }
@@ -745,8 +745,8 @@ static int door_op_fade_in(void)
 {
     unsigned char* p = DATA;
     g_fade_type_id = p[1];
-    g_fading_counter = *(short*)(p + 2) * -0x80;
-    g_fading_state = *(unsigned short*)(p + 4);
+    g_fading_counter = *(S16U*)(p + 2) * -0x80;
+    g_fading_state = *(U16U*)(p + 4);
     DATA += 6;
     return 1;
 }
@@ -754,8 +754,8 @@ static int door_op_fade_out(void)
 {
     unsigned char* p = DATA;
     g_fade_type_id = p[1];
-    g_fading_counter = *(short*)(p + 2) << 7;
-    g_fading_state = *(unsigned short*)(p + 4);
+    g_fading_counter = *(S16U*)(p + 2) << 7;
+    g_fading_state = *(U16U*)(p + 4);
     DATA += 6;
     return 1;
 }
@@ -788,7 +788,7 @@ static int door_op_order_setup(void)
     // The resolved per-object vertex pointer from the TMD header (entry p[2]).
     unsigned int* tmdHdr = (unsigned int*)g_doorTmdHeader;
     e->modelPtr = (void*)tmdHdr[p[2] * 7 + 3];
-    e->flags = *(unsigned short*)(p + 4);
+    e->flags = *(U16U*)(p + 4);
     e->modelIdx = p[2];
     DATA += 6;
     return 1;
@@ -802,7 +802,7 @@ static int door_op_cam_matrix(void)
     int shift = p[1] & 0x1f;
     int* dst = (int*)&g_doorCameraMatrix;
     for (int i = 0; i < 6; i++) {
-        dst[i] = (int)*(short*)(p + 2 + i * 2) << shift;
+        dst[i] = (int)*(S16U*)(p + 2 + i * 2) << shift;
     }
     // t[1], t[2] zeroed (the block is 8 dwords)
     dst[6] = 0;
@@ -816,7 +816,7 @@ static int door_op_delta_load(void)
 {
     unsigned char* p = DATA;
     for (int i = 0; i < 6; i++) {
-        g_doorMatrixDelta[i] = *(short*)(p + 2 + i * 2);
+        g_doorMatrixDelta[i] = *(S16U*)(p + 2 + i * 2);
     }
     DATA += 0xE;
     return 1;
@@ -847,9 +847,9 @@ static int door_op_order_pos(void)
 {
     unsigned char* p = DATA;
     DoorOrderEntry* e = &g_doorOrders[p[1]];
-    e->sca.localMatrix.t[0] = (int)*(short*)(p + 2);
-    e->sca.localMatrix.t[1] = (int)*(short*)(p + 4);
-    e->sca.localMatrix.t[2] = (int)*(short*)(p + 6);
+    e->sca.localMatrix.t[0] = (int)*(S16U*)(p + 2);
+    e->sca.localMatrix.t[1] = (int)*(S16U*)(p + 4);
+    e->sca.localMatrix.t[2] = (int)*(S16U*)(p + 6);
     DATA += 8;
     return 1;
 }
@@ -859,9 +859,9 @@ static int door_op_order_vel(void)
 {
     unsigned char* p = DATA;
     DoorOrderEntry* e = &g_doorOrders[p[1]];
-    e->vel[0] = *(short*)(p + 2);
-    e->vel[1] = *(short*)(p + 4);
-    e->vel[2] = *(short*)(p + 6);
+    e->vel[0] = *(S16U*)(p + 2);
+    e->vel[1] = *(S16U*)(p + 4);
+    e->vel[2] = *(S16U*)(p + 6);
     DATA += 8;
     return 1;
 }
@@ -892,9 +892,9 @@ static int door_op_order_rot(void)
 {
     unsigned char* p = DATA;
     DoorOrderEntry* e = &g_doorOrders[p[1]];
-    e->rotation[0] = *(short*)(p + 2);
-    e->rotation[1] = *(short*)(p + 4);
-    e->rotation[2] = *(short*)(p + 6);
+    e->rotation[0] = *(S16U*)(p + 2);
+    e->rotation[1] = *(S16U*)(p + 4);
+    e->rotation[2] = *(S16U*)(p + 6);
     DATA += 8;
     return 1;
 }
@@ -938,9 +938,9 @@ static int door_op_order_vert_set(void)
     unsigned char* p = DATA;
     DoorOrderEntry* e = &g_doorOrders[p[1]];
     short* dst = (short*)((unsigned char*)e + 0x7C + p[2] * 8);
-    dst[0] = *(short*)(p + 4);
-    dst[1] = *(short*)(p + 6);
-    dst[2] = *(short*)(p + 8);
+    dst[0] = *(S16U*)(p + 4);
+    dst[1] = *(S16U*)(p + 6);
+    dst[2] = *(S16U*)(p + 8);
     DATA += 10;
     return 1;
 }
@@ -951,9 +951,9 @@ static int door_op_order_vert_add(void)
     unsigned char* p = DATA;
     DoorOrderEntry* e = &g_doorOrders[p[1]];
     short* dst = (short*)((char*)e->modelPtr + p[2] * 8);
-    dst[0] = (short)(dst[0] + *(short*)(p + 4));
-    dst[1] = (short)(dst[1] + *(short*)(p + 6));
-    dst[2] = (short)(dst[2] + *(short*)(p + 8));
+    dst[0] = (short)(dst[0] + *(S16U*)(p + 4));
+    dst[1] = (short)(dst[1] + *(S16U*)(p + 6));
+    dst[2] = (short)(dst[2] + *(S16U*)(p + 8));
     DATA += 10;
     return 1;
 }
@@ -962,7 +962,7 @@ static int door_op_order_vert_add(void)
 static int door_op_message(void)
 {
     unsigned char* p = DATA;
-    set_message_display(p[1], *(unsigned short*)(p + 2));
+    set_message_display(p[1], *(U16U*)(p + 2));
     DATA += 4;
     return 1;
 }
@@ -997,7 +997,7 @@ static int door_op_order_flags(void)
     unsigned char* p = DATA;
     DoorOrderEntry* e = &g_doorOrders[p[1]];
     if (e->flags != 0) {
-        e->flags = *(unsigned short*)(p + 2);
+        e->flags = *(U16U*)(p + 2);
     }
     DATA += 4;
     return 1;
@@ -1019,7 +1019,7 @@ static int door_op_order_tpage(void)
 // software framebuffer). The original returns word >> 1 as the continue flag.
 static int door_op_buffer_advance(void)
 {
-    int cont = *(unsigned short*)(DATA + 2) >> 1;
+    int cont = *(U16U*)(DATA + 2) >> 1;
     DATA += 4;
     return cont;
 }
@@ -1513,13 +1513,13 @@ void room_transition_load(void)
     // Y is a height that goes negative. The port sign-extended all three, so any
     // entry point with X or Z >= 0x8000 landed ~65536 units away. The position
     // SVECTOR stores are plain 16-bit copies, so only the matrix writes differ.
-    unsigned short ux = *(unsigned short*)(record + 0x0E);
-    short          sy = *(short*)(record + 0x10);
-    unsigned short uz = *(unsigned short*)(record + 0x12);
+    unsigned short ux = *(U16U*)(record + 0x0E);
+    short          sy = *(S16U*)(record + 0x10);
+    unsigned short uz = *(U16U*)(record + 0x12);
     g_playerEntity.scaMatrixData.localMatrix.t[0] = (int)(unsigned int)ux;
     g_playerEntity.scaMatrixData.localMatrix.t[1] = (int)sy;
     g_playerEntity.scaMatrixData.localMatrix.t[2] = (int)(unsigned int)uz;
-    g_playerEntity.directionAngle = *(short*)(record + 0x14);
+    g_playerEntity.directionAngle = *(S16U*)(record + 0x14);
     g_playerEntity.posY       = (unsigned short)sy;
     g_playerEntity.animationId = 0;
     g_playerEntity.position.x = (short)ux;

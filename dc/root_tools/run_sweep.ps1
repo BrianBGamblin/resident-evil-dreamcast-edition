@@ -7,7 +7,7 @@
 # -RoomsFile takes a list instead (lines "<anything> stage <n> room <hex>", as runs\<tag>_rooms.txt).
 # -Step is the seconds given to each room: at 10 the screenshot lands in the door animation.
 # The input script holds at most 160 rooms.
-param([string]$Tag = 'sweep', [int[]]$Stages = @(), [string]$RoomsFile = '', [int]$Step = 20, [int]$First = 211, [switch]$Interp, [switch]$SlowDrive, [switch]$Jill, [switch]$Second, [switch]$NoBuild)
+param([string]$Tag = 'sweep', [int[]]$Stages = @(), [string]$RoomsFile = '', [int]$Step = 20, [int]$First = 211, [switch]$Interp, [switch]$SlowDrive, [switch]$Jill, [switch]$Second, [switch]$NoBuild, [switch]$AlignCheck)
 # -Jill plays as Jill (RIGHT on the character cards, which are up from about 30 to 34 s).
 # -Second / -NoBuild: go.ps1's (the second emulator, alongside another run).
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -32,4 +32,4 @@ foreach ($r in $rooms) {
 }
 Set-Content "$root\runs\${Tag}_rooms.txt" $list -Encoding ascii
 "$($rooms.Count) rooms, $($t + 5) seconds"
-& "$root\port\dc\go.ps1" -DirCut -NoMovies -Secs ($t + 5) -Tag $Tag -Shots $shots -ShotAfter '^\[SWEEP\] ' -ShotAfterDelay ($Step - 8) -Keys $keys -Interp:$Interp -SlowDrive:$SlowDrive -Second:$Second -NoBuild:$NoBuild
+& "$root\port\dc\go.ps1" -DirCut -NoMovies -Secs ($t + 5) -Tag $Tag -Shots $shots -ShotAfter '^\[SWEEP\] ' -ShotAfterDelay ($Step - 8) -Keys $keys -Interp:$Interp -SlowDrive:$SlowDrive -Second:$Second -NoBuild:$NoBuild -AlignCheck:$AlignCheck

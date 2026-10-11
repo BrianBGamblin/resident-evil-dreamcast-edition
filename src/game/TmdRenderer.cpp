@@ -1529,6 +1529,16 @@ static void RoomObjectRender(unsigned char* obj)
 {
     MATRIX localMatrix;
 
+    // Port-added. A record whose matrix chain pointer is empty or -1 has no model to
+    // place: the chain walk below would start at address 0xFFFFFFFF and read its
+    // "matrices" from the bottom of memory. A PC faults there and the emulator reads
+    // boot ROM bytes; a real SH4 stops with an address error on the first of those
+    // reads (seen under the alignment checker in the courtyard, stage 2 room 01).
+    {
+        const int* root = *(int* const*)(obj + 0x10);
+        if (root == NULL || root == (const int*)-1) return;
+    }
+
     // 0x004745fd: per-object lighting from its world position (record +0x34,
     // which doubles as the +0x20 rotation matrix's translation).
     update_entity_lighting((VECTOR*)(obj + 0x34));

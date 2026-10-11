@@ -736,8 +736,8 @@ void DebugRoomChange_ApplyPendingPlacement(void)
                             continue;
                         }
                         unsigned char* r = s_neighbourRdt + p + 2;
-                        unsigned short rzw = *(unsigned short*)(r + 4);
-                        unsigned short rzd = *(unsigned short*)(r + 6);
+                        unsigned short rzw = *(U16U*)(r + 4);
+                        unsigned short rzd = *(U16U*)(r + 6);
                         // Zone extents: the widest shipped door zone is 6000
                         // and the deepest is an elevator shaft at 29400, so the
                         // bound has to clear those or the elevator/locked-door
