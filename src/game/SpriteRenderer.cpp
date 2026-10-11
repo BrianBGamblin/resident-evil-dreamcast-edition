@@ -347,6 +347,22 @@ int SpriteQueue_CollectSceneDepths(unsigned int* out, int maxOut)
     return (int)(std::unique(out, out + n) - out);
 }
 
+// The same for the room masks alone (the Dreamcast's depth bounds, TmdRenderer.cpp).
+int SpriteQueue_CollectMaskDepths(unsigned int* out, int maxOut)
+{
+    if (out == NULL || maxOut <= 0) return 0;
+
+    int n = 0;
+    for (int i = 0; i < g_SpriteQueueCount && n < maxOut; i++) {
+        if (g_SpriteCommandBuffer[i].sortClass != SPRITE_CLASS_ROOMMASK) continue;
+        out[n++] = g_SpriteCommandBuffer[i].depthSort;
+    }
+    if (n == 0) return 0;
+
+    std::sort(out, out + n, [](unsigned int a, unsigned int b) { return a > b; });
+    return (int)(std::unique(out, out + n) - out);
+}
+
 // ============================================================================
 // FlushSpriteCommands
 // Sorts the full queue like the original OT (lower depthSort = nearer, drawn

@@ -215,7 +215,8 @@ public:
     bool DrawIndexedTris3D(const float* sx, const float* sy, const float* vz,
                            const float* cr, const float* cg, const float* cb,
                            const float* uv, int uvStride, int vtxCount,
-                           const unsigned short* idx, int triCount, MarniHandle tex);
+                           const unsigned short* idx, const float* depthLoHi,
+                           int triCount, MarniHandle tex);
 #endif
 
     // ----------------------------------------------------------------------

@@ -181,6 +181,7 @@ void FlushSpriteCommandsRange(unsigned int minDepth, unsigned int maxDepth,
 // sorted triangles so the two streams interleave the way the original ordering
 // table did. Returns the number written (at most maxOut).
 int  SpriteQueue_CollectSceneDepths(unsigned int* out, int maxOut);
+int  SpriteQueue_CollectMaskDepths(unsigned int* out, int maxOut);
 
 int draw_texture(TextureDesc* texture, unsigned short depth);
 int SubmitLine(short x0, short y0, short x1, short y1, unsigned short depth,

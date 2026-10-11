@@ -394,6 +394,39 @@ void FlushTmdObjects(void)
     int          maskIdx    = 0;
     unsigned int maskCursor = 0xFFFFFFFFu;
 
+#ifdef RE1_DREAMCAST
+    // Dreamcast: which side of each mask a triangle is on.
+    //
+    // The PC backends draw a room mask as a flat picture in between the triangles, in
+    // sort order: a triangle whose MEAN depth is beyond the mask's key was drawn before
+    // it and is covered where they overlap, a nearer one is drawn after it and covers
+    // it - whole triangles, never part of one. The Dreamcast backend cannot interleave
+    // like that without cutting a model in two (the sleeve through the vest on the first
+    // disc), so its masks carry their key as a real depth and the chip compares pixel by
+    // pixel. A mask is then a sheet of glass at one distance, while the wall it stands
+    // for runs at an angle: the second disc showed a zombie through a wall and the
+    // player's own polygons flickering as he walked past a mask's depth.
+    //
+    // So each triangle's depth is held to its own side: the nearest mask key beyond its
+    // mean depth and the farthest one before it bound the depth its three corners may
+    // carry. Between masks nothing changes, and triangle against triangle the chip still
+    // decides per pixel.
+    // Masks only: an effect sprite or a ground shadow tests depth without writing it, and
+    // is meant to be met pixel by pixel.
+    static unsigned int wallDepths[TMD_MAX_SCENE_DEPTHS];
+    const int wallCount = SpriteQueue_CollectMaskDepths(wallDepths, TMD_MAX_SCENE_DEPTHS);
+    auto maskInterval = [&](float mean, float* lo, float* hi) {
+        int a = 0, b = wallCount;           // wallDepths runs far to near: first index not beyond `mean`
+        while (a < b) {
+            const int mid = (a + b) / 2;
+            if ((float)wallDepths[mid] > mean) a = mid + 1; else b = mid;
+        }
+        *hi = (a > 0) ? (float)wallDepths[a - 1] - 1.0f : 1e30f;
+        *lo = (a < wallCount) ? (float)wallDepths[a] + 1.0f : 0.0f;
+        if (*lo > *hi) *lo = *hi = ((float)wallDepths[a - 1] + (float)wallDepths[a]) * 0.5f;
+    };
+#endif
+
     if (queued > 0 && g_tmdLight != NULL && Marni_DX() != NULL) {
         float scaleX, scaleY;
         MarniGetRenderScale(&scaleX, &scaleY);
@@ -759,15 +792,20 @@ void FlushTmdObjects(void)
             // (MarniDX::DrawIndexedTris3D) and never enter the sort pool. Only a
             // translucent object, or one whose texture needs the translucent list,
             // takes the road below.
-            static WORD* s_directIdx = NULL;
-            static int   s_directCap = 0;
+            static WORD*  s_directIdx = NULL;
+            static float* s_directClamp = NULL;      // lo, hi a triangle (maskInterval)
+            static int    s_directCap = 0;
             int  directTris = 0;
             bool direct = triAlpha >= 0.999f && Marni_DX()->CanDrawIndexed3D((MarniHandle)tex);
             if (direct && listCount * 6 > s_directCap) {
-                free(s_directIdx);
+                free(s_directIdx); free(s_directClamp);
                 s_directCap = listCount * 6 + 384;
                 s_directIdx = (WORD*)malloc(sizeof(WORD) * (size_t)s_directCap);
-                if (s_directIdx == NULL) { s_directCap = 0; direct = false; }
+                s_directClamp = (float*)malloc(sizeof(float) * 2 * (size_t)(s_directCap / 3));
+                if (s_directIdx == NULL || s_directClamp == NULL) {
+                    free(s_directIdx); free(s_directClamp);
+                    s_directIdx = NULL; s_directClamp = NULL; s_directCap = 0; direct = false;
+                }
             }
 #endif
 
@@ -827,6 +865,8 @@ void FlushTmdObjects(void)
                     if (direct) {
                         WORD* d = s_directIdx + directTris * 3;
                         d[0] = i0; d[1] = i1; d[2] = i2;
+                        maskInterval((vzArr[i0] + vzArr[i1] + vzArr[i2]) * (1.0f / 3.0f),
+                                     &s_directClamp[directTris * 2], &s_directClamp[directTris * 2 + 1]);
                         directTris++;
                         continue;
                     }
@@ -851,6 +891,16 @@ void FlushTmdObjects(void)
                     o[24] = v2[9];  o[25] = v2[10];
                     o[26] = cr[i2]; o[27] = cg[i2]; o[28] = cb[i2]; o[29] = triAlpha;
                     t3->depth = (vzArr[i0] + vzArr[i1] + vzArr[i2]) * (1.0f / 3.0f);
+#ifdef RE1_DREAMCAST
+                    {
+                        float lo, hi;
+                        maskInterval(t3->depth, &lo, &hi);
+                        for (int c = 0; c < 3; c++) {
+                            float& w = o[c * 10 + 3];
+                            if (w < lo) w = lo; else if (w > hi) w = hi;
+                        }
+                    }
+#endif
                     t3->tex   = tex;
                     t3->alpha = triAlpha;
                     t3->otDepth = e->depth;
@@ -893,7 +943,7 @@ void FlushTmdObjects(void)
 #ifdef RE1_DREAMCAST
             if (direct && directTris > 0) {
                 Marni_DX()->DrawIndexedTris3D(sx, sy, vzArr, cr, cg, cb, vbuf + 9, 11, vtxCount,
-                                              s_directIdx, directTris, (MarniHandle)tex);
+                                              s_directIdx, s_directClamp, directTris, (MarniHandle)tex);
             }
 #endif
 
