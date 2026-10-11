@@ -111,20 +111,6 @@ void UpdateGain(Bank& b)
     b.gainR = (int)(right * 4096.0f);
 }
 
-// Bring the window of a streamed bank over `frame`. FALSE when the disc read fails.
-bool LoadWindow(Bank& b, uint32_t frame)
-{
-    const uint32_t frameBytes = (uint32_t)(b.bytesPerSample * b.channels);
-    uint32_t frames = WINDOW_BYTES / frameBytes;
-    if (frame + frames > b.totalFrames) frames = b.totalFrames - frame;
-    if (fs_seek(b.fd, (off_t)(b.dataOffset + frame * frameBytes), SEEK_SET) < 0) return false;
-    ssize_t got = fs_read(b.fd, b.window, frames * frameBytes);
-    if (got <= 0) return false;
-    b.winStart = frame;
-    b.winFrames = (uint32_t)got / frameBytes;
-    return b.winFrames > 0;
-}
-
 inline int32_t Sample(const Bank& b, const BYTE* base, uint32_t frame, int channel)
 {
     const BYTE* p = base + (frame * (uint32_t)b.channels + (uint32_t)channel) * (uint32_t)b.bytesPerSample;
@@ -154,8 +140,13 @@ void MixBank(Bank& b, int32_t* out, int frames)
                     b.winStart = b.nextStart;
                     b.winFrames = b.nextFrames;
                     b.nextValid = false;
-                } else if (++s_lateWindows, !LoadWindow(b, b.pos)) {
-                    b.playing = false; b.status = 0; return;
+                } else {
+                    // Not read yet. The bank waits, silent, where it is: the read is
+                    // the disc thread's (Prefetch). Reading here stopped the whole
+                    // mix for as long as the drive took, and the sound chip went
+                    // round its buffer again - the gunshot heard twice on a console.
+                    ++s_lateWindows;
+                    return;
                 }
             }
             base = b.window;
@@ -243,7 +234,8 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
 // Read ahead for the streamed banks, without holding s_lock during the disc
 // read: the game thread calls SetVol/PlaySound every frame and must not wait
 // for the drive. A playing bank gets the window after its current one; an idle
-// bank gets its first window, so PlaySound starts without a disc read.
+// bank gets its first window, so PlaySound starts without a disc read; a bank the
+// mixer is waiting on (played before its window arrived) gets the one it is at.
 void Prefetch(void)
 {
     for (int i = 1; i < MAX_BANKS; ++i) {
@@ -252,8 +244,12 @@ void Prefetch(void)
         Bank& b = s_banks[i];
         bool want = false;
         uint32_t target = 0;
+        bool waiting = false;
         if (b.active && b.fd != FILEHND_INVALID && b.next != NULL && b.totalFrames > 0) {
-            if (b.playing) {
+            if (b.playing && (b.pos < b.winStart || b.pos >= b.winStart + b.winFrames)) {
+                target = (b.pos < b.totalFrames) ? b.pos : 0;
+                waiting = want = !(b.nextValid && target >= b.nextStart && target < b.nextStart + b.nextFrames);
+            } else if (b.playing) {
                 target = b.winStart + b.winFrames;
                 if (target >= b.totalFrames) target = 0;
                 want = b.loop || target != 0;
@@ -279,6 +275,9 @@ void Prefetch(void)
                 b.nextStart = target;
                 b.nextFrames = (uint32_t)got / frameBytes;
                 b.nextValid = b.nextFrames > 0;
+            } else if (got <= 0 && waiting && b.active && b.next == buf) {
+                b.playing = false;      // unreadable: over, not silent for ever
+                b.status = 0;
             }
             mutex_unlock(&s_lock);
         }
@@ -286,11 +285,22 @@ void Prefetch(void)
     }
 }
 
+// Two threads. The one that feeds the sound chip never touches the disc: on a real
+// drive a read is a seek, a quarter of a second and more, and a chip left unfed for
+// that long plays its buffer over again.
 void* PollThread(void*)
 {
     for (;;) {
-        Prefetch();
         snd_stream_poll(s_stream);
+        thd_sleep(10);
+    }
+    return NULL;
+}
+
+void* DiscThread(void*)
+{
+    for (;;) {
+        Prefetch();
         thd_sleep(10);
     }
     return NULL;
@@ -652,6 +662,10 @@ void InitializeSoundSystem(void)
     attr.prio = PRIO_DEFAULT - 1;   // ahead of the game thread
     attr.label = "sound";
     thd_create_ex(&attr, PollThread, NULL);
+    kthread_attr_t disc = {};
+    disc.prio = PRIO_DEFAULT;
+    disc.label = "sound disc";
+    thd_create_ex(&disc, DiscThread, NULL);
     printf("[AUDIO] stream open: %d Hz stereo\n", OUT_RATE);
 }
 

@@ -404,13 +404,16 @@ bool MarniDX::DrawIndexedTris3D(const float* sx, const float* sy, const float* v
     float wMin = 1e30f, wMax = 0.0f;
     for (int t = 0; t < triCount; ++t) {
         // the depth a corner may carry: its triangle's side of the room masks (TmdRenderer.cpp)
-        const float lo = depthLoHi ? depthLoHi[t * 2] : 0.01f, hi = depthLoHi ? depthLoHi[t * 2 + 1] : 1e30f;
+        // and that side's distance from the masks: lo, hi, scale
+        const float lo = depthLoHi ? depthLoHi[t * 3] : 0.01f, hi = depthLoHi ? depthLoHi[t * 3 + 1] : 1e30f;
+        const float sc = depthLoHi ? depthLoHi[t * 3 + 2] : 1.0f;
         for (int c = 0; c < 3; ++c) {
             const Prepared& q = s_prep[idx[t * 3 + c]];
             pvr_vertex_t& o = out[t * 3 + c];
             float z = q.z;
             if (z < lo) z = lo; else if (z > hi) z = hi;
             if (!(z >= 0.01f)) z = 0.01f;
+            z *= sc;
             o.flags = (c == 2) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
             o.x = q.x; o.y = q.y; o.z = z;
             o.u = q.u; o.v = q.v;

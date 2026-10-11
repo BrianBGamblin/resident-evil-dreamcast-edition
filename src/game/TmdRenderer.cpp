@@ -413,17 +413,11 @@ void FlushTmdObjects(void)
     // decides per pixel.
     // Masks only: an effect sprite or a ground shadow tests depth without writing it, and
     // is meant to be met pixel by pixel.
-    static unsigned int wallDepths[TMD_MAX_SCENE_DEPTHS];
-    const int wallCount = SpriteQueue_CollectMaskDepths(wallDepths, TMD_MAX_SCENE_DEPTHS);
-    auto maskInterval = [&](float mean, float* lo, float* hi) {
-        int a = 0, b = wallCount;           // wallDepths runs far to near: first index not beyond `mean`
-        while (a < b) {
-            const int mid = (a + b) / 2;
-            if ((float)wallDepths[mid] > mean) a = mid + 1; else b = mid;
-        }
-        *hi = (a > 0) ? (float)wallDepths[a - 1] - 1.0f : 1e30f;
-        *lo = (a < wallCount) ? (float)wallDepths[a] + 1.0f : 0.0f;
-        if (*lo > *hi) *lo = *hi = ((float)wallDepths[a - 1] + (float)wallDepths[a]) * 0.5f;
+    // One depth unit from the key was too little for the console's chip: the slabs
+    // between the keys are also pushed apart (DcMaskSlab, SpriteRenderer.cpp).
+    DcMaskSlabs_Refresh();
+    auto maskInterval = [&](float mean, float* lo, float* hi, float* scale) {
+        DcMaskSlab(mean, 0, lo, hi, scale);
     };
 #endif
 
@@ -793,7 +787,7 @@ void FlushTmdObjects(void)
             // translucent object, or one whose texture needs the translucent list,
             // takes the road below.
             static WORD*  s_directIdx = NULL;
-            static float* s_directClamp = NULL;      // lo, hi a triangle (maskInterval)
+            static float* s_directClamp = NULL;      // lo, hi, scale a triangle (maskInterval)
             static int    s_directCap = 0;
             int  directTris = 0;
             bool direct = triAlpha >= 0.999f && Marni_DX()->CanDrawIndexed3D((MarniHandle)tex);
@@ -801,7 +795,7 @@ void FlushTmdObjects(void)
                 free(s_directIdx); free(s_directClamp);
                 s_directCap = listCount * 6 + 384;
                 s_directIdx = (WORD*)malloc(sizeof(WORD) * (size_t)s_directCap);
-                s_directClamp = (float*)malloc(sizeof(float) * 2 * (size_t)(s_directCap / 3));
+                s_directClamp = (float*)malloc(sizeof(float) * 3 * (size_t)(s_directCap / 3));
                 if (s_directIdx == NULL || s_directClamp == NULL) {
                     free(s_directIdx); free(s_directClamp);
                     s_directIdx = NULL; s_directClamp = NULL; s_directCap = 0; direct = false;
@@ -866,7 +860,8 @@ void FlushTmdObjects(void)
                         WORD* d = s_directIdx + directTris * 3;
                         d[0] = i0; d[1] = i1; d[2] = i2;
                         maskInterval((vzArr[i0] + vzArr[i1] + vzArr[i2]) * (1.0f / 3.0f),
-                                     &s_directClamp[directTris * 2], &s_directClamp[directTris * 2 + 1]);
+                                     &s_directClamp[directTris * 3], &s_directClamp[directTris * 3 + 1],
+                                     &s_directClamp[directTris * 3 + 2]);
                         directTris++;
                         continue;
                     }
@@ -893,11 +888,12 @@ void FlushTmdObjects(void)
                     t3->depth = (vzArr[i0] + vzArr[i1] + vzArr[i2]) * (1.0f / 3.0f);
 #ifdef RE1_DREAMCAST
                     {
-                        float lo, hi;
-                        maskInterval(t3->depth, &lo, &hi);
+                        float lo, hi, sc;
+                        maskInterval(t3->depth, &lo, &hi, &sc);
                         for (int c = 0; c < 3; c++) {
                             float& w = o[c * 10 + 3];
                             if (w < lo) w = lo; else if (w > hi) w = hi;
+                            w *= sc;
                         }
                     }
 #endif

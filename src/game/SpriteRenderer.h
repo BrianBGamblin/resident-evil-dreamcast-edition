@@ -182,6 +182,12 @@ void FlushSpriteCommandsRange(unsigned int minDepth, unsigned int maxDepth,
 // table did. Returns the number written (at most maxOut).
 int  SpriteQueue_CollectSceneDepths(unsigned int* out, int maxOut);
 int  SpriteQueue_CollectMaskDepths(unsigned int* out, int maxOut);
+#ifdef RE1_DREAMCAST
+// The room masks' depth slabs (SpriteRenderer.cpp)
+void  DcMaskSlabs_Refresh(void);
+void  DcMaskSlab(float mean, int equalIsNearer, float* lo, float* hi, float* scale);
+float DcMaskDepth(unsigned int key);
+#endif
 
 int draw_texture(TextureDesc* texture, unsigned short depth);
 int SubmitLine(short x0, short y0, short x1, short y1, unsigned short depth,

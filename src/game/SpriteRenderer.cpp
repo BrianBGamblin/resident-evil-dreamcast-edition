@@ -235,6 +235,18 @@ void FlushSpriteCommandsRange(unsigned int minDepth, unsigned int maxDepth,
                 verts[t][8] = (float)cb * (1.0f / 255.0f);
                 verts[t][9] = (float)ca * (1.0f / 255.0f);
             }
+#ifdef RE1_DREAMCAST
+            {
+                // its slab among the room masks (see DcMaskSlab)
+                float lo, hi, sc;
+                DcMaskSlab((float)(cwz[0] + cwz[1] + cwz[2] + cwz[3]) * 0.25f, 1, &lo, &hi, &sc);
+                for (int t = 0; t < 6; t++) {
+                    float w = verts[t][3];
+                    if (w < lo) w = lo; else if (w > hi) w = hi;
+                    verts[t][3] = w * sc;
+                }
+            }
+#endif
             MarniDrawTrianglesPersp((const float*)verts, 2, srv, TRUE);
             continue;
         }
@@ -316,7 +328,17 @@ void FlushSpriteCommandsRange(unsigned int minDepth, unsigned int maxDepth,
 
         if (cmd->sortClass == SPRITE_CLASS_ROOMMASK || cmd->sortClass == SPRITE_CLASS_EFFECT) {
             // drawn in between the model triangles, at the depth it is sorted by
-            MarniDrawSceneSpriteZ(x, y, w, h, u0, v0, u1, v1, color, srv, (float)cmd->depthSort,
+            float viewZ = (float)cmd->depthSort;
+#ifdef RE1_DREAMCAST
+            if (cmd->sortClass == SPRITE_CLASS_ROOMMASK) {
+                viewZ = DcMaskDepth(cmd->depthSort);
+            } else {
+                float lo, hi, sc;
+                DcMaskSlab(viewZ, 1, &lo, &hi, &sc);
+                viewZ *= sc;
+            }
+#endif
+            MarniDrawSceneSpriteZ(x, y, w, h, u0, v0, u1, v1, color, srv, viewZ,
                                   cmd->sortClass == SPRITE_CLASS_ROOMMASK);
         } else {
             MarniDrawSprite(x, y, w, h, u0, v0, u1, v1, color, srv);
@@ -362,6 +384,66 @@ int SpriteQueue_CollectMaskDepths(unsigned int* out, int maxOut)
     std::sort(out, out + n, [](unsigned int a, unsigned int b) { return a > b; });
     return (int)(std::unique(out, out + n) - out);
 }
+
+#ifdef RE1_DREAMCAST
+// ============================================================================
+// The room masks' depth slabs (Dreamcast)
+//
+// A mask and the model triangles around it meet in the PVR's depth test, and a
+// triangle is held to its own side of each mask's key (TmdRenderer.cpp). Held one
+// depth unit away, as the third disc did it, the emulator told them apart and the
+// console did not: whole mask tiles blinked in front of the player and let the
+// first zombie show through his wall. So the keys cut the depth axis into slabs
+// and every slab is pushed away from the next by DC_SLAB_GAP: what lies between
+// two keys has its depth multiplied by one factor (one factor a triangle, so its
+// texture perspective is untouched), and the mask sits in the middle of the gap,
+// 2% from anything on either side whatever the keys' own spacing.
+// ============================================================================
+#define DC_SLAB_GAP      1.04f
+#define DC_SLAB_HALF     1.0198039f      // sqrt(DC_SLAB_GAP)
+#define DC_SLAB_MAX      320
+static unsigned int s_slabKeys[DC_SLAB_MAX];      // far to near
+static float        s_slabPow[DC_SLAB_MAX + 1];   // DC_SLAB_GAP ^ n
+static int          s_slabCount = 0;
+
+void DcMaskSlabs_Refresh(void)
+{
+    if (s_slabPow[0] != 1.0f) {
+        s_slabPow[0] = 1.0f;
+        for (int i = 1; i <= DC_SLAB_MAX; i++) s_slabPow[i] = s_slabPow[i - 1] * DC_SLAB_GAP;
+    }
+    s_slabCount = SpriteQueue_CollectMaskDepths(s_slabKeys, DC_SLAB_MAX);
+}
+
+// The slab `mean` lies in: the depths its corners may carry, and what to multiply
+// them by afterwards. A depth equal to a key counts as beyond that mask, or as
+// nearer with equalIsNearer (an effect sprite drawn after the mask it shares a key with).
+void DcMaskSlab(float mean, int equalIsNearer, float* lo, float* hi, float* scale)
+{
+    int a = 0, b = s_slabCount;         // first index not beyond `mean`
+    while (a < b) {
+        const int mid = (a + b) / 2;
+        const float k = (float)s_slabKeys[mid];
+        if (equalIsNearer ? (k >= mean) : (k > mean)) a = mid + 1; else b = mid;
+    }
+    *hi = (a > 0) ? (float)s_slabKeys[a - 1] - 1.0f : 1e30f;
+    *lo = (a < s_slabCount) ? (float)s_slabKeys[a] + 1.0f : 0.0f;
+    if (*lo > *hi) *lo = *hi = ((float)s_slabKeys[a - 1] + (float)s_slabKeys[a]) * 0.5f;
+    *scale = s_slabPow[s_slabCount - a];
+}
+
+// The depth a mask with this key is drawn at: the middle of its gap.
+float DcMaskDepth(unsigned int key)
+{
+    int a = 0, b = s_slabCount;         // first index not beyond `key`: the key itself
+    while (a < b) {
+        const int mid = (a + b) / 2;
+        if (s_slabKeys[mid] > key) a = mid + 1; else b = mid;
+    }
+    if (a >= s_slabCount) return (float)key;
+    return (float)key * s_slabPow[s_slabCount - 1 - a] * DC_SLAB_HALF;
+}
+#endif
 
 // ============================================================================
 // FlushSpriteCommands
