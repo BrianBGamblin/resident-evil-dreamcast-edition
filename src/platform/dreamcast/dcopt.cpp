@@ -241,6 +241,12 @@ void dcopt_apply(void)
     // A VGA picture is 480p and uses none of this.
     if (vid_check_cable() == CT_VGA) { PVR_SET(PVR_SCALER_CFG, 0x400 | (dc_fsaa ? 0x10000 : 0)); return; }
 
+    // The registers below are changed in the vertical blank, all of them inside it. Written
+    // in the middle of a picture, the chip finished that field with half the old timing
+    // and half the new, and on a console the picture sometimes came up with vertical bars
+    // after a switch from 480i to 240p (first console report); switching again cured it.
+    vid_waitvbl();
+
     // TV cables. The game always draws 640x480; what changes is how the video
     // chip puts it out. The numbers are KOS's 640x480 interlaced mode (vid_mode),
     // which is what the console starts in.

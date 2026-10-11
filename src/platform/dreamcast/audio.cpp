@@ -97,8 +97,18 @@ void UpdateGain(Bank& b)
     if (b.vol <= -10000) amp = 0.0f;
     else if (b.vol >= 0) amp = 1.0f;
     else amp = powf(10.0f, (float)b.vol / 2000.0f);
-    b.gainL = (int)(amp * (float)(10000 - b.pan) / 20000.0f * 4096.0f);
-    b.gainR = (int)(amp * (float)(10000 + b.pan) / 20000.0f * 4096.0f);
+    // DirectSound's pan, which is what the game's numbers mean: hundredths of a decibel
+    // taken off ONE side - the left for a positive value, the right for a negative one -
+    // and nothing off the other. Centre is both sides at full level. The first version
+    // here split the level between the sides ((10000 -+ pan) / 20000), which put every
+    // voice, effect and music track 6 dB under the PC game and under this port's own
+    // movie sound (first console report: "audio seems a little bit low ... especially
+    // on voice and SFX").
+    float left = amp, right = amp;
+    if (b.pan > 0) left *= powf(10.0f, (float)-b.pan / 2000.0f);
+    else if (b.pan < 0) right *= powf(10.0f, (float)b.pan / 2000.0f);
+    b.gainL = (int)(left * 4096.0f);
+    b.gainR = (int)(right * 4096.0f);
 }
 
 // Bring the window of a streamed bank over `frame`. FALSE when the disc read fails.
