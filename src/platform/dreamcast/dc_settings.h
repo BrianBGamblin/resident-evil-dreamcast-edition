@@ -27,7 +27,10 @@ struct DcSettings {
     int8_t edgeAA;      // SMOOTH EDGES: 1 = the PVR draws 1280 wide and blends down to 640; read once at start-up
     int8_t rumble;      // VIBRATION: 1 = the vibration pack kicks with a shot and a hit (rumble.cpp)
     int8_t muzzle;      // MUZZLE FLASH LIGHT: 1 = a shot lights the models near the gun (TmdRenderer.cpp)
-    int8_t reserved[2];
+    int8_t volMusic;    // MUSIC VOLUME, 0..15 tenths of the game's own level (10 = as the game sets it)
+    int8_t volSfx;      // SOUND EFFECTS VOLUME, the same scale
+    int8_t volVoice;    // DIALOGUE VOLUME, the same scale
+    int8_t reserved[3];
 };
 
 extern DcSettings g_dcSet;
@@ -45,6 +48,8 @@ bool dcopt_active(void);
 void dcopt_frame(void);
 // Push the settings that live in hardware registers (TV picture mode, flicker filter).
 void dcopt_apply(void);
+// audio.cpp: the three volume settings changed; work the banks' gains out again.
+void audio_apply_levels(void);
 
 // A two-line notice over the picture for a few seconds; dc_notice_draw is the
 // renderer's call at the end of a frame.

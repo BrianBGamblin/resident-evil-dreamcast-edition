@@ -153,6 +153,9 @@ struct MarniDX::Impl {
     void ReleaseSlot(MarniHandle h) {
         if (h == MARNI_NULL_HANDLE || h >= MARNI_MAX_TEXTURES) return;
         if (slots[h].ptr != nullptr) {
+#ifdef RE1_DC_TRACE
+            printf("[TEX] - %u\n", (unsigned)h);
+#endif
             if (freeNextCount < PENDING_FREE_MAX) freeNext[freeNextCount++] = slots[h].ptr;
             else pvr_mem_free(slots[h].ptr);
         }
@@ -515,6 +518,8 @@ static void TraceTileBins(MarniDX::Impl* p)
 
 // Times the PVR ran out of spare bin blocks (interrupt). Shown by the performance meter.
 static volatile uint32_t s_binsOutOfMemory = 0;
+// Textures that could not be made for want of video memory (they draw plain white).
+static uint32_t s_textureFailures = 0;
 static void BinsOutOfMemory(uint32_t, void*) { ++s_binsOutOfMemory; }
 
 // Expand caller vertices into the internal 10-float layout. Scratch buffer is
@@ -550,7 +555,23 @@ static float* ExpandBatch(const float* src, int vertexCount, bool hasZW)
 // MarniDX lifecycle
 // ---------------------------------------------------------------------------
 
-MarniDX::MarniDX() : m_pImpl(new Impl()) {}
+static MarniDX::Impl* s_statsImpl = nullptr;
+// Live textures and the video memory they hold, for the trace build's [MEM] line.
+void dc_texture_stats(int* count, unsigned long* kb)
+{
+    *count = 0; *kb = 0;
+    if (s_statsImpl == nullptr) return;
+    unsigned long bytes = 0;
+    for (MarniHandle h = 1; h < MARNI_MAX_TEXTURES; ++h) {
+        const MarniDX::Impl::TexSlot& t = s_statsImpl->slots[h];
+        if (t.ptr == nullptr) continue;
+        ++*count;
+        bytes += (unsigned long)t.potW * t.potH * 2;
+    }
+    *kb = bytes / 1024;
+}
+
+MarniDX::MarniDX() : m_pImpl(new Impl()) { s_statsImpl = m_pImpl; }
 MarniDX::~MarniDX() { Destroy(); delete m_pImpl; m_pImpl = nullptr; }
 
 BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
@@ -720,14 +741,18 @@ static void DrawMeter(MarniDX* dx)
     if (sumFrame >= 500000 && count > 0) {
         const uint32_t fps10 = (uint32_t)((uint64_t)count * 10000000u / sumFrame);
         const uint32_t work10 = sumWork / count / 100, worst10 = worst / 100;
-        snprintf(line, sizeof(line), "FPS %lu.%lu  WORK %lu.%lu  WORST %lu.%lu",
+        // The line holds 39 characters. VM is the video memory left, in KB.
+        snprintf(line, sizeof(line), "FPS %lu.%lu WORK %lu.%lu WORST %lu.%lu VM %lu",
                  (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10),
                  (unsigned long)(work10 / 10), (unsigned long)(work10 % 10),
-                 (unsigned long)(worst10 / 10), (unsigned long)(worst10 % 10));
-        // only when it has happened: the chip dropped triangles for want of bin blocks
-        if (s_binsOutOfMemory != 0) {
-            const size_t n = strlen(line);
-            snprintf(line + n, sizeof(line) - n, "  BINS FULL %lu", (unsigned long)s_binsOutOfMemory);
+                 (unsigned long)(worst10 / 10), (unsigned long)(worst10 % 10),
+                 (unsigned long)(pvr_mem_available() / 1024));
+        // Only when it has happened: textures that found no video memory (drawn white),
+        // and the chip dropping triangles for want of bin blocks.
+        if (s_textureFailures != 0 || s_binsOutOfMemory != 0) {
+            snprintf(line, sizeof(line), "VM %lu  NO TEXTURE %lu  BINS FULL %lu",
+                     (unsigned long)(pvr_mem_available() / 1024), (unsigned long)s_textureFailures,
+                     (unsigned long)s_binsOutOfMemory);
         }
         sumFrame = sumWork = worst = count = 0;
     }
@@ -899,6 +924,7 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
         vram = pvr_mem_malloc(bytes);
     }
     if (vram == nullptr) {
+        ++s_textureFailures;
         printf("[PVR] out of video memory for a %dx%d texture (%lu free)\n",
                potW, potH, (unsigned long)pvr_mem_available());
 #ifdef RE1_DC_TRACE
@@ -942,6 +968,9 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     s.potW = potW;
     s.potH = potH;
     s.fmt = fmt;
+#ifdef RE1_DC_TRACE
+    printf("[TEX] + %u %dx%d from %p\n", (unsigned)handle, width, height, __builtin_return_address(0));
+#endif
 
     if (outWidth)  *outWidth  = width;
     if (outHeight) *outHeight = height;

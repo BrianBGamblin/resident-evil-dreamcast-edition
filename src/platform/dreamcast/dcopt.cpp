@@ -35,12 +35,15 @@ int plat_card_write(const char* name, const char* description, const void* data,
 int plat_card_read(const char* name, void* data, int size);
 uint32_t plat_script_cont_buttons(void);
 
-#define SET_MAGIC 0x35434452   // 'RDC5'
+#define SET_MAGIC 0x36434452   // 'RDC6'
+#define SET_MAGIC_RDC5 0x35434452
+#define SET_SIZE_RDC5 24       // the settings as discs 1 to 5 saved them: no volumes
 #define SET_FILE  "RE1DCOPT"
 
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
-// RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off; RDC5: VIBRATION, on).
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, {0} };
+// RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off; RDC5: VIBRATION, on;
+// RDC6: the three volumes, 10).
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 10, 10, 10, {0} };
 
 // DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
@@ -134,7 +137,7 @@ void Text(int x, int y, uint32_t color, const char* s)
 }
 
 // ---- the options -------------------------------------------------------------
-enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_REPORT, K_DEFAULTS };
+enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_REPORT, K_DEFAULTS };
 struct Option { const char* label; int8_t* value; int lo, hi, kind; };
 const Option kOptions[] = {
     { "PICTURE POSITION ACROSS", &g_dcSet.posX,   -16, 16,  K_VALUE },
@@ -145,6 +148,9 @@ const Option kOptions[] = {
     { "FLICKER FILTER (480I)",   &g_dcSet.flicker, 0,  1,   K_OFFON },
     { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  2,   K_SMOOTH },
     { "SOUND",                   &g_dcSet.mono,    0,  1,   K_SOUND },
+    { "MUSIC VOLUME",            &g_dcSet.volMusic, 0, 15,  K_LEVEL },
+    { "SOUND EFFECTS VOLUME",    &g_dcSet.volSfx,  0,  15,  K_LEVEL },
+    { "DIALOGUE VOLUME",         &g_dcSet.volVoice, 0, 15,  K_LEVEL },
     { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
     { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON },
     { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON },
@@ -168,6 +174,7 @@ void ValueText(const Option& o, char* out, size_t size)
     case K_OFFON:    snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); break;
     case K_SOUND:    snprintf(out, size, "%s", *o.value ? "MONO" : "STEREO"); break;
     case K_TVMODE:   snprintf(out, size, "%s", vid_check_cable() == CT_VGA ? "VGA 480P" : (*o.value ? "240P" : "480I")); break;
+    case K_LEVEL:    snprintf(out, size, "%d", (int)*o.value * 10); break;   // percent of the game's own level
     case K_SMOOTH:   snprintf(out, size, "%s", *o.value == 0 ? "OFF" : (*o.value == 1 ? "BACKDROPS" : "ALL")); break;
     case K_REPORT:   snprintf(out, size, "PRESS A"); break;
     default:         snprintf(out, size, "PRESS A"); break;
@@ -238,6 +245,7 @@ void ReportScreen(void)
 
 void dcopt_apply(void)
 {
+    audio_apply_levels();
     // A VGA picture is 480p and uses none of this.
     if (vid_check_cable() == CT_VGA) { PVR_SET(PVR_SCALER_CFG, 0x400 | (dc_fsaa ? 0x10000 : 0)); return; }
 
@@ -245,7 +253,12 @@ void dcopt_apply(void)
     // in the middle of a picture, the chip finished that field with half the old timing
     // and half the new, and on a console the picture sometimes came up with vertical bars
     // after a switch from 480i to 240p (first console report); switching again cured it.
-    vid_waitvbl();
+    // And always in the blank of the same field: 480i sends two fields that sit half a line
+    // apart, and a switch to 240p still came up with the bars now and then (disc 5).
+    for (int tries = 0; tries < 4; ++tries) {
+        vid_waitvbl();
+        if ((PVR_GET(PVR_SYNC_STATUS) & 0x400) == 0) break;      // bit 10: the field being sent
+    }
 
     // TV cables. The game always draws 640x480; what changes is how the video
     // chip puts it out. The numbers are KOS's 640x480 interlaced mode (vid_mode),
@@ -333,8 +346,17 @@ void dc_notice_draw(void)
 
 void dcopt_load(void)
 {
-    DcSettings s;
-    if (plat_card_read(SET_FILE, &s, (int)sizeof(s)) == (int)sizeof(s) && s.magic == SET_MAGIC &&
+    DcSettings s = kDefaults;
+    int got = plat_card_read(SET_FILE, &s, (int)sizeof(s));
+    if (got == SET_SIZE_RDC5 && s.magic == SET_MAGIC_RDC5) {
+        // settings saved by discs 1 to 5: keep them, the volumes start at the game's level
+        s.magic = SET_MAGIC;
+        s.volMusic = s.volSfx = s.volVoice = 10;
+        s.reserved[0] = s.reserved[1] = s.reserved[2] = 0;
+        got = (int)sizeof(s);
+    }
+    if (got == (int)sizeof(s) && s.magic == SET_MAGIC &&
+        s.volMusic >= 0 && s.volMusic <= 15 && s.volSfx >= 0 && s.volSfx <= 15 && s.volVoice >= 0 && s.volVoice <= 15 &&
         s.width >= 80 && s.width <= 100 && s.height >= 80 && s.height <= 100 &&
         s.posX >= -16 && s.posX <= 16 && s.posY >= -16 && s.posY <= 16) {
         g_dcSet = s;
@@ -393,9 +415,9 @@ void dcopt_frame(void)
     dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
     dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
 
-    Text(176, 36, COL_TITLE, "DREAMCAST OPTIONS");
+    Text(176, 30, COL_TITLE, "DREAMCAST OPTIONS");
     for (int i = 0; i < kOptionCount; i++) {
-        const int y = 58 + i * 17;
+        const int y = 50 + i * 16;
         const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, kOptions[i].label);
@@ -403,7 +425,7 @@ void dcopt_frame(void)
         ValueText(kOptions[i], value, sizeof(value));
         Text(480, y, color, value);
     }
-    Text(64, 410, COL_DIM, "LEFT / RIGHT CHANGE    B CLOSE");
-    Text(64, 434, COL_DIM, "OPEN ANYWHERE: L + R + START");
+    Text(64, 426, COL_DIM, "LEFT / RIGHT CHANGE    B CLOSE");
+    Text(64, 446, COL_DIM, "OPEN ANYWHERE: L + R + START");
     dx->Present();
 }

@@ -605,6 +605,11 @@ void DebugScript_RoomChangeIfRequested(void)
     // through the death screen and the title three times in its first 23 rooms). Once a room
     // has been asked for, his health is held at what it was at the first request.
     static short s_sweepHealth = 0;
+#ifdef RE1_DREAMCAST
+    extern int dc_script_mortal;       // input.cpp: "MORTAL 1" in the input script
+    if (dc_script_mortal != 0 && plat_time_ms() < (DWORD)dc_script_mortal * 1000u) s_sweepHealth = -1;   // mortal until that second
+    else if (s_sweepHealth < 0) s_sweepHealth = 0;
+#endif
     if (s_sweepHealth > 0) g_playerEntity.health = s_sweepHealth;
     if (s_scriptStage < 0) return;
     if (s_sweepHealth == 0) s_sweepHealth = g_playerEntity.health;

@@ -57,6 +57,7 @@ struct Bank {
     BYTE*    pcm;              // RAM bank: the whole data chunk
     uint32_t pcmBytes;
     uint32_t nameHash;         // of the file's path, for the parked list
+    uint8_t  kind;             // 0 a sound effect, 1 music, 2 a voice (Dreamcast Options volumes)
 
     file_t   fd;               // streamed bank: open file, FILEHND_INVALID otherwise
     uint32_t dataOffset;       // of the data chunk in the file
@@ -97,6 +98,8 @@ void UpdateGain(Bank& b)
     if (b.vol <= -10000) amp = 0.0f;
     else if (b.vol >= 0) amp = 1.0f;
     else amp = powf(10.0f, (float)b.vol / 2000.0f);
+    // Dreamcast Options: MUSIC / SOUND EFFECTS / DIALOGUE VOLUME, tenths of the game's level
+    amp *= (float)(b.kind == 1 ? g_dcSet.volMusic : b.kind == 2 ? g_dcSet.volVoice : g_dcSet.volSfx) * 0.1f;
     // DirectSound's pan, which is what the game's numbers mean: hundredths of a decibel
     // taken off ONE side - the left for a positive value, the right for a negative one -
     // and nothing off the other. Centre is both sides at full level. The first version
@@ -288,6 +291,17 @@ void Prefetch(void)
 // Two threads. The one that feeds the sound chip never touches the disc: on a real
 // drive a read is a seek, a quarter of a second and more, and a chip left unfed for
 // that long plays its buffer over again.
+}  // namespace
+
+void audio_apply_levels(void)
+{
+    mutex_lock(&s_lock);
+    for (int i = 1; i < MAX_BANKS; ++i) if (s_banks[i].active) UpdateGain(s_banks[i]);
+    mutex_unlock(&s_lock);
+}
+
+namespace {
+
 void* PollThread(void*)
 {
     for (;;) {
@@ -572,6 +586,13 @@ int DirectSound::CreateSound(const char* wavName)
     memset(&nb, 0, sizeof(nb));
     nb.fd = FILEHND_INVALID;
     nb.nameHash = hash;
+    {   // /voice/ holds the dialogue; the music files are sound/Bgm_xx.wav
+        const char* base = strrchr(norm, '/');
+        base = base ? base + 1 : norm;
+        if (strstr(norm, "/voice/") != NULL) nb.kind = 2;
+        else if ((base[0] == 'B' || base[0] == 'b') && (base[1] == 'G' || base[1] == 'g') &&
+                 (base[2] == 'M' || base[2] == 'm')) nb.kind = 1;
+    }
     uint32_t dataBytes = 0;
     if (!ParseWav(fd, nb, &dataBytes)) {
         printf("[AUDIO] not a PCM WAV: %s\n", norm);

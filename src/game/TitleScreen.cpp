@@ -74,14 +74,15 @@ void title_setup_texture_pages(int slot, int mode)
         }
     }
 
-    if (dataOk) {
-        BYTE* pageData = (BYTE*)&g_VideoDriverArray_4d0 + slotBase;
-        for (int i = 0; i < 2; i++) {
-            int handle = create_texture_page(pageData, (mode != 0) ? 26 : 10);
-            if (handle == 0) break;
-            pageData += 0x68;
-        }
-    }
+    // The original creates the slot's two legacy pages here and keeps their handles in
+    // the page table. The port draws these screens from the g_TexturePage* arrays and
+    // never used the two textures - and this function dropped their handles, so nothing
+    // could free them: two 256x256 textures (256 KB of video memory) were lost at every
+    // visit to the title, the character cards and the ending. On the Dreamcast a few
+    // returns to the title (a death, the attract demo) left too little for a room's own
+    // textures, which then drew plain white (disc 5 on the console).
+    (void)dataOk;
+    (void)mode;
 
     g_titleTextureSlotId = slot;
 }
