@@ -462,6 +462,61 @@ static void AssignDepth(MarniDX::Impl* p)
         for (int i = 0; i < seg.count; ++i) v[i].z = scale / v[i].z;
     }
 }
+#ifdef RE1_DC_TRACE
+// How full the PVR's per-tile bins get. A bin (PVR_BINSIZE_32) holds 31 triangles of one
+// list in one 32x32 tile; past that the chip takes a spare block, and a console with no
+// spare blocks left drops the triangle. Flycast has no such limit, so count it here.
+static void TraceTileBins(MarniDX::Impl* p)
+{
+    static unsigned short s_bin[LIST_COUNT][40 * 15];
+    static int s_frame = 0, s_worstTile = 0, s_worstBlocks = 0, s_worstBytes = 0;
+    const int tw = dc_fsaa ? 40 : 20, th = 15;
+    memset(s_bin, 0, sizeof(s_bin));
+    for (int n = 0; n < p->segCount; ++n) {
+        const MarniDX::Impl::Segment& seg = p->segs[n];
+        const pvr_vertex_t* v = p->lists[seg.list].buf + seg.first;
+        for (int i = 0; i + 2 < seg.count; i += 3) {
+            float x0 = v[i].x, x1 = x0, y0 = v[i].y, y1 = y0;
+            for (int c = 1; c < 3; ++c) {
+                if (v[i + c].x < x0) x0 = v[i + c].x;
+                if (v[i + c].x > x1) x1 = v[i + c].x;
+                if (v[i + c].y < y0) y0 = v[i + c].y;
+                if (v[i + c].y > y1) y1 = v[i + c].y;
+            }
+            int tx0 = (int)x0 >> 5, tx1 = (int)x1 >> 5, ty0 = (int)y0 >> 5, ty1 = (int)y1 >> 5;
+            if (tx1 < 0 || ty1 < 0 || tx0 >= tw || ty0 >= th) continue;
+            if (tx0 < 0) tx0 = 0;
+            if (ty0 < 0) ty0 = 0;
+            if (tx1 >= tw) tx1 = tw - 1;
+            if (ty1 >= th) ty1 = th - 1;
+            for (int ty = ty0; ty <= ty1; ++ty)
+                for (int tx = tx0; tx <= tx1; ++tx) ++s_bin[seg.list][ty * 40 + tx];
+        }
+    }
+    int worstTile = 0, blocks = 0, bytes = 0;
+    for (int l = 0; l < LIST_COUNT; ++l) {
+        bytes += p->lists[l].count * 32;
+        for (int t = 0; t < 40 * 15; ++t) {
+            const int c = s_bin[l][t];
+            if (c > worstTile) worstTile = c;
+            if (c > 31) blocks += (c - 1) / 31;
+        }
+    }
+    if (worstTile > s_worstTile) s_worstTile = worstTile;
+    if (blocks > s_worstBlocks) s_worstBlocks = blocks;
+    if (bytes > s_worstBytes) s_worstBytes = bytes;
+    if (++s_frame >= 90) {
+        printf("[BINS] fullest tile %d triangles (a bin holds 31), spare blocks needed %d, vertex data %d bytes\n",
+               s_worstTile, s_worstBlocks, s_worstBytes);
+        s_frame = s_worstTile = s_worstBlocks = s_worstBytes = 0;
+    }
+}
+#endif
+
+// Times the PVR ran out of spare bin blocks (interrupt). Shown by the performance meter.
+static volatile uint32_t s_binsOutOfMemory = 0;
+static void BinsOutOfMemory(uint32_t, void*) { ++s_binsOutOfMemory; }
+
 // Expand caller vertices into the internal 10-float layout. Scratch buffer is
 // reused across calls (single-threaded).
 static float* ExpandBatch(const float* src, int vertexCount, bool hasZW)
@@ -524,11 +579,18 @@ BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
         0,            // DMA
         dc_fsaa,      // FSAA
         1,            // autosort disabled
+        // Spare bin blocks. A tile's bin holds 31 triangles of a list, and a character
+        // puts 150 to 270 into one tile (measured: the [BINS] trace line, 12 to 38 spare
+        // blocks a frame). With none to take, a console lost pieces of the models as they
+        // moved; Flycast has no such limit. One spare set is 900 blocks (115 KB a buffer).
+        1,
     };
     if (pvr_init(&params) < 0) {
         printf("[PVR] pvr_init failed\n");
         return FALSE;
     }
+    // KOS only prints when the chip runs out of bin blocks; count it for the meter.
+    asic_evt_set_handler(ASIC_EVT_PVR_OPB_OUTOFMEM, BinsOutOfMemory, NULL);
     // KOS turns on the vertical blend filter for every TV cable, which blurs
     // the whole picture on a real console. Off.
     PVR_SET(PVR_SCALER_CFG, 0x400 | (dc_fsaa ? 0x10000 : 0));
@@ -650,7 +712,7 @@ static void DrawMeter(MarniDX* dx)
     // The same in figures, averaged over half a second so a camera can read them:
     // pictures a second, the game's work a frame, and the slowest frame of the stretch.
     static uint32_t sumFrame = 0, sumWork = 0, worst = 0, count = 0;
-    static char line[40] = "";
+    static char line[64] = "";
     if (frame != 0 && frame < 1000000) {
         sumFrame += frame; sumWork += work; count++;
         if (frame > worst) worst = frame;
@@ -662,6 +724,11 @@ static void DrawMeter(MarniDX* dx)
                  (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10),
                  (unsigned long)(work10 / 10), (unsigned long)(work10 % 10),
                  (unsigned long)(worst10 / 10), (unsigned long)(worst10 % 10));
+        // only when it has happened: the chip dropped triangles for want of bin blocks
+        if (s_binsOutOfMemory != 0) {
+            const size_t n = strlen(line);
+            snprintf(line + n, sizeof(line) - n, "  BINS FULL %lu", (unsigned long)s_binsOutOfMemory);
+        }
         sumFrame = sumWork = worst = count = 0;
     }
     if (line[0] != 0) dc_meter_text(line);
@@ -675,6 +742,9 @@ void MarniDX::Present()
     if (g_dcSet.meter) DrawMeter(this);
     dc_notice_draw();
     AssignDepth(p);
+#ifdef RE1_DC_TRACE
+    TraceTileBins(p);
+#endif
 
     const uint64_t waitStart = timer_us_gettime64();
     pvr_wait_ready();
