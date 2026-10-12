@@ -381,6 +381,10 @@ void dc_apply_item_tables(void)
 
 // ===========================================================================
 // InitializeGame (0x004807a0)
+// Port-added: set while InitializeGame loads the first room behind the opening text.
+static volatile int g_dcGameInitLoad = 0;
+int dc_game_init_load_in_flight(void) { return g_dcGameInitLoad != 0; }
+
 // Main game initialization. Loads bio_card.dat, sets up player entity, health,
 // inventory, character data, room SFX, character SFX, and initializes the
 // starting room.
@@ -567,6 +571,12 @@ void InitializeGame(void)
 
     Task_sleep(1);
 
+    // Port-added. From here on the Dreamcast's disc reads may give frames away (platform.cpp,
+    // CoopWanted): the opening text is typing in task 1, and with everything below loaded in
+    // one go it stood on its first letter until the first room was in. Not earlier: the
+    // bio_card copy above must be done before task 1 runs again (see CoopWanted).
+    g_dcGameInitLoad = 1;
+
     SetupCharacterData();
 
     g_loadDataDestPointer = g_shootDirEspBuffer;
@@ -598,6 +608,7 @@ void InitializeGame(void)
         }
     }
 
+    g_dcGameInitLoad = 0;
     g_AttractModeIdleTimer = 0;
     printf("end of game init\n");
 }

@@ -880,11 +880,14 @@ static int ConvertPixels(const unsigned char* src, int w, int h, int bpp,
     return fmt;
 }
 
+void dc_load_breath(void);      // platform/dreamcast/platform.cpp
+
 MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
                                    const void* pixelData,
                                    int* outWidth, int* outHeight)
 {
     Impl* p = m_pImpl;
+    dc_load_breath();
     if (p == nullptr || width <= 0 || height <= 0 || pixelData == nullptr) {
         return MARNI_NULL_HANDLE;
     }

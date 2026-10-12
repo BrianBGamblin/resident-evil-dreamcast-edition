@@ -13,12 +13,16 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $discOut = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'disc_out'
 # -Release builds without the debug trace (for discs that will be burned).
 if ($NoBuild) { $global:LASTEXITCODE = 0 }
-elseif ($AlignCheck) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -AlignCheck }
-elseif ($CdLog) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -CdLog }
-elseif ($SlowDrive) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -SlowDrive }
-elseif ($Release) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Release }
-elseif ($Prof) { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" -Prof }
-else { powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" }
+else {
+    # -SlowDrive and -CdLog may be combined (a timed load with every file open listed).
+    $bargs = @()
+    if ($AlignCheck) { $bargs += '-AlignCheck' }
+    if ($CdLog) { $bargs += '-CdLog' }
+    if ($SlowDrive) { $bargs += '-SlowDrive' }
+    if ($Release) { $bargs += '-Release' }
+    if ($Prof) { $bargs += '-Prof' }
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" @bargs
+}
 if ($LASTEXITCODE -ne 0) {
     Get-Content "$here\..\build\dc\build.log" | Where-Object { $_ -match ': (fatal )?error:|undefined reference|multiple definition' } |
         Select-Object -First 20 | ForEach-Object { $_.Substring(0, [Math]::Min(240, $_.Length)) }

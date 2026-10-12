@@ -40,6 +40,17 @@ void Park(void)
     // drawing it comes back here with s_drawing set, and then the thread only sleeps.
     if (thd_get_current() == (kthread_t*)dc_game_thread && !s_drawing) {
         s_drawing = 1;
+#ifdef RE1_DC_TRACE
+        // test builds: the code addresses lying on the stack, nearest first (who called whom)
+        printf("[CRASH] code %lx pc %08lx pr %08lx addr %08lx sp %08lx\n[CRASH] stack:", (unsigned long)g_dcCrash.code,
+               (unsigned long)g_dcCrash.pc, (unsigned long)g_dcCrash.pr, (unsigned long)g_dcCrash.addr, (unsigned long)g_dcCrash.sp);
+        const uint32_t* sp = (const uint32_t*)(g_dcCrash.sp & ~3u);
+        for (int i = 0, shown = 0; i < 400 && shown < 24 && ((uint32_t)sp >> 24) == 0x8c; i++) {
+            const uint32_t v = sp[i];
+            if (v >= 0x8c010000u && v < 0x8c200000u && (v & 1) == 0) { printf(" %08lx", (unsigned long)v); shown++; }
+        }
+        printf("\n");
+#endif
         dc_crash_screen();
     }
     for (;;) thd_sleep(500);

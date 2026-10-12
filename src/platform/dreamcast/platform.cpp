@@ -257,8 +257,11 @@ void plat_saves_from_card(void)
         free(raw);
     }
 }
+void dc_load_breath(void);
+
 extern "C" FILE* __wrap_fopen(const char* path, const char* mode)
 {
+    dc_load_breath();
     FILE* f = __real_fopen(path, mode);
     if (f == NULL) return NULL;
     setvbuf(f, NULL, _IOFBF, 32 * 1024);
@@ -403,14 +406,35 @@ extern void (*dc_cd_coop_yield)(void);
 // "message is showing" byte with it - so game_loop found no message to wait for and the
 // text was gone after a few letters (both console discs).
 int dc_door_room_load_in_flight(void);      // game/DoorSystem.cpp
+extern int dc_on_task_stack;                // game/TaskScheduler.cpp
+int dc_game_init_load_in_flight(void);      // game/GameStart.cpp: the first room, behind the opening text
 
 static int CoopWanted(void)
 {
-    return g_dcSet.loadDoors && thd_get_current() == (kthread_t*)dc_game_thread && g_CurrentTaskID == 0 &&
-           dc_door_room_load_in_flight();
+    // Not while a fade is on either: main_loop suspends task 0 when a fade begins and wakes it
+    // when the fade is over, and a fade that holds the screen black is only ended by the
+    // loader itself - a frame given away under one never comes back.
+    //
+    // And only on the task's own stack. The scheduler runs the loader's ExecAsync callbacks
+    // (texture pages, models) itself, between tasks, with the task number still 0; a yield from
+    // there would save the scheduler's stack as the task's.
+    return g_dcSet.loadDoors && dc_on_task_stack && (g_main_state_flags & MSF_FADE_ACTIVE) == 0 &&
+           thd_get_current() == (kthread_t*)dc_game_thread && g_CurrentTaskID == 0 &&
+           (dc_door_room_load_in_flight() || dc_game_init_load_in_flight());
 }
 
 static void CoopYield(void) { Task_sleep(1); }
+
+// The loader's work between disc reads (unpacking, building textures, taking sounds back)
+// can run for a quarter of a second without a read in it, and the door stood still for that
+// too. The steps that begin a piece of such work call this: once the loading task has held
+// the thread for most of a frame, it gives the door its next frame first.
+DWORD dc_task_resumed_ms = 0;       // TaskScheduler.cpp: when the running task last got the thread
+
+void dc_load_breath(void)
+{
+    if (plat_time_ms() - dc_task_resumed_ms >= 12 && CoopWanted()) Task_sleep(1);
+}
 
 void dc_coop_install(void)
 {

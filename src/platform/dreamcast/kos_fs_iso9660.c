@@ -1358,10 +1358,13 @@ int (*dc_cd_coop_wanted)(void) = NULL;
 void (*dc_cd_coop_yield)(void) = NULL;
 unsigned dc_cd_coop_reads = 0;
 
-/* The game's loaders come through stdio, which asks for a file in pieces of 32 KB or less,
-   so the bar has to sit below that: at 48 KB nothing qualified and nothing was gained.
-   Smaller reads (headers, short sounds) are done on the spot. */
-#define DC_COOP_MIN_BYTES (16 * 1024)
+/* Every read of the loading task goes to the helper thread while a door plays, small ones
+   too: a read of a few bytes at the start of a file is the one that makes the drive seek and
+   fetch the read-ahead window (a quarter of a second on a console, and the door stood still
+   for it - the stalls on stairs and doors of disc 5). The caller first waits a moment
+   without giving up its frame, so a read answered from memory costs nothing; only a read
+   that really goes to the drive hands the frames to the door. */
+#define DC_COOP_GRACE_MS 2
 static struct {
     void *h, *buf;
     size_t bytes;
@@ -1370,7 +1373,7 @@ static struct {
     volatile int done;
     int busy;               /* touched by the game's thread only */
     int started;
-    semaphore_t go;
+    semaphore_t go, fin;
 } coop;
 
 static void *dc_coop_worker(void *param) {
@@ -1381,15 +1384,17 @@ static void *dc_coop_worker(void *param) {
         coop.result = iso_read_sync(coop.h, coop.buf, coop.bytes);
         coop.err = errno;
         coop.done = 1;
+        sem_signal(&coop.fin);
     }
     return NULL;
 }
 
 static ssize_t iso_read(void * h, void *buf, size_t bytes) {
-    if(bytes >= DC_COOP_MIN_BYTES && !coop.busy && dc_cd_coop_wanted && dc_cd_coop_yield && dc_cd_coop_wanted()) {
+    if(bytes > 0 && !coop.busy && dc_cd_coop_wanted && dc_cd_coop_yield && dc_cd_coop_wanted()) {
         if(!coop.started) {
             kthread_attr_t attr = { 0 };
             sem_init(&coop.go, 0);
+            sem_init(&coop.fin, 0);
             attr.stack_size = 32 * 1024;
             attr.label = "disc read";
             attr.create_detached = true;
@@ -1401,10 +1406,13 @@ static ssize_t iso_read(void * h, void *buf, size_t bytes) {
         coop.h = h; coop.buf = buf; coop.bytes = bytes;
         coop.done = 0;
         sem_signal(&coop.go);
-        while(!coop.done)
-            dc_cd_coop_yield();
+        if(sem_wait_timed(&coop.fin, DC_COOP_GRACE_MS) != 0) {
+            while(!coop.done)
+                dc_cd_coop_yield();
+            sem_wait(&coop.fin);
+            dc_cd_coop_reads++;
+        }
         coop.busy = 0;
-        dc_cd_coop_reads++;
         if(coop.result < 0) errno = coop.err;
         return coop.result;
     }

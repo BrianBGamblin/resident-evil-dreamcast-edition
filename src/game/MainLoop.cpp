@@ -241,6 +241,7 @@ int main_loop(void)
             }
             g_fading_007d904c = 0;
             if ((g_TasksTable[0].state & 0x40) == 0) {
+                dbg_printf("[FADE] begins, counter %d: task 0 suspended\n", (int)g_fading_counter);
                 Task_suspend(0);
             } else {
                 g_fading_007d904c = g_TasksTable[0].state;

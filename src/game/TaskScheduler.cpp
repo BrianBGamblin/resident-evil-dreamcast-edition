@@ -206,6 +206,7 @@ extern "C" void re1_ctx_swap(void** saveSp, void* loadSp);
 #define CTX_FRAME_PR     5   // index of the saved pr in that frame
 
 static void* s_SchedSp;
+int dc_on_task_stack = 0;       // 0 while the scheduler itself runs (an ExecAsync callback included)
 static void* s_TaskSp[TASK_MAX];
 
 void Task_exit(void);   // forward: a task function that returns has ended
@@ -229,12 +230,33 @@ static void TaskSwitch_Start(void)
     sp[CTX_FRAME_PR] = (DWORD)(uintptr_t)TaskEntry;
     s_TaskSp[id] = sp;
 
+    dc_on_task_stack = 1;
     re1_ctx_swap(&s_SchedSp, s_TaskSp[id]);
+    dc_on_task_stack = 0;
 }
+
+int dc_door_room_load_in_flight(void);      // game/DoorSystem.cpp
+int dc_game_init_load_in_flight(void);      // game/GameStart.cpp
+extern DWORD dc_task_resumed_ms;            // platform/dreamcast/platform.cpp (dc_load_breath)
 
 static void TaskSwitch_Resume(void)
 {
+#ifdef RE1_DC_TRACE
+    // How long the loading task held the game's thread in one go while a door animation was
+    // waiting for its next frame. Anything much over a frame is a visible stall of the door.
+    int watched = (g_CurrentTaskID == 0) && (dc_door_room_load_in_flight() || dc_game_init_load_in_flight());
+    unsigned long t0 = watched ? (unsigned long)plat_time_ms() : 0;
+#endif
+    dc_task_resumed_ms = plat_time_ms();
+    dc_on_task_stack = 1;
     re1_ctx_swap(&s_SchedSp, s_TaskSp[g_CurrentTaskID]);
+    dc_on_task_stack = 0;
+#ifdef RE1_DC_TRACE
+    if (watched) {
+        unsigned long ms = (unsigned long)plat_time_ms() - t0;
+        if (ms >= 40) printf("[SLICE] %lu ms\n", ms);
+    }
+#endif
 }
 
 static void TaskYield(void)

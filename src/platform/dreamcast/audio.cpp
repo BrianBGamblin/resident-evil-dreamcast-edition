@@ -526,9 +526,12 @@ int DirectSound::GetVol(int bank)
     return s_banks[bank].vol;
 }
 
+void dc_load_breath(void);      // platform.cpp
+
 int DirectSound::CreateSound(const char* wavName)
 {
     if (wavName == NULL) return 0;
+    dc_load_breath();
 
     // Callers build the path with the compile-time root; remap it to the
     // configured one, as the other backends do.
