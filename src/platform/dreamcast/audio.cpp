@@ -77,9 +77,11 @@ uint32_t s_ramTotal = 0;
 uint32_t s_lateWindows = 0;
 
 mutex_t s_lock = MUTEX_INITIALIZER;
-// Held while the sound thread reads a window from the disc outside s_lock, so
-// a bank cannot be closed under the read.
-mutex_t s_ioLock = MUTEX_INITIALIZER;
+// The bank whose window the sound thread is reading from the disc outside s_lock (0 = none),
+// so that bank cannot be closed under the read. It was a lock held through the read, and
+// then the loader's DestroySound of ANY bank waited out a seek (0.3 s of a door standing
+// still); now only the bank being read makes its destroyer wait.
+int s_ioBank = 0;
 snd_stream_hnd_t s_stream = SND_STREAM_INVALID;
 int s_suspended = 0;
 
@@ -242,7 +244,6 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
 void Prefetch(void)
 {
     for (int i = 1; i < MAX_BANKS; ++i) {
-        mutex_lock(&s_ioLock);
         mutex_lock(&s_lock);
         Bank& b = s_banks[i];
         bool want = false;
@@ -267,7 +268,7 @@ void Prefetch(void)
         uint32_t frames = want ? WINDOW_BYTES / frameBytes : 0;
         if (want && target + frames > b.totalFrames) frames = b.totalFrames - target;
         const uint32_t offset = b.dataOffset + target * frameBytes;
-        if (want) b.nextValid = false;
+        if (want) { b.nextValid = false; s_ioBank = i; }
         mutex_unlock(&s_lock);
 
         if (want) {
@@ -282,9 +283,9 @@ void Prefetch(void)
                 b.playing = false;      // unreadable: over, not silent for ever
                 b.status = 0;
             }
+            s_ioBank = 0;
             mutex_unlock(&s_lock);
         }
-        mutex_unlock(&s_ioLock);
     }
 }
 
@@ -466,11 +467,14 @@ void DirectSound::Reload(void)  { s_suspended = 0; }
 void DirectSound::DestroySound(int bank)
 {
     if (bank <= 0 || bank >= MAX_BANKS) return;
-    mutex_lock(&s_ioLock);
-    mutex_lock(&s_lock);
+    for (;;) {
+        mutex_lock(&s_lock);
+        if (s_ioBank != bank) break;
+        mutex_unlock(&s_lock);
+        thd_sleep(2);       // the sound thread is reading this very bank: let it finish
+    }
     FreeBank(s_banks[bank]);
     mutex_unlock(&s_lock);
-    mutex_unlock(&s_ioLock);
 }
 
 int DirectSound::NewDirectSoundBuffer(DWORD*) { return 1; }

@@ -31,6 +31,8 @@ static RectDrawDesc g_LetterboxBarBottom = { 0x60000000, -164,   92, 328,  38, 0
 // main_loop - Main game update/rendering (0x00428eb0)
 // Called once per frame by the outer Win32 message loop. No internal loop.
 // ============================================================================
+int dc_game_init_load_in_flight(void);      // GameStart.cpp
+
 int main_loop(void)
 {
     SetFrameRateMode(g_bGameActive != 0);
@@ -47,7 +49,10 @@ int main_loop(void)
 
     // 0x00428eff: Check for special key combination (F9/F10/F11 scan codes)
     // Only fires when no message is currently displayed (bit 0x80 of g_menu_choice_id = message active)
-    if ((g_padEdgeDetectedWord != 0) && (((g_lastScanCodeOrMsgID == 0x5b || (g_lastScanCodeOrMsgID == 0x5c)) || (g_lastScanCodeOrMsgID == 0x5d)))) {
+    // Port-added (Dreamcast): not while the first room loads behind the message. Frames run
+    // through that load now, and a press left over from skipping the movie took the text away
+    // and left a black screen until the room was in.
+    if ((g_padEdgeDetectedWord != 0) && !dc_game_init_load_in_flight() && (((g_lastScanCodeOrMsgID == 0x5b || (g_lastScanCodeOrMsgID == 0x5c)) || (g_lastScanCodeOrMsgID == 0x5d)))) {
         DAT_00d91bc8 = 1;
         g_menu_choice_id = 0;
     }

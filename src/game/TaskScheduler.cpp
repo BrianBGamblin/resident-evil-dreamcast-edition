@@ -247,7 +247,6 @@ static void TaskSwitch_Resume(void)
     int watched = (g_CurrentTaskID == 0) && (dc_door_room_load_in_flight() || dc_game_init_load_in_flight());
     unsigned long t0 = watched ? (unsigned long)plat_time_ms() : 0;
 #endif
-    dc_task_resumed_ms = plat_time_ms();
     dc_on_task_stack = 1;
     re1_ctx_swap(&s_SchedSp, s_TaskSp[g_CurrentTaskID]);
     dc_on_task_stack = 0;
@@ -324,6 +323,11 @@ static void TaskYield(void)
 // ============================================================================
 void TaskScheduler_Update(void)
 {
+#ifdef RE1_DREAMCAST
+    // Once a frame, not at every resume: after an ExecAsync callback the task is resumed in
+    // the same pass, and stamping there made a run of callbacks look like no time at all.
+    dc_task_resumed_ms = plat_time_ms();
+#endif
     g_CurrentTask = g_TasksTable;
     g_CurrentTaskPtr = g_TasksTable;
     g_CurrentTaskID = 0;

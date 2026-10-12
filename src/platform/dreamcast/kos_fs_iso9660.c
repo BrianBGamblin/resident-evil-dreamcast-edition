@@ -1012,6 +1012,11 @@ static TAILQ_HEAD(iso_fd_queue, iso_fd) iso_fd_queue;
 static mutex_t fh_mutex;
 static iso_fd_t *stream_fd = NULL;
 
+/* The list of open files has a lock of its own. fh_mutex is held through a whole drive read,
+   a seek included, and an open or a close on another thread waited behind it: the game's
+   loader stood still for the sound thread's read of a streamed bank (about 0.3 s a time). */
+static mutex_t fq_mutex = MUTEX_INITIALIZER;
+
 /* Break all of our open file descriptor. This is necessary when the disc
    is changed so that we don't accidentally try to keep on doing stuff
    with the old info. As files are closed and re-opened, the broken flag
@@ -1019,7 +1024,7 @@ static iso_fd_t *stream_fd = NULL;
 static inline void iso_break_all(void) {
     iso_fd_t *fd;
 
-    mutex_lock_scoped(&fh_mutex);
+    mutex_lock_scoped(&fq_mutex);
 
     TAILQ_FOREACH(fd, &iso_fd_queue, next) {
         fd->broken = true;
@@ -1087,7 +1092,7 @@ static void * iso_open(vfs_handler_t * vfs, const char *fn, int mode) {
     if(!fd->dir)
         dc_cdlog_add_open(fn, fd->first_extent, fd->size);
 
-    mutex_lock_scoped(&fh_mutex);
+    mutex_lock_scoped(&fq_mutex);
 
     TAILQ_INSERT_TAIL(&iso_fd_queue, fd, next);
 
@@ -1098,7 +1103,8 @@ static void * iso_open(vfs_handler_t * vfs, const char *fn, int mode) {
 static int iso_close(void * h) {
     iso_fd_t *fd = (iso_fd_t *)h;
 
-    mutex_lock_scoped(&fh_mutex);
+    /* stream_fd is never set in this build (DC_CD_STREAM_READS is 0). */
+    mutex_lock_scoped(&fq_mutex);
 
     if(fd == stream_fd) {
         iso_abort_stream(false);
