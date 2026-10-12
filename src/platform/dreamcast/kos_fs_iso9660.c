@@ -1373,7 +1373,7 @@ static struct {
     volatile int done;
     int busy;               /* touched by the game's thread only */
     int started;
-    semaphore_t go, fin;
+    semaphore_t go;
 } coop;
 
 static void *dc_coop_worker(void *param) {
@@ -1384,7 +1384,6 @@ static void *dc_coop_worker(void *param) {
         coop.result = iso_read_sync(coop.h, coop.buf, coop.bytes);
         coop.err = errno;
         coop.done = 1;
-        sem_signal(&coop.fin);
     }
     return NULL;
 }
@@ -1394,7 +1393,6 @@ static ssize_t iso_read(void * h, void *buf, size_t bytes) {
         if(!coop.started) {
             kthread_attr_t attr = { 0 };
             sem_init(&coop.go, 0);
-            sem_init(&coop.fin, 0);
             attr.stack_size = 32 * 1024;
             attr.label = "disc read";
             attr.create_detached = true;
@@ -1406,10 +1404,16 @@ static ssize_t iso_read(void * h, void *buf, size_t bytes) {
         coop.h = h; coop.buf = buf; coop.bytes = bytes;
         coop.done = 0;
         sem_signal(&coop.go);
-        if(sem_wait_timed(&coop.fin, DC_COOP_GRACE_MS) != 0) {
+        /* The grace is a short loop of thd_pass, not a timed wait on a semaphore: KOS's
+           sem_signal asserts when its waiter has just timed out (seen at once on a fast drive). */
+        {
+            uint64_t t0 = timer_ms_gettime64();
+            while(!coop.done && timer_ms_gettime64() - t0 < DC_COOP_GRACE_MS)
+                thd_pass();
+        }
+        if(!coop.done) {
             while(!coop.done)
                 dc_cd_coop_yield();
-            sem_wait(&coop.fin);
             dc_cd_coop_reads++;
         }
         coop.busy = 0;
