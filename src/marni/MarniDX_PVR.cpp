@@ -990,13 +990,18 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
         pvr_wait_ready();
         for (int i = 0; i < p->freeNowCount; ++i) pvr_mem_free(p->freeNow[i]);
         p->freeNowCount = 0;
-        bool drawsWaiting = false;
-        for (int i = 0; i < LIST_COUNT; ++i) drawsWaiting = drawsWaiting || p->lists[i].count > 0;
-        if (!drawsWaiting) {
+        vram = pvr_mem_malloc(bytes);
+        if (vram == nullptr && p->freeNextCount > 0) {
+            // Those released since the last frame too, even with draws of this frame
+            // collected. They were kept back in case one of those draws still used them,
+            // and that left a load running beside the picture (a door, the status screen)
+            // with the old room's textures parked and none to be had: the new ones failed
+            // and drew white for good, on a console with SMOOTH EDGES on (465 KB less
+            // video memory). At worst a draw of this one frame shows the wrong texels.
             for (int i = 0; i < p->freeNextCount; ++i) pvr_mem_free(p->freeNext[i]);
             p->freeNextCount = 0;
+            vram = pvr_mem_malloc(bytes);
         }
-        vram = pvr_mem_malloc(bytes);
     }
     // Still none: store it at half the size each way (a quarter of the memory), or a quarter.
     // A texture a little soft is a small thing; one that is missing is a white model.

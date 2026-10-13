@@ -7,7 +7,7 @@
 # -RoomsFile takes a list instead (lines "<anything> stage <n> room <hex>", as runs\<tag>_rooms.txt).
 # -Step is the seconds given to each room: at 10 the screenshot lands in the door animation.
 # The input script holds at most 160 rooms.
-param([string]$Tag = 'sweep', [int[]]$Stages = @(), [string]$RoomsFile = '', [int]$Step = 20, [int]$First = 211, [switch]$Interp, [switch]$SlowDrive, [switch]$Jill, [switch]$Second, [switch]$NoBuild, [switch]$AlignCheck)
+param([string]$Tag = 'sweep', [int[]]$Stages = @(), [string]$RoomsFile = '', [int]$Step = 20, [int]$First = 211, [switch]$Interp, [switch]$SlowDrive, [switch]$Jill, [switch]$Second, [switch]$NoBuild, [switch]$AlignCheck, [switch]$Fsaa, [string[]]$Extra = @())
 # -Jill plays as Jill (RIGHT on the character cards, which are up from about 30 to 34 s).
 # -Second / -NoBuild: go.ps1's (the second emulator, alongside another run).
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -23,6 +23,8 @@ $keys = @('14 START 0.3') + (19, 24, 29, 34, 39, 44 | ForEach-Object { "$_ A 0.3
 # Jill: the cards are up and take input from about 31 s (a press while they slide in is lost),
 # so no A between 24 and 36, RIGHT at 36, A at 40.
 if ($Jill) { $keys = @('14 START 0.3', '19 A 0.3', '24 A 0.3', '36 RIGHT 0.3', '40 A 0.3') + ((0..30) | ForEach-Object { "$(45 + 5 * $_) A 0.1" }) }
+$keys += $Extra    # more input script lines, e.g. '200 VMEAT 3000'
+if ($Fsaa) { $keys += '0 FSAA' }   # SMOOTH EDGES on (MarniDX::Create looks for the word)
 $shots = @(); $list = @(); $t = $First
 foreach ($r in $rooms) {
     $keys += "$t ROOM $($r[0]) $($r[1])"
