@@ -971,6 +971,9 @@ static int door_op_message(void)
 // Port-added: set once the destination room has begun loading during this door.
 // Declared here for door_op_sfx; see room_transition_load and the end of DoorAnimLoop.
 static volatile int g_dcRoomLoadSeen = 0;
+#ifdef RE1_DREAMCAST
+void dc_bgm_fade_if_changing(void);     // SoundSystem.cpp
+#endif
 
 static int door_op_sfx(void)
 {
@@ -1572,6 +1575,9 @@ void room_transition_load(void)
 
     g_dcRoomLoadInFlight = 0;
     dbg_printf("[LOAD] loader through at %lu ms\n", (unsigned long)plat_time_ms());
+#ifdef RE1_DREAMCAST
+    if ((flags & 0x80) == 0) dc_bgm_fade_if_changing();
+#endif
 
     g_AttractModeIdleTimer = 1;
     // Waits for the door-animation task to clear bit 0x4000000. That task is not

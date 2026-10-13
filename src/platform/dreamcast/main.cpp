@@ -36,6 +36,8 @@ void prof_start(kthread_t* target);
 
 // Our copy of the KOS disc driver (kos_fs_iso9660.c).
 void dc_texture_stats(int* count, unsigned long* kb);   // MarniDX_PVR.cpp
+unsigned long dc_texture_low_kb(void);
+void dc_texture_idle_trace(void);
 extern "C" int dc_cdlog_live;
 extern "C" int dc_sim_slow_drive;
 extern "C" unsigned dc_index_entries(void);
@@ -169,10 +171,11 @@ static void* game_main(void*)
             struct mallinfo mi = mallinfo();
             int texCount = 0; unsigned long texKb = 0;
             dc_texture_stats(&texCount, &texKb);
-            printf("[MEM] heap %d KB in use, %d KB free inside it, %d KB left to grow; video memory %lu KB free; deepest task stack %d KB; %d textures hold %lu KB\n",
+            printf("[MEM] heap %d KB in use, %d KB free inside it, %d KB left to grow; video memory %lu KB free; deepest task stack %d KB; %d textures hold %lu KB; video low %lu KB\n",
                    mi.uordblks / 1024, mi.fordblks / 1024,
                    (int)((0x8d000000u - (uintptr_t)sbrk(0)) / 1024), (unsigned long)(pvr_mem_available() / 1024),
-                   (int)(plat_task_stack_high_water() / 1024), texCount, texKb);
+                   (int)(plat_task_stack_high_water() / 1024), texCount, texKb, dc_texture_low_kb());
+            dc_texture_idle_trace();
         }
 #endif
 

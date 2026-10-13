@@ -58,6 +58,14 @@
 #define LIST_TR 2
 #define LIST_COUNT 3
 #define PENDING_FREE_MAX 256
+// The chip's vertex buffer, in video memory, twice (one a frame in flight). It holds what the
+// frame's display lists turn into, which is no more than their own size; the busiest frame
+// measured sends about a quarter of this (the trace's "vertex buffer" figure). It was 512 KB:
+// the difference is a quarter megabyte more for textures.
+#define DC_VERTEX_BUF (384 * 1024)
+// A frame's display lists may not outgrow it (the chip would write past its end).
+#define DC_FRAME_RECORDS_MAX ((DC_VERTEX_BUF - 16 * 1024) / 32)
+static int s_frameRecords = 0;
 
 // ---------------------------------------------------------------------------
 // Backend state
@@ -74,6 +82,7 @@ struct DrawList {
     int sampler = 0, blend = 0, depthTest = 0, depthWrite = 0;
 
     pvr_vertex_t* Reserve(int n) {
+        if (s_frameRecords + n > DC_FRAME_RECORDS_MAX) return nullptr;
         if (count + n > cap) {
             int newCap = cap ? cap * 2 : 2048;
             while (newCap < count + n) newCap *= 2;
@@ -85,6 +94,7 @@ struct DrawList {
         }
         pvr_vertex_t* out = buf + count;
         count += n;
+        s_frameRecords += n;
         return out;
     }
 
@@ -104,7 +114,10 @@ struct MarniDX::Impl {
         pvr_ptr_t ptr = nullptr;
         int w = 0, h = 0;          // size the game uploaded
         int potW = 0, potH = 0;    // size in video memory
+        int shift = 0;             // stored at 1/2 (1) or 1/4 (2) of its size: video memory was short
         int fmt = 0;               // PVR_TXRFMT_*
+        bool drawn = false;        // a draw has used it since it was made
+        void* from = nullptr;      // the code that made it (trace)
     } slots[MARNI_MAX_TEXTURES];
 
     DrawList lists[LIST_COUNT];
@@ -164,6 +177,7 @@ struct MarniDX::Impl {
 
     void ResetFrame() {
         for (int i = 0; i < LIST_COUNT; ++i) lists[i].Reset();
+        s_frameRecords = 0;
         segCount = 0;
         bandCount = 0;
         inBand = false;
@@ -171,6 +185,11 @@ struct MarniDX::Impl {
 };
 
 static MarniDX* g_pDX = nullptr;
+
+// Draws that named a texture which is not there any more (freed, or never made): they come
+// out plain white. The count goes on the performance meter and in the trace.
+static unsigned long s_goneDraws = 0;
+static unsigned s_goneLast = 0;
 
 MarniDX* Marni_DX() { return g_pDX; }
 
@@ -202,6 +221,7 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     pvr_vertex_t* rec = dl->Reserve(1);
     if (rec == nullptr) return;
 
+    p->slots[tex].drawn = true;
     const MarniDX::Impl::TexSlot& s = p->slots[tex];
     // PICTURE SMOOTHING: 0 off, 1 the room backgrounds and their masks, 2 everything
     const bool smooth = sampler == MARNI_SAMPLER_LINEAR || g_dcSet.smooth >= 2 ||
@@ -265,12 +285,13 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
     if (p == nullptr || !p->ready || vertexCount < 3) return;
 
     if (tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES || p->slots[tex].ptr == nullptr) {
+        if (tex != MARNI_NULL_HANDLE) { ++s_goneDraws; s_goneLast = (unsigned)tex; }
         tex = p->whiteHandle;
     }
     if (tex == MARNI_NULL_HANDLE) return;
     const MarniDX::Impl::TexSlot& s = p->slots[tex];
-    const float su = (float)s.w / (float)s.potW;
-    const float sv = (float)s.h / (float)s.potH;
+    const float su = (float)s.w / (float)(s.potW << s.shift);
+    const float sv = (float)s.h / (float)(s.potH << s.shift);
 
     // Which band this draw belongs to (-1: a 2D draw, one depth for all of it).
     // Depth-tested draws in a row share a band. A perspective draw with no
@@ -362,6 +383,7 @@ bool MarniDX::DrawIndexedTris3D(const float* sx, const float* sy, const float* v
     Impl* p = m_pImpl;
     if (p == nullptr || !p->ready || triCount <= 0 || vtxCount <= 0) return true;
     if (tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES || p->slots[tex].ptr == nullptr) {
+        if (tex != MARNI_NULL_HANDLE) { ++s_goneDraws; s_goneLast = (unsigned)tex; }
         tex = p->whiteHandle;
     }
     if (tex == MARNI_NULL_HANDLE) return true;
@@ -387,7 +409,7 @@ bool MarniDX::DrawIndexedTris3D(const float* sx, const float* sy, const float* v
     if (out == nullptr) return true;
     p->AddSegment(list, dl->count - triCount * 3, triCount * 3, band);
 
-    const float su = (float)s.w / (float)s.potW, sv = (float)s.h / (float)s.potH;
+    const float su = (float)s.w / (float)(s.potW << s.shift), sv = (float)s.h / (float)(s.potH << s.shift);
     const float xfMul = dc_fsaa ? 2.0f : 1.0f;
     const float xfSx = (float)g_dcSet.width * 0.01f * xfMul, xfSy = (float)g_dcSet.height * 0.01f;
     const float xfOx = (320.0f - 320.0f * (float)g_dcSet.width * 0.01f + (float)g_dcSet.posX * 2.0f) * xfMul;
@@ -520,6 +542,14 @@ static void TraceTileBins(MarniDX::Impl* p)
 static volatile uint32_t s_binsOutOfMemory = 0;
 // Textures that could not be made for want of video memory (they draw plain white).
 static uint32_t s_textureFailures = 0;
+// Textures stored smaller than asked because video memory was short (a little soft).
+static uint32_t s_textureShrunk = 0;
+// Least video memory free right after a texture was made, since the last call (the [MEM]
+// line samples once in a while and misses the low point inside a load).
+static unsigned long s_vmLow = ~0ul;
+// Most bytes of display list a frame has sent (what the chip's vertex buffer must hold).
+static unsigned long s_vtxPeak = 0;
+unsigned long dc_texture_low_kb(void) { unsigned long v = s_vmLow; s_vmLow = ~0ul; return v == ~0ul ? pvr_mem_available() / 1024 : v / 1024; }
 static void BinsOutOfMemory(uint32_t, void*) { ++s_binsOutOfMemory; }
 
 // Expand caller vertices into the internal 10-float layout. Scratch buffer is
@@ -571,6 +601,29 @@ void dc_texture_stats(int* count, unsigned long* kb)
     *kb = bytes / 1024;
 }
 
+// Trace: the textures no draw has used since they were made, by size and maker, and the
+// most the frame's vertices have taken of the chip's vertex buffer.
+void dc_texture_idle_trace(void)
+{
+    if (s_statsImpl == nullptr) return;
+    struct { int w, h; void* from; int n; } kinds[16];
+    int kindCount = 0;
+    unsigned long bytes = 0;
+    for (MarniHandle h = 1; h < MARNI_MAX_TEXTURES; ++h) {
+        const MarniDX::Impl::TexSlot& t = s_statsImpl->slots[h];
+        if (t.ptr == nullptr || t.drawn) continue;
+        bytes += (unsigned long)t.potW * t.potH * 2;
+        int k = 0;
+        for (; k < kindCount; ++k) if (kinds[k].w == t.w && kinds[k].h == t.h && kinds[k].from == t.from) break;
+        if (k == kindCount && kindCount < 16) { kinds[k] = { t.w, t.h, t.from, 0 }; kindCount++; }
+        if (k < kindCount) kinds[k].n++;
+    }
+    printf("[TEXIDLE] %lu KB never drawn:", bytes / 1024);
+    for (int k = 0; k < kindCount; ++k) printf(" %dx%dx%d@%p", kinds[k].n, kinds[k].w, kinds[k].h, kinds[k].from);
+    printf("; %lu draws of a texture that is gone (last handle %u)", s_goneDraws, s_goneLast);
+    printf("; vertex buffer %lu of %lu KB at most\n", (unsigned long)s_vtxPeak / 1024, (unsigned long)DC_VERTEX_BUF / 1024);
+}
+
 MarniDX::MarniDX() : m_pImpl(new Impl()) { s_statsImpl = m_pImpl; }
 MarniDX::~MarniDX() { Destroy(); delete m_pImpl; m_pImpl = nullptr; }
 
@@ -596,7 +649,7 @@ BOOL MarniDX::Create(HWND, int, int, BOOL, int* outWidth, int* outHeight)
     }
     pvr_init_params_t params = {
         { PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32 },
-        512 * 1024,   // vertex buffer
+        DC_VERTEX_BUF,
         0,            // DMA
         dc_fsaa,      // FSAA
         1,            // autosort disabled
@@ -749,10 +802,12 @@ static void DrawMeter(MarniDX* dx)
                  (unsigned long)(pvr_mem_available() / 1024));
         // Only when it has happened: textures that found no video memory (drawn white),
         // and the chip dropping triangles for want of bin blocks.
-        if (s_textureFailures != 0 || s_binsOutOfMemory != 0) {
-            snprintf(line, sizeof(line), "VM %lu  NO TEXTURE %lu  BINS FULL %lu",
+        if (s_textureFailures != 0 || s_textureShrunk != 0 || s_goneDraws != 0) {
+            // NO TEX: textures that could not be made. SMALL: made at a reduced size.
+            // GONE: draws of a texture that had been freed.
+            snprintf(line, sizeof(line), "VM %lu  NO TEX %lu  SMALL %lu  GONE %lu",
                      (unsigned long)(pvr_mem_available() / 1024), (unsigned long)s_textureFailures,
-                     (unsigned long)s_binsOutOfMemory);
+                     (unsigned long)s_textureShrunk, s_goneDraws);
         }
         sumFrame = sumWork = worst = count = 0;
     }
@@ -771,6 +826,11 @@ void MarniDX::Present()
     TraceTileBins(p);
 #endif
 
+    {
+        unsigned long sent = 0;
+        for (int i = 0; i < LIST_COUNT; ++i) sent += (unsigned long)p->lists[i].count * 32;
+        if (sent > s_vtxPeak) s_vtxPeak = sent;
+    }
     const uint64_t waitStart = timer_us_gettime64();
     pvr_wait_ready();
     dc_meter_wait_us = (uint32_t)(timer_us_gettime64() - waitStart);
@@ -880,7 +940,19 @@ static int ConvertPixels(const unsigned char* src, int w, int h, int bpp,
     return fmt;
 }
 
+// Keep every (1 << shift)-th texel of a potW x potH image each way, in place.
+static void ShrinkImage(uint16_t* img, int potW, int potH, int shift)
+{
+    const int w = potW >> shift, h = potH >> shift;
+    for (int y = 0; y < h; ++y) {
+        const uint16_t* src = img + (size_t)(y << shift) * potW;
+        uint16_t* dst = img + (size_t)y * w;
+        for (int x = 0; x < w; ++x) dst[x] = src[x << shift];
+    }
+}
+
 void dc_load_breath(void);      // platform/dreamcast/platform.cpp
+void* dc_tex_maker = nullptr;   // trace: MarniCreateTexture's caller, for the texture being made
 
 MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
                                    const void* pixelData,
@@ -926,6 +998,18 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
         }
         vram = pvr_mem_malloc(bytes);
     }
+    // Still none: store it at half the size each way (a quarter of the memory), or a quarter.
+    // A texture a little soft is a small thing; one that is missing is a white model.
+    int shift = 0;
+    while (vram == nullptr && shift < 2 && (potW >> (shift + 1)) >= 8 && (potH >> (shift + 1)) >= 8) {
+        ++shift;
+        vram = pvr_mem_malloc(bytes >> (2 * shift));
+    }
+    if (vram != nullptr && shift != 0) {
+        ++s_textureShrunk;
+        printf("[PVR] short of video memory: a %dx%d texture stored at 1/%d size (%lu free)\n",
+               potW, potH, 1 << shift, (unsigned long)pvr_mem_available());
+    }
     if (vram == nullptr) {
         ++s_textureFailures;
         printf("[PVR] out of video memory for a %dx%d texture (%lu free)\n",
@@ -959,8 +1043,20 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
         return MARNI_NULL_HANDLE;
     }
 
+    { const unsigned long left = pvr_mem_available(); if (left < s_vmLow) s_vmLow = left; }
     int fmt = ConvertPixels((const unsigned char*)pixelData, width, height, bpp,
                             converted, potW, potH);
+    uint32_t traceHash = 2166136261u;
+#ifdef RE1_DC_TRACE
+    for (size_t i = 0; i < bytes / 2; ++i) traceHash = (traceHash ^ converted[i]) * 16777619u;
+#endif
+    (void)traceHash;
+    if (shift != 0) {
+        ShrinkImage(converted, potW, potH, shift);
+        potW >>= shift;
+        potH >>= shift;
+        bytes >>= 2 * shift;
+    }
     pvr_txr_load(converted, vram, bytes);
     free(converted);
 
@@ -970,13 +1066,86 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     s.h = height;
     s.potW = potW;
     s.potH = potH;
+    s.shift = shift;
     s.fmt = fmt;
+    s.drawn = false;
+    s.from = dc_tex_maker != nullptr ? dc_tex_maker : __builtin_return_address(0);
+    dc_tex_maker = nullptr;
 #ifdef RE1_DC_TRACE
-    printf("[TEX] + %u %dx%d from %p\n", (unsigned)handle, width, height, __builtin_return_address(0));
+    printf("[TEX] + %u %dx%d from %p hash %08lx\n", (unsigned)handle, width, height, s.from, (unsigned long)traceHash);
 #endif
 
     if (outWidth)  *outWidth  = width;
     if (outHeight) *outHeight = height;
+    return handle;
+}
+
+// The knock-out twin of a model texture (MarniSystem.cpp, VTable_CreateTextureHandle): the
+// same image with the texels marked in `mask` (one bit a texel, row by row, w x h) made
+// see-through. The PC builds one beside every texture that has such texels, and only the
+// glass display cases ever draw it; that was up to 900 KB of video memory held for nothing,
+// and on a console the textures made after them (enemies, items) then found none and drew
+// white. Here the twin is made from the texture's own copy in video memory, the first time
+// a draw asks for it.
+MarniHandle dc_texture_knock_twin(MarniHandle src, const unsigned char* mask)
+{
+    MarniDX::Impl* p = s_statsImpl;
+    if (p == nullptr || mask == nullptr || src == MARNI_NULL_HANDLE || src >= MARNI_MAX_TEXTURES) return MARNI_NULL_HANDLE;
+    if (p->slots[src].ptr == nullptr) return MARNI_NULL_HANDLE;
+    const MarniDX::Impl::TexSlot from = p->slots[src];
+
+    MarniHandle handle = MARNI_NULL_HANDLE;
+    for (MarniHandle h = 1; h < MARNI_MAX_TEXTURES; ++h) {
+        if (p->slots[h].ptr == nullptr) { handle = h; break; }
+    }
+    if (handle == MARNI_NULL_HANDLE) return MARNI_NULL_HANDLE;
+
+    const size_t bytes = (size_t)from.potW * from.potH * 2;
+    uint16_t* converted = (uint16_t*)memalign(32, bytes);
+    if (converted == nullptr) return MARNI_NULL_HANDLE;
+    pvr_ptr_t vram = pvr_mem_malloc(bytes);
+    if (vram == nullptr) {
+        ++s_textureFailures;
+        printf("[PVR] out of video memory for a %dx%d twin (%lu free)\n", from.potW, from.potH,
+               (unsigned long)pvr_mem_available());
+        free(converted);
+        return MARNI_NULL_HANDLE;
+    }
+    { const unsigned long left = pvr_mem_available(); if (left < s_vmLow) s_vmLow = left; }
+
+    const uint16_t* in = (const uint16_t*)from.ptr;
+    for (int y = 0; y < from.potH; ++y) {
+        for (int x = 0; x < from.potW; ++x) {
+            uint16_t px = in[(size_t)y * from.potW + x];
+            bool cut = false;
+            const int fx = x << from.shift, fy = y << from.shift;
+            if (fx < from.w && fy < from.h) {
+                const size_t bit = (size_t)fy * from.w + fx;
+                cut = (mask[bit >> 3] >> (bit & 7)) & 1;
+            }
+            if (from.fmt == PVR_TXRFMT_RGB565) {
+                px = (uint16_t)(0x8000 | ((px >> 1) & 0x7FE0) | (px & 0x001F));
+                if (cut) px &= 0x7FFF;
+            } else if (from.fmt == PVR_TXRFMT_ARGB1555) {
+                if (cut) px &= 0x7FFF;
+            } else {
+                if (cut) px &= 0x0FFF;
+            }
+            converted[(size_t)y * from.potW + x] = px;
+        }
+    }
+    pvr_txr_load(converted, vram, bytes);
+    free(converted);
+
+    MarniDX::Impl::TexSlot& s = p->slots[handle];
+    s = from;
+    s.ptr = vram;
+    s.fmt = (from.fmt == PVR_TXRFMT_RGB565) ? PVR_TXRFMT_ARGB1555 : from.fmt;
+    s.drawn = false;
+    s.from = __builtin_return_address(0);
+#ifdef RE1_DC_TRACE
+    printf("[TEX] + %u %dx%d from %p hash 0 (twin of %u)\n", (unsigned)handle, from.w, from.h, s.from, (unsigned)src);
+#endif
     return handle;
 }
 
@@ -996,13 +1165,15 @@ BOOL MarniDX::UpdateTexturePixels(MarniHandle tex, const void* pixelData,
     if (s.ptr == nullptr || pixelData == nullptr) return FALSE;
     if (width != s.w || height != s.h || bpp != 32) return FALSE;
 
+    const int fullW = s.potW << s.shift, fullH = s.potH << s.shift;
     size_t bytes = (size_t)s.potW * s.potH * 2;
-    uint16_t* converted = (uint16_t*)memalign(32, bytes);
+    uint16_t* converted = (uint16_t*)memalign(32, (size_t)fullW * fullH * 2);
     if (converted == nullptr) return FALSE;
     // The format may change with the new pixels; headers are compiled per
     // frame, so the next draw picks it up.
     s.fmt = ConvertPixels((const unsigned char*)pixelData, width, height, bpp,
-                          converted, s.potW, s.potH);
+                          converted, fullW, fullH);
+    if (s.shift != 0) ShrinkImage(converted, fullW, fullH, s.shift);
     pvr_txr_load(converted, s.ptr, bytes);
     free(converted);
     return TRUE;

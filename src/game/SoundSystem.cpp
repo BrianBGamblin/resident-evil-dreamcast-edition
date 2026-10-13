@@ -188,6 +188,13 @@ void play_sfx(int bank, int soundId)
 // PauseSounds (0x0047b...)
 // Pauses all currently playing sounds.
 // ============================================================================
+#ifdef RE1_DREAMCAST
+// platform/dreamcast/audio.cpp
+void dc_audio_mark_music(int bank);
+void dc_audio_fade_out(int bank, int ms);
+void dc_audio_hold(int bank, int on);
+#endif
+
 void PauseSounds(void)
 {
     if (g_BgmSoundBank != 0) {
@@ -200,7 +207,11 @@ void PauseSounds(void)
     for (int i = 0; i < 3; i++) {
         if (g_SndBank[i].handle != 0) {
             if (getSndStat(g_SndBank[i].handle) == 1) {
+#ifdef RE1_DREAMCAST
+                dc_audio_hold(g_SndBank[i].handle, 1);      // keeps its place in the track
+#else
                 setSndStop(g_SndBank[i].handle);
+#endif
                 g_SndBank[i].paused = 1;
             }
         }
@@ -220,7 +231,11 @@ void ResumePausedSounds(void)
 
     for (int i = 0; i < 3; i++) {
         if (g_SndBank[i].handle != 0 && g_SndBank[i].paused == 1) {
+#ifdef RE1_DREAMCAST
+            dc_audio_hold(g_SndBank[i].handle, 0);
+#else
             playSnd(g_SndBank[i].handle, (int)g_SndBank[i].slot);
+#endif
             g_SndBank[i].paused = 0;
         }
     }
@@ -742,6 +757,9 @@ static void bgm_load_and_start(unsigned char bgmState)
 
         ch->slot = (signed char)g_BgmLoopTable[group][idx];
         pan_set(bank, 0);
+#ifdef RE1_DREAMCAST
+        dc_audio_mark_music(bank);
+#endif
 
         // 0x0047f4df: three tracks load muted and are faded up later by the SCD
         // volume opcodes; everything else comes in at the default BGM volume.
@@ -786,6 +804,32 @@ static void bgm_start_secondary_slots(void)
         g_BGM_STATE |= 0x20;
     }
 }
+
+#ifdef RE1_DREAMCAST
+// Port-added. The destination room is loaded (its script has had its say about the music)
+// and the door is still on screen: if update_room_bgm is going to end what is playing,
+// begin fading it now, so the door closes on music that is already dying away and not on
+// a track cut off as the new room appears. Same tests as update_room_bgm below.
+void dc_bgm_fade_if_changing(void)
+{
+    if (g_RoomBgmStatePtr == NULL) return;
+    const unsigned char target = g_RoomBgmStatePtr[g_roomId];
+    const unsigned char prev = (unsigned char)g_BGM_STATE;
+    if (prev == 0xFF) return;
+    bool ending;
+    if (target == 0xFF) {
+        ending = true;
+    } else {
+        const unsigned char type = target >> 6;
+        const bool otherTrack = bgm_group_for(g_roomId, target) != bgm_group_for(g_AttractMode_RoomCameraId, prev);
+        ending = otherTrack || type == 1 || type == 2;
+    }
+    if (!ending) return;
+    for (int i = 0; i < 3; i++) {
+        if (g_SndBank[i].handle != 0) dc_audio_fade_out(g_SndBank[i].handle, 1200);
+    }
+}
+#endif
 
 // ============================================================================
 // update_room_bgm (0x0047f620)

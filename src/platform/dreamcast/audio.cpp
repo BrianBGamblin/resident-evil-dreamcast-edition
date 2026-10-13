@@ -59,6 +59,15 @@ struct Bank {
     uint32_t nameHash;         // of the file's path, for the parked list
     uint8_t  kind;             // 0 a sound effect, 1 music, 2 a voice (Dreamcast Options volumes)
 
+    // Fades (see "Music fades" below). Only a bank the game marked as a music channel has them.
+    bool     bgm;
+    bool     held;             // paused where it is
+    bool     softMute;         // faded out because the game set its volume to silence
+    bool     reap;             // faded out after a destroy: the disc thread frees it
+    uint8_t  fadeThen;         // when a fade-out ends: 0 stay silent, 1 stop, 2 free, 3 hold
+    int32_t  fade;             // 0..FADE_FULL, multiplies the gain
+    int32_t  fadeStep;         // per FADE_BLOCK frames; negative fades out, 0 = no fade running
+
     file_t   fd;               // streamed bank: open file, FILEHND_INVALID otherwise
     uint32_t dataOffset;       // of the data chunk in the file
     BYTE*    window;           // WINDOW_BYTES
@@ -94,6 +103,31 @@ uint32_t s_movieRead = 0, s_movieWrite = 0;
 int16_t s_out[MIX_FRAMES_MAX * 2];
 int32_t s_acc[MIX_FRAMES_MAX * 2];
 
+// Music fades. The PC game ends a track by setting its volume to silence and stopping it,
+// all within a few frames: a hard cut, and what the first console players of this port
+// heard as music that "just hard stops" on leaving a room. Here a music channel that is
+// muted, stopped or destroyed while it can be heard fades out first, in the mixer; the game
+// goes on at once (its handle is free, its status reads stopped) and the bank is stopped or
+// freed when the fade is over. New music can start during that fade, so two tracks blend.
+#define FADE_FULL   65536
+#define FADE_BLOCK  32
+inline int32_t FadeStepFor(int ms)
+{
+    const int32_t step = (int32_t)((int64_t)FADE_FULL * FADE_BLOCK * 1000 / ((int64_t)ms * OUT_RATE));
+    return step > 0 ? step : 1;
+}
+
+void UpdateGain(Bank& b);
+
+void FadeReset(Bank& b)
+{
+    b.held = false;
+    b.softMute = false;
+    b.fade = FADE_FULL;
+    b.fadeStep = 0;
+    b.fadeThen = 0;
+}
+
 void UpdateGain(Bank& b)
 {
     float amp;
@@ -123,10 +157,45 @@ inline int32_t Sample(const Bank& b, const BYTE* base, uint32_t frame, int chann
     return (int32_t)(int16_t)((unsigned)p[0] | ((unsigned)p[1] << 8));
 }
 
+void StopBank(Bank& b);
+
+// A fade-out has reached silence.
+void FadeDone(Bank& b)
+{
+    const int then = b.fadeThen;
+    b.fadeStep = 0;
+    b.fadeThen = 0;
+    b.fade = 0;
+    if (then == 1) {
+        StopBank(b);
+        b.fade = FADE_FULL;
+        UpdateGain(b);          // volumes set during the fade were only stored
+    } else if (then == 2) {
+        b.playing = false;
+        b.status = 0;
+        b.reap = true;
+    } else if (then == 3) {
+        b.held = true;
+    }
+}
+
 void MixBank(Bank& b, int32_t* out, int frames)
 {
     const int ch1 = (b.channels == 1) ? 0 : 1;
+    int gl = b.gainL, gr = b.gainR;
+    if (b.fade != FADE_FULL) {
+        gl = (gl * (b.fade >> 4)) >> 12;
+        gr = (gr * (b.fade >> 4)) >> 12;
+    }
     for (int f = 0; f < frames; ++f) {
+        if (b.fadeStep != 0 && (f & (FADE_BLOCK - 1)) == 0) {
+            const int32_t next = b.fade + b.fadeStep;
+            if (next >= FADE_FULL) { b.fade = FADE_FULL; b.fadeStep = 0; }
+            else if (next <= 0) { FadeDone(b); if (!b.playing || b.held) return; }
+            else b.fade = next;
+            gl = (b.gainL * (b.fade >> 4)) >> 12;
+            gr = (b.gainR * (b.fade >> 4)) >> 12;
+        }
         if (b.pos >= b.totalFrames) {
             if (!b.loop) { b.playing = false; b.status = 0; return; }
             b.pos %= b.totalFrames;
@@ -151,6 +220,7 @@ void MixBank(Bank& b, int32_t* out, int frames)
                     // mix for as long as the drive took, and the sound chip went
                     // round its buffer again - the gunshot heard twice on a console.
                     ++s_lateWindows;
+                    if (b.fadeStep < 0) FadeDone(b);    // nothing to fade: it is silent already
                     return;
                 }
             }
@@ -158,8 +228,8 @@ void MixBank(Bank& b, int32_t* out, int frames)
             index = b.pos - b.winStart;
         }
 
-        out[f * 2 + 0] += (Sample(b, base, index, 0) * b.gainL) >> 12;
-        out[f * 2 + 1] += (Sample(b, base, index, ch1) * b.gainR) >> 12;
+        out[f * 2 + 0] += (Sample(b, base, index, 0) * gl) >> 12;
+        out[f * 2 + 1] += (Sample(b, base, index, ch1) * gr) >> 12;
 
         b.frac += b.step;
         b.pos += b.frac >> 16;
@@ -189,7 +259,7 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     if (!s_suspended) {
         for (int i = 1; i < MAX_BANKS; ++i) {
             Bank& b = s_banks[i];
-            if (b.active && b.playing && b.totalFrames > 0) MixBank(b, s_acc, frames);
+            if (b.active && b.playing && !b.held && b.totalFrames > 0) MixBank(b, s_acc, frames);
         }
     }
     mutex_unlock(&s_lock);
@@ -312,9 +382,26 @@ void* PollThread(void*)
     return NULL;
 }
 
+void FreeBank(Bank& b);
+
+// Free the music banks whose fade-out after a destroy is over (or can never run: the mixer
+// is not playing the bank). Here and not in the mixer: closing a file can wait for the disc.
+void ReapFaded(void)
+{
+    for (int i = 1; i < MAX_BANKS; ++i) {
+        mutex_lock(&s_lock);
+        Bank& b = s_banks[i];
+        if (b.active && (b.reap || (b.fadeThen == 2 && b.fadeStep < 0 && (s_suspended || !b.playing || b.held)))) {
+            FreeBank(b);
+        }
+        mutex_unlock(&s_lock);
+    }
+}
+
 void* DiscThread(void*)
 {
     for (;;) {
+        ReapFaded();
         Prefetch();
         thd_sleep(10);
     }
@@ -327,6 +414,21 @@ void StopBank(Bank& b)
     b.status = 0;
     b.pos = 0;
     b.frac = 0;
+}
+
+// Begin fading a music bank out over `ms`; `then` is what happens at silence (fadeThen).
+// False when there is nothing to fade: not music, not playing, not heard.
+bool FadeStart(Bank& b, int ms, int then)
+{
+    if (!b.active || !b.bgm || !b.playing || b.held || s_suspended) return false;
+    if (b.fade <= 0 || (b.gainL | b.gainR) == 0) return false;
+    if (b.fadeStep < 0 && b.fadeThen != 3) {
+        if (then > b.fadeThen) b.fadeThen = (uint8_t)then;     // already on its way out
+    } else {
+        b.fadeStep = -FadeStepFor(ms);
+        b.fadeThen = (uint8_t)then;
+    }
+    return true;
 }
 
 // Parked sounds. A room change destroys every sound of the old room and then creates
@@ -473,7 +575,8 @@ void DirectSound::DestroySound(int bank)
         mutex_unlock(&s_lock);
         thd_sleep(2);       // the sound thread is reading this very bank: let it finish
     }
-    FreeBank(s_banks[bank]);
+    if (FadeStart(s_banks[bank], 600, 2)) s_banks[bank].status = 0;     // freed by ReapFaded
+    else FreeBank(s_banks[bank]);
     mutex_unlock(&s_lock);
 }
 
@@ -483,7 +586,15 @@ void DirectSound::StopSound(int bank)
 {
     if (bank <= 0 || bank >= MAX_BANKS) return;
     mutex_lock(&s_lock);
-    StopBank(s_banks[bank]);
+    Bank& b = s_banks[bank];
+    if (b.active && b.fadeThen == 2 && b.fadeStep < 0) {
+        // being freed
+    } else if (FadeStart(b, 500, 1)) {
+        b.status = 0;
+    } else {
+        StopBank(b);
+        if (b.active) { FadeReset(b); UpdateGain(b); }
+    }
     mutex_unlock(&s_lock);
 }
 
@@ -492,7 +603,9 @@ void DirectSound::PlaySound(int bank, unsigned int slot)
     if (bank <= 0 || bank >= MAX_BANKS) return;
     mutex_lock(&s_lock);
     Bank& b = s_banks[bank];
-    if (b.active) {
+    if (b.active && !b.reap && !(b.fadeThen == 2 && b.fadeStep < 0)) {
+        FadeReset(b);
+        UpdateGain(b);
         b.pos = 0;
         b.frac = 0;
         b.loop = (slot != 0);
@@ -508,8 +621,61 @@ void DirectSound::SetVol(int bank, int vol)
     if (vol > -1) vol = -1;
     if (vol < -9999) vol = -9999;
     mutex_lock(&s_lock);
-    s_banks[bank].vol = vol;
-    UpdateGain(s_banks[bank]);
+    Bank& b = s_banks[bank];
+    const int was = b.vol;
+    b.vol = vol;
+    if (b.bgm && vol <= -9000 && was > -4000 && FadeStart(b, 400, 0)) {
+        b.softMute = true;              // silence asked of music that can be heard: fade to it
+    } else if (b.fadeStep < 0 && (b.fadeThen == 1 || b.fadeThen == 2)) {
+        // on its way out: the new level is only stored (FadeDone applies it after a stop)
+    } else {
+        if (b.softMute && vol > -9000) {            // brought back up
+            b.softMute = false;
+            if (b.fadeThen == 0) b.fadeStep = FadeStepFor(100);
+        }
+        if (!(b.softMute && b.fadeStep < 0)) UpdateGain(b);
+    }
+    mutex_unlock(&s_lock);
+}
+
+// The game side (SoundSystem.cpp, DoorSystem.cpp).
+void dc_audio_mark_music(int bank)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    mutex_lock(&s_lock);
+    if (s_banks[bank].active) s_banks[bank].bgm = true;
+    mutex_unlock(&s_lock);
+}
+
+// Fade a music channel to silence and leave it playing: the track is about to be replaced.
+void dc_audio_fade_out(int bank, int ms)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    mutex_lock(&s_lock);
+    FadeStart(s_banks[bank], ms, 0);
+    mutex_unlock(&s_lock);
+}
+
+// Pause a music channel where it is (on = 1) or let it go on from there (0). The PC game
+// stops the channel and plays it again, which starts the track over.
+void dc_audio_hold(int bank, int on)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    mutex_lock(&s_lock);
+    Bank& b = s_banks[bank];
+    if (b.active && b.playing) {
+        if (on) {
+            if (!b.held && !(b.fadeStep < 0)) {
+                if (s_suspended || b.fade <= 0 || (b.gainL | b.gainR) == 0) b.held = true;
+                else { b.fadeStep = -FadeStepFor(120); b.fadeThen = 3; }
+            }
+        } else if (b.held || (b.fadeStep < 0 && b.fadeThen == 3)) {
+            const bool silent = b.fade <= 0 && !b.held;      // faded out for another reason: stays so
+            b.held = false;
+            b.fadeThen = 0;
+            b.fadeStep = silent ? 0 : FadeStepFor(200);
+        }
+    }
     mutex_unlock(&s_lock);
 }
 
@@ -569,6 +735,9 @@ int DirectSound::CreateSound(const char* wavName)
         nb.frac = 0;
         nb.vol = 0;
         nb.pan = 400;
+        nb.bgm = false;
+        nb.reap = false;
+        FadeReset(nb);
         UpdateGain(nb);
         s_banks[slot] = nb;
         s_ramTotal += nb.pcmBytes;
@@ -610,6 +779,7 @@ int DirectSound::CreateSound(const char* wavName)
     nb.totalFrames = dataBytes / frameBytes;
     nb.step = (uint32_t)(((uint64_t)nb.sampleRate << 16) / OUT_RATE);
     nb.pan = 400;      // same default as the other backends
+    FadeReset(nb);
     UpdateGain(nb);
 
     if (dataBytes <= RAM_BANK_MAX && s_ramTotal + dataBytes <= RAM_TOTAL_MAX) {

@@ -346,11 +346,41 @@ static unsigned int MarniStpKnock_Take(unsigned int src)
     return twin;
 }
 
+#ifdef RE1_DREAMCAST
+// Dreamcast: the cut-out masks of the textures whose twin has not been asked for yet.
+MarniHandle dc_texture_knock_twin(MarniHandle src, const unsigned char* mask);   // MarniDX_PVR.cpp
+static unsigned char** s_stpMask = NULL;  // [MARNI_HANDLE_MAX], lazily allocated
+
+static void MarniStpMask_Drop(unsigned int src)
+{
+    if (s_stpMask == NULL || src == 0 || src >= MARNI_HANDLE_MAX) return;
+    free(s_stpMask[src]);
+    s_stpMask[src] = NULL;
+}
+
+static void MarniStpMask_Set(unsigned int src, unsigned char* mask)
+{
+    if (s_stpMask == NULL) s_stpMask = (unsigned char**)calloc(MARNI_HANDLE_MAX, sizeof(unsigned char*));
+    if (s_stpMask == NULL || src == 0 || src >= MARNI_HANDLE_MAX) { free(mask); return; }
+    free(s_stpMask[src]);
+    s_stpMask[src] = mask;
+}
+#endif
+
 MarniHandle MarniStpKnockoutTwin(MarniHandle tex)
 {
-    if (s_stpKnock == NULL) return MARNI_NULL_HANDLE;
     if ((unsigned int)tex == 0 || (unsigned int)tex >= MARNI_HANDLE_MAX)
         return MARNI_NULL_HANDLE;
+#ifdef RE1_DREAMCAST
+    if (s_stpMask != NULL && s_stpMask[(unsigned int)tex] != NULL) {
+        // first use: make the twin now. If there is no video memory for it the mask goes
+        // too, so the draw falls back to the plain blend and does not ask again every frame.
+        const MarniHandle twin = dc_texture_knock_twin(tex, s_stpMask[(unsigned int)tex]);
+        MarniStpMask_Drop((unsigned int)tex);
+        if (twin != MARNI_NULL_HANDLE) MarniStpKnock_Set((unsigned int)tex, (unsigned int)twin);
+    }
+#endif
+    if (s_stpKnock == NULL) return MARNI_NULL_HANDLE;
     return (MarniHandle)s_stpKnock[(unsigned int)tex];
 }
 
@@ -514,6 +544,27 @@ static int VTable_CreateTextureHandle(void* self, void* texDesc,
     // RGBA so the colours are identical by construction; only the alpha moves.
     // Built only when the knock-out still carries MOST of the material, which
     // is the glass-pane shape this emulates - see the note above.
+#ifdef RE1_DREAMCAST
+    // Dreamcast: keep only which texels the twin cuts out (a bit each, in main memory); the
+    // twin itself is made when a draw first asks for it (MarniStpKnockoutTwin).
+    MarniStpMask_Drop((unsigned int)tex);       // a handle is reused: nothing of its last owner
+    if (clutKeyed && stpTexels > 0 && opaqueTexels > stpTexels) {
+        unsigned char* mask = (unsigned char*)calloc(((size_t)w * h + 7) / 8, 1);
+        if (mask != NULL) {
+            for (int y = 0; y < h; y++) {
+                const BYTE* row = base + (size_t)y * pitch;
+                for (int x = 0; x < w; x++) {
+                    int idx;
+                    if (bpp == 8)   idx = row[x];
+                    else if (x & 1) idx = (row[x >> 1] >> 4) & 0x0F;
+                    else            idx = row[x >> 1] & 0x0F;
+                    if (stpIndex[idx]) { const size_t bit = (size_t)y * w + x; mask[bit >> 3] |= (unsigned char)(1 << (bit & 7)); }
+                }
+            }
+            MarniStpMask_Set((unsigned int)tex, mask);
+        }
+    }
+#else
     if (clutKeyed && stpTexels > 0 && opaqueTexels > stpTexels) {
         DWORD* knock = (DWORD*)operator_new((size_t)w * h * sizeof(DWORD));
         if (knock != NULL) {
@@ -535,6 +586,7 @@ static int VTable_CreateTextureHandle(void* self, void* texDesc,
                 MarniStpKnock_Set((unsigned int)tex, (unsigned int)twin);
         }
     }
+#endif
 
     operator_delete(rgba);
     if (outHandle) *(unsigned int*)outHandle = 1;
@@ -565,6 +617,9 @@ static int VTable_DeleteTextureHandle(void* self, int handle)
         // The knock-out twin is not reachable from its source texture, so it
         // has to die with it here. Without this its slot leaks AND a later
         // texture allocated the same handle would inherit the stale twin.
+#ifdef RE1_DREAMCAST
+        MarniStpMask_Drop((unsigned int)handle);
+#endif
         unsigned int twin = MarniStpKnock_Take((unsigned int)handle);
         if (twin != 0) pD3D->m_pDX->DestroyTexture((MarniHandle)twin);
         pD3D->m_pDX->DestroyTexture((MarniHandle)handle);
@@ -885,6 +940,9 @@ BOOL MarniCreateTexture(int width, int height, int bpp, const void* pixelData,
     CMarniDirect3D* pD3D = (CMarniDirect3D*)g_pMarniDirect3D;
     if (!pD3D || !pD3D->m_isInitialized || !outTex) return FALSE;
 
+#if defined(RE1_DREAMCAST) && defined(RE1_DC_TRACE)
+    { extern void* dc_tex_maker; dc_tex_maker = __builtin_return_address(0); }
+#endif
     *outTex = pD3D->m_pDX->CreateTexture(width, height, bpp, pixelData,
                                          NULL, NULL);
     return (*outTex != MARNI_NULL_HANDLE);

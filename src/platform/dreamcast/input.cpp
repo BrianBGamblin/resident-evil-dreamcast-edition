@@ -99,6 +99,14 @@ static DWORD ScriptMask(void)
                         if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 3000 + value, false };
                         continue;
                     }
+                    if (sscanf(line, "%f FMV %d", &at, &value) == 2) {          // play a movie in the middle of the game
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 4000 + value, false };
+                        continue;
+                    }
+                    if (sscanf(line, "%f VMEAT %d", &at, &value) == 2) {        // take KB of video memory away (test the shortage paths)
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 100000 + value, false };
+                        continue;
+                    }
                     if (sscanf(line, "%f METER %d", &at, &value) == 2) {        // PERFORMANCE METER, from the start
                         g_dcSet.meter = (int8_t)(value != 0);
                         continue;
@@ -179,6 +187,19 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 100000) {
+                // in 64 KB pieces, so what is left is in pieces too, as on a console
+                int left = s_healths[i].value - 100000, got = 0;
+                for (; left >= 64; left -= 64) if (pvr_mem_malloc(64 * 1024) != NULL) got += 64;
+                printf("[SCRIPT] %d KB of video memory taken away, %lu KB free\n", got, (unsigned long)(pvr_mem_available() / 1024));
+                continue;
+            }
+            if (s_healths[i].value >= 4000) {
+                g_selectedFmvId = (unsigned char)(s_healths[i].value - 4000);
+                g_main_state_flags |= MSF_FMV_REQUEST;
+                printf("[SCRIPT] movie %d asked for\n", s_healths[i].value - 4000);
+                continue;
+            }
             if (s_healths[i].value == 3001) { volatile uint32_t* bad = (volatile uint32_t*)0x8C000001; s_crashSink += *bad; *bad = s_crashSink; continue; }
             if (s_healths[i].value == 3002) { for (;;) { } }
             if (s_healths[i].value == 2000) { DebugScript_Typewriter(); continue; }
