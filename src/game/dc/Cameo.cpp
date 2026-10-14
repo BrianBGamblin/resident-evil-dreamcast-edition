@@ -17,12 +17,18 @@
 #include "../../platform/platform.h"
 #include "Cameo.h"
 #include "../PrintText.h"      // STR()
+#include "../../marni/MarniSound.h"
+#include "../../system/AssetPath.h"
+#include <cstdio>
 #include <cstring>
 
 extern int cmd_enemy_set(void);
 extern unsigned char g_ItemImageLookupTable[459];
 extern void LoadHeldItemsImages(void);   // GameStart.cpp: the pockets' pictures
 extern void dc_voice_play_file(const char* name);
+#ifdef RE1_DREAMCAST
+extern void dc_audio_mark_music(int bank);
+#endif
 extern void Flg_on(int baseAddr, unsigned int bitIndex);      // CmdFunctions.cpp
 extern void FUN_00473f10(int* baseAddr, unsigned int bitIndex); // CmdFunctions.cpp: clears the bit
 
@@ -58,10 +64,61 @@ const char* cameo_emd_path(const Entity* em)
 
 static int s_sceneStep;          // 0 = waiting to start, -1 = no scene in this room
 static unsigned int s_sceneStart;
-static int s_traceFrames;        // frames of player trace left after the scene
+
+// ----------------------------------------------------------------------------
+// Brian's music: BGM_56 (Brian's pick, "Long Lost Friend") under his scene, looping
+// until the player leaves the room. The shed has no music of its own, so nothing is
+// cut to make room for it. Levels are DirectSound hundredths of a dB, eased a step a
+// frame: well under his voice while he talks, a little fuller once he has gone.
+// ----------------------------------------------------------------------------
+#define MUSIC_SILENT   -3000
+#define MUSIC_UNDER    -1300
+#define MUSIC_AFTER     -600
+#define MUSIC_STEP        40
+
+static int s_musicBank;
+static int s_musicVol;
+static int s_musicTarget;
+
+static void music_start(void)
+{
+    if (s_musicBank != 0) return;
+    char path[260];
+    sprintf(path, "%s", GAME_DATA_ROOT "sound\\bgm_56.wav");
+    findAndOpenFile(path);
+    s_musicBank = loadSndBankFromWav(path);
+    if (s_musicBank == 0) return;
+#ifdef RE1_DREAMCAST
+    dc_audio_mark_music(s_musicBank);
+#endif
+    s_musicVol = MUSIC_SILENT;
+    s_musicTarget = MUSIC_UNDER;
+    pan_set(s_musicBank, 0);
+    set_volume(s_musicBank, s_musicVol);
+    SetSndSlot(s_musicBank, 1);          // 1 = loop the whole track, as g_BgmLoopTable does
+}
+
+static void music_stop(void)
+{
+    if (s_musicBank == 0) return;
+    destroySndBank(s_musicBank);         // the Dreamcast backend fades a music bank out first
+    s_musicBank = 0;
+}
+
+static void music_update(void)
+{
+    if (s_musicBank == 0 || s_musicVol == s_musicTarget) return;
+    if (s_musicVol < s_musicTarget) {
+        s_musicVol = (s_musicVol + MUSIC_STEP > s_musicTarget) ? s_musicTarget : s_musicVol + MUSIC_STEP;
+    } else {
+        s_musicVol = (s_musicVol - MUSIC_STEP < s_musicTarget) ? s_musicTarget : s_musicVol - MUSIC_STEP;
+    }
+    set_volume(s_musicBank, s_musicVol);
+}
 
 void cameo_room_spawn(void)
 {
+    music_stop();                        // a new room: the player has left the shed
     memset(s_slotEmd, 0, sizeof(s_slotEmd));
     s_brianSlot = -1;
     s_sceneStep = -1;
@@ -128,9 +185,9 @@ void cameo_room_spawn(void)
 static constexpr auto s_noteName = STR("CARETAKER'S NOTE\x07");
 // Brian's words; spelling and punctuation only. STR's escapes are doubled
 // (ItemDescriptions.cpp): \\n a new line, \\p the next page.
-static constexpr auto s_noteText = STR("Kyle, if you read this,\\nI'll be in the lounge we\\p"
-                                       "always take extra breaks\\nin. I just hope you're\\p"
-                                       "alright.\\n                - Brian");
+static constexpr auto s_noteText = STR("Kyle, if you read this,\\nI'll be in the lounge we\\p "
+                                       "always take extra breaks\\nin. I just hope you're\\p "
+                                       "all right.\\n                - Brian");
 
 const unsigned char* cameo_item_name(unsigned char itemId)
 {
@@ -188,7 +245,7 @@ static void cameo_give_note(void)
 // ----------------------------------------------------------------------------
 
 // What a cue does to him.
-enum { CUE_VOICE, CUE_GESTURE, CUE_TURN, CUE_NOTE, CUE_WALK, CUE_GONE };
+enum { CUE_MUSIC, CUE_VOICE, CUE_GESTURE, CUE_TURN, CUE_NOTE, CUE_WALK, CUE_GONE };
 
 struct Cue {
     unsigned int ms;          // from the start of the scene
@@ -202,6 +259,7 @@ struct Cue {
 //   but do you think you could take it?"   20.1 "If you run into him..."
 //   24.4 "I gotta find him."   25.6 "All the best to you."   27.0 end
 static const Cue s_cues[] = {
+    {     0, CUE_MUSIC,   0 },     // "Long Lost Friend" eases in under him
     {   300, CUE_VOICE,   0 },
     {   400, CUE_GESTURE, 2 },     // startled: a look over the shoulder
     {  1500, CUE_GESTURE, 3 },     // ...and he turns round to face the player
@@ -289,23 +347,13 @@ static void scene_end(Entity* b)
     }
     g_BioCard.cameoProgress |= CAMEO_BRIAN_MET;
     s_sceneStep = -1;
-    s_traceFrames = 90;
     dbg_printf("[cameo] Brian's scene over\n");
 }
 
 
 void cameo_scene_update(void)
 {
-    if (s_traceFrames > 0) {
-        s_traceFrames--;
-        dbg_printf("[cameo] after: anim %u frameId %u beh %u st %u hit %u hp %d ang %d msg %04X raw %08lX btn %08lX dpad %04X\n",
-                   (unsigned int)g_playerEntity.animationId, (unsigned int)g_playerEntity.animFrameId,
-                   (unsigned int)g_playerEntity.action_behavior, (unsigned int)g_playerEntity.action_state,
-                   (unsigned int)g_playerEntity.isBeingAttackedFlag, (int)g_playerEntity.health,
-                   (int)g_playerEntity.directionAngle, (unsigned int)g_message_flags,
-                   (unsigned long)g_RawPadHeld, (unsigned long)g_button_pressed_id,
-                   (unsigned int)(unsigned short)g_PlayerDpadHeld);
-    }
+    music_update();
     if (s_sceneStep < 0 || s_brianSlot < 0) return;
     Entity* b = &g_EnemiesList[s_brianSlot];
     PlayerEntity* p = &g_playerEntity;
@@ -356,10 +404,11 @@ void cameo_scene_update(void)
         s_sceneStep++;
         switch (c.what) {
         case CUE_VOICE:   dc_voice_play_file("brian01"); break;
+        case CUE_MUSIC:   music_start(); break;
         case CUE_GESTURE: brian_gesture(b, c.anim); break;
         case CUE_TURN:    s_turning = true; break;
         case CUE_NOTE:    cameo_give_note(); break;
-        case CUE_WALK:    brian_walk(b); s_walking = true; break;
+        case CUE_WALK:    brian_walk(b); s_walking = true; s_musicTarget = MUSIC_AFTER; break;
         case CUE_GONE:    scene_end(b); return;
         }
     }
