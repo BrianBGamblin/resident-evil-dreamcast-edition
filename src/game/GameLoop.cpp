@@ -21,6 +21,7 @@
 #include <cstdarg>
 #include "../DebugPrint.h"
 #include "../system/AssetPath.h"
+#include "dc/Cameo.h"
 
 void DebugScript_RoomChangeIfRequested(void);   // DebugMenu.cpp
 int  DebugScript_EndingRequested(void);         // DebugMenu.cpp
@@ -197,6 +198,7 @@ LAB_00480d7c:
                 if (g_debugMenuOpen == 0) {
                     run_command_functions((unsigned short*)g_RoomScdOpcodes);
                     room_events_check();
+                    cameo_scene_update();   // port-added (dc/Cameo.cpp)
                     room_state_reset();
 
                     // 0x00480d98: Check interactive screen display

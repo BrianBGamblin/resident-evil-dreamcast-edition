@@ -1290,6 +1290,28 @@ static void voice_load_and_play(unsigned int id)
     }
 }
 
+// Port-added (dc/Cameo.cpp): a voice line by file name, on the same bank and at the same
+// volume as voice_load_and_play, for lines that are in no stage's name table.
+void dc_voice_play_file(const char* name)
+{
+    if (g_BgmSoundBank != 0) {
+        destroySndBank(g_BgmSoundBank);
+        g_BgmSoundBank = 0;
+    }
+    char path[260];
+    sprintf(path, "%s%s%s", GAME_DATA_ROOT "voice\\", name, ".wav");
+    if (findAndOpenFile(path) == 0) {
+        dbg_printf("[voice] could not open file: %s\n", path);
+        return;
+    }
+    g_BgmSoundBank = loadSndBankFromWav(path);
+    if (g_BgmSoundBank != 0) {
+        pan_set(g_BgmSoundBank, 0);
+        set_volume(g_BgmSoundBank, g_voiceVolume);
+        SetSndSlot(g_BgmSoundBank, 0);
+    }
+}
+
 // ============================================================================
 // play_sound_and_voice_effect (0x00475340)
 // SCD opcode 0x1E dispatches here. Type 1 starts a voice line; type 2 ends the

@@ -10,3 +10,9 @@ void cameo_room_spawn(void);
 
 // The model file for a cameo character, or NULL for everybody else.
 const char* cameo_emd_path(const Entity* em);
+
+// Called every gameplay frame after the room's event scripts: runs a cameo scene.
+void cameo_scene_update(void);
+
+// g_BioCard.cameoProgress bits (saved with the game).
+#define CAMEO_BRIAN_MET   0x01   // Brian's scene in the tool shed has played; the player has his note

@@ -37,7 +37,7 @@ struct BioCardLayout {
     unsigned char pickupQtyA;                // 0x20C (DAT_00be982c)
     unsigned char pickupQtyB;                // 0x20D (DAT_00be982d)
     unsigned char pickupQtyC;                // 0x20E (DAT_00be982e)
-    unsigned char pad_0x20f;                 // 0x20F (no references in the binary)
+    unsigned char cameoProgress;             // 0x20F - port-added (dc/Cameo.cpp); unreferenced padding in every release, 0 in bio_card.dat
     unsigned char fwdPosActionId;            // 0x210 (DAT_00be9830, index+1 of the action-zone entry hit by the forward probed player pos)
     unsigned char entPosActionId;            // 0x211 (DAT_00be9831, same but probed against the player entity matrix pos)
     unsigned char usedItemId;                // 0x212
