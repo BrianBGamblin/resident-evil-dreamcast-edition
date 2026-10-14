@@ -72,8 +72,8 @@ static unsigned int s_sceneStart;
 // frame: well under his voice while he talks, a little fuller once he has gone.
 // ----------------------------------------------------------------------------
 #define MUSIC_SILENT   -3000
-#define MUSIC_UNDER    -1300
-#define MUSIC_AFTER     -600
+#define MUSIC_UNDER     -900
+#define MUSIC_AFTER     -300
 #define MUSIC_STEP        40
 
 static int s_musicBank;
