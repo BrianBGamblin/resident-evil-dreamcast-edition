@@ -99,6 +99,7 @@ set(RE1_SOURCES
     src/game/dc/ItemDescriptions.cpp
     src/game/dc/Items.cpp
     src/game/dc/EntityModels.cpp
+    src/game/dc/Cameo.cpp
     src/game/dc/ArrangeStages.cpp
     src/game/dc/ArrangeSoundRows.cpp
 

@@ -4,6 +4,7 @@
 #include "../marni/PSXTexture.h"
 #include "FileLoader.h"
 #include "SpriteRenderer.h"
+#include "dc/Cameo.h"
 #include "dc/ItemDescriptions.h"
 #include "dc/EntityModels.h"    // the arrange wardrobe's two outfit flags
 #include "../system/AssetPath.h"
@@ -598,6 +599,9 @@ void room_set(void)
     // 0x00477c54: g_message_flags &= ~0x80
     g_message_flags &= ~0x80;
 
+    // Port-added: Brian and Kyle (dc/Cameo.cpp).
+    cameo_room_spawn();
+
     object_delete_00442170(8);
 
     printf("[T %lu] after of Event\n", (unsigned long)plat_time_ms());
@@ -617,14 +621,14 @@ void room_set(void)
     if (g_enemy_count != 0) {
         do {
             if ((ENTITY->status_flags & 1) != 0) {
-                if (g_LastEnemyModelId == ENTITY->id) {
+                if (g_LastEnemyModelId == ENTITY->id && cameo_emd_path(ENTITY) == NULL) {
                     // 0x00477bf7: Reuse previous enemy model data
                     ENTITY->animHeader = pPrevEntity->animHeader;
                     ENTITY->animBase = pPrevEntity->animBase;
                     ENTITY->modelLoadBuffer = pPrevEntity->modelLoadBuffer - 0xc;
                 } else {
                     // 0x00477bdc: Load new enemy model
-                    g_LastEnemyModelId = ENTITY->id;
+                    g_LastEnemyModelId = cameo_emd_path(ENTITY) != NULL ? 0xff : ENTITY->id;
                     LoadEntityEMD(ENTITY, ENTITY->id + 4);
                 }
                 Entity_SetJoints(ENTITY, 0x7c);

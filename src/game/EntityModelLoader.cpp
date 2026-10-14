@@ -7,6 +7,7 @@
 #include <cstdio>
 #include "../system/AssetPath.h"
 #include "dc/EntityModels.h"
+#include "dc/Cameo.h"
 #include "dc/Items.h"        // DC_ITEM_BERETTA_CUSTOM
 
 // ============================================================================
@@ -497,6 +498,11 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
         if (dcPath != NULL) {
             emdPath = dcPath;
         }
+    }
+
+    // Port-added characters carry their own model file (dc/Cameo.cpp).
+    if (cameo_emd_path(em) != NULL) {
+        emdPath = cameo_emd_path(em);
     }
 
     sprintf(FILE_PATH, "%s%s", GAME_DATA_ROOT, emdPath);
