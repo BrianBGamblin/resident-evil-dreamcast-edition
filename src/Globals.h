@@ -1661,7 +1661,7 @@ extern int g_fixedPointPipeTranslation[3];   // 0x004c37b8: t0..t2
 
 // 0x00bcb430 - item sprite sheet (data\item_all.pix). Sized for the Director's
 // Cut's 76-row sheet (91200 B); the USA one is 72 rows (86400 B). See Globals.cpp.
-extern BYTE        g_ItemsImageBuffer[91200];        // 0x00bcb430
+extern BYTE        g_ItemsImageBuffer[92400];        // 0x00bcb430
 
 
 // DAT_00be05b0 // 0x00be05b0

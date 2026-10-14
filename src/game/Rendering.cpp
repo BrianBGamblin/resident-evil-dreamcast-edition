@@ -7,6 +7,7 @@
 #include "../marni/PSXTexture.h"
 #include "../system/AssetPath.h"
 #include "dc/Items.h"    // lockpick item id (is_lockpick_item)
+#include "dc/Cameo.h"    // the CARETAKER'S NOTE
 #include "SpriteRenderer.h"
 #include "TmdRenderer.h"
 #include <cstdlib>
@@ -1189,6 +1190,10 @@ unsigned char* message_item_name_lookup(unsigned char itemId)
     // FONT.TIM's encoding. The USA strings would still draw - the two fonts
     // share their latin rows - but they would draw in English. So the version
     // picks the language first and only then applies the DC's edits.
+    // Port-added: the CARETAKER'S NOTE (dc/Cameo.cpp), in every language and build.
+    if (cameo_item_name(itemId) != NULL) {
+        return (unsigned char*)cameo_item_name(itemId);
+    }
     const int jpn = (GetAssetVersion() != 0);
     // The Director's Cut renames four ids (0x04, 0x0D, 0x31/0x32) and drops the
     // two PC-only sub machine guns; its table is otherwise identical to the USA

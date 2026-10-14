@@ -24,6 +24,7 @@
 #include "SpriteRenderer.h"  // g_SubpixelOffsetX/Y (item viewer OT quad records)
 #include "dc/ItemModels.h"    // DC item-view file names (item_model_file_name)
 #include "dc/Items.h"       // lockpick/ammo item ids the DC moved
+#include "dc/Cameo.h"       // the CARETAKER'S NOTE (item, view, file)
 #include <math.h>
 #include <cstdio>
 #include <cstring>
@@ -2307,6 +2308,10 @@ static void menu_tab_exit(void)
 // fail so the viewer stays inert instead of opening an unrelated model.
 static const unsigned char* item_model_file_name(unsigned char imageType)
 {
+    // Port-added: the CARETAKER'S NOTE's view, in either build (dc/Cameo.h).
+    if (imageType == CAMEO_NOTE_IMAGE) {
+        return (const unsigned char*)"ic0v";
+    }
     if (g_bDcMode) {
         const unsigned char* dcName = dc_item_model_name(imageType);
         if (dcName != 0) {
@@ -3761,9 +3766,9 @@ static void menu_init_map_display(void)
 static unsigned char g_pickupKeyItemList[32] = {};
 static const unsigned char g_keyItemListInit[32] = {
     /* Chris */ 0x0f, 0x02, 0xfe, 0x03, 0x05, 0x06, 0x07, 0x08,
-                0x09, 0x0a, 0x0c, 0x0d, 0x0e, 0xff, 0xff, 0xff,
+                0x09, 0x0a, 0x0c, 0x0d, 0x0e, CAMEO_FILE_NOTE, 0xff, 0xff,
     /* Jill  */ 0x0f, 0x02, 0xfe, 0x03, 0x04, 0x05, 0x06, 0x07,
-                0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0xff,
+                0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, CAMEO_FILE_NOTE,
 };
 // DAT_00ac98b0 (0x20 bytes) is declared at line 1101 as the save-file dialog
 // state block; the pickup screen reuses the same original address range.
@@ -3789,6 +3794,13 @@ static const unsigned char g_itemMaxCounts[0x28] = {
     64, 1, 0, 1, 128, 0, 104, 0,
 };
 
+// Port-added: the per-file reading length and title x, with the CARETAKER'S NOTE
+// (file 16, past the end of both shipped tables) answered here.
+static unsigned char file_page_count(unsigned char entry)
+{
+    return entry == CAMEO_FILE_NOTE ? 2 : g_itemMaxCounts[entry];
+}
+
 // 0x004d2648 - texture-page offsets for the arrow/file loads (stride 0xc)
 static const unsigned int g_pickupPageOffsets[8] = {
     0x1c, 0x01c00140, 0x00080010, 0x1c, 0x01000140, 0x00c00080, 0x1d, 0,
@@ -3799,7 +3811,7 @@ static const unsigned int g_pickupPageOffsets[8] = {
 // Indexed by the byte tables at 0x004d2a08 (book slots) with *0x2a.
 // The original's literal ".\\usa\\item_m2\\" prefix is the GAME_DATA_ROOT
 // at compile time (see system/AssetPath.h).
-static const char g_filemPixNames[16][0x2a] = {
+static const char g_filemPixNames[17][0x2a] = {
     GAME_DATA_ROOT "item_m2/filem_l0.pix",
     GAME_DATA_ROOT "item_m2/filem_m0.pix",
     GAME_DATA_ROOT "item_m2/filem_n0.pix",
@@ -3816,6 +3828,7 @@ static const char g_filemPixNames[16][0x2a] = {
     GAME_DATA_ROOT "item_m2/filem_y0.pix",
     GAME_DATA_ROOT "item_m2/filem_z0.pix",
     GAME_DATA_ROOT "item_m2/filem_00.pix",
+    GAME_DATA_ROOT "item_m2/filem_c0.pix",   // port-added: the CARETAKER'S NOTE (dc/Cameo.h)
 };
 
 // 0x004d2308 - file book cover names (file000.tim / file001.tim), fixed
@@ -4104,7 +4117,7 @@ static void pickup_list_init(unsigned char* state)
 // item, raises the no-more flag (c0=1) so the caller can finish.
 static void pickup_list_input(unsigned char* state)
 {
-    unsigned char count = g_itemMaxCounts[g_pickupKeyItemList[((int)state[4] + state[7] * 2) * 8 + state[5]]];
+    unsigned char count = file_page_count(g_pickupKeyItemList[((int)state[4] + state[7] * 2) * 8 + state[5]]);
     unsigned char* hold;
 
     if (state[9] != 0) goto pickup_input_draw;
@@ -4404,7 +4417,7 @@ static void pickup_screen_render(unsigned char* state)
             display_texture((TextureDesc*)DAT_004d2988, 0, 0xd, 1);
         }
         display_texture((TextureDesc*)DAT_004d29ac, 0, 0xd, 1);
-        if ((unsigned int)g_itemMaxCounts[g_pickupKeyItemList[((int)state[4] + state[7] * 2) * 8 + state[5]]] -
+        if ((unsigned int)file_page_count(g_pickupKeyItemList[((int)state[4] + state[7] * 2) * 8 + state[5]]) -
             (unsigned int)state[6] == 1) {
             // 0x00482685 compares state[0x10] (the last-page flag), not
             // state[4]: the EXIT label lights up (0x50) once the reader has
@@ -5131,9 +5144,9 @@ static void FUN_00481d00(unsigned char* state)
             unsigned char entry = g_pickupKeyItemList[((int)state[4] + state[7] * 2) * 8 + state[5]];
             short titleX = (GetAssetVersion() != 0)
                                ? (short)g_jpnFileTitleX[entry]
-                               : (short)g_itemMaxCounts[entry + 0x10];
+                               : entry == CAMEO_FILE_NOTE ? (short)20 : (short)g_itemMaxCounts[entry + 0x10];
             short titleY = (GetAssetVersion() != 0) ? (short)0xc0 : (short)0xc1;
-            FUN_00454fd0(entry + 0x5f, 0x80,
+            FUN_00454fd0(entry == CAMEO_FILE_NOTE ? CAMEO_ITEM_NOTE : entry + 0x5f, 0x80,
                          (short)(titleX - g_ScreenOffsetX + 0x1e),
                          titleY - g_ScreenOffsetY);
 

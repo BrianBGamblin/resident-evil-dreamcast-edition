@@ -262,7 +262,7 @@ DWORD g_PlayerPadHeldPrev = 0;
 // an 86400-byte buffer overflowed by 4800 bytes in DC mode and
 // LoadHeldItemsImages read item 4's row out of bounds - the glitched sprite.
 // See docs/DC_PORT.md 3f.
-BYTE g_ItemsImageBuffer[91200] = {};
+BYTE g_ItemsImageBuffer[92400] = {};   // port: 77 rows, the cameo note's icon is row 76 (dc/Cameo.h)
 
 // 0x00be05b2 (raw pad state snapshot)
 WORD g_RawPadState = 0;

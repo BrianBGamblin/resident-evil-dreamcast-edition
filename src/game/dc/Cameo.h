@@ -16,3 +16,14 @@ void cameo_scene_update(void);
 
 // g_BioCard.cameoProgress bits (saved with the game).
 #define CAMEO_BRIAN_MET   0x01   // Brian's scene in the tool shed has played; the player has his note
+
+// The note Brian hands over: the unused PICK AXE id (no release hands it out), with its
+// own image type (icon row 0x4C appended to item_all.pix, viewer model item_m2/IC0V.IVM)
+// and a FILE entry (file index 16: item_m2/filem_c0.pix, collected flag 0x82 + 16).
+#define CAMEO_ITEM_NOTE    0x4C
+#define CAMEO_NOTE_IMAGE   0x4D
+#define CAMEO_FILE_NOTE    16
+
+void cameo_apply_item_tables(void);                       // after the item tables are installed
+const unsigned char* cameo_item_name(unsigned char itemId);          // NULL = not ours
+unsigned char* cameo_item_description(unsigned short descIndex);    // NULL = not ours

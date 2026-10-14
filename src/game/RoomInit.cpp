@@ -200,6 +200,12 @@ unsigned int set_item_description_message(unsigned short descIndex, unsigned sho
 
     g_menu_choice_id = 0x80;
 
+    // Port-added: the CARETAKER'S NOTE reads as Brian wrote it (dc/Cameo.cpp).
+    unsigned char* text = cameo_item_description(descIndex);
+    if (text == NULL) {
+        text = descriptions[descIndex];
+    }
+
     g_messageFlagsBackup = g_message_flags;
     g_PauseGameInMsgFlag = pauseGame;
     g_message_flags = g_message_flags & ~pauseGame;
@@ -207,7 +213,7 @@ unsigned int set_item_description_message(unsigned short descIndex, unsigned sho
     g_MessageStateCounter = 0;
     g_MessageSpeedUpFlag = 0x80;
     g_lastScanCodeOrMsgID = (DWORD)descIndex;
-    g_MessagePtr = descriptions[descIndex];
+    g_MessagePtr = text;
     g_MessageScreenY = 0xba - (short)g_ScreenOffsetY;
 
     return 0;

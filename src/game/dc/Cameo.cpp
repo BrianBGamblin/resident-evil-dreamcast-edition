@@ -16,9 +16,12 @@
 #include "../entities/EntityCommon.h"
 #include "../../platform/platform.h"
 #include "Cameo.h"
+#include "../PrintText.h"      // STR()
 #include <cstring>
 
 extern int cmd_enemy_set(void);
+extern unsigned char g_ItemImageLookupTable[459];
+extern void LoadHeldItemsImages(void);   // GameStart.cpp: the pockets' pictures
 extern void dc_voice_play_file(const char* name);
 extern void Flg_on(int baseAddr, unsigned int bitIndex);      // CmdFunctions.cpp
 extern void FUN_00473f10(int* baseAddr, unsigned int bitIndex); // CmdFunctions.cpp: clears the bit
@@ -119,11 +122,73 @@ void cameo_room_spawn(void)
 }
 
 // ----------------------------------------------------------------------------
+// The CARETAKER'S NOTE
+// ----------------------------------------------------------------------------
+
+static constexpr auto s_noteName = STR("CARETAKER'S NOTE\x07");
+// Brian's words; spelling and punctuation only. STR's escapes are doubled
+// (ItemDescriptions.cpp): \\n a new line, \\p the next page.
+static constexpr auto s_noteText = STR("Kyle, if you read this,\\nI'll be in the lounge we\\p"
+                                       "always take extra breaks\\nin. I just hope you're\\p"
+                                       "alright.\\n                - Brian");
+
+const unsigned char* cameo_item_name(unsigned char itemId)
+{
+    return itemId == CAMEO_ITEM_NOTE ? s_noteName.bytes : NULL;
+}
+
+unsigned char* cameo_item_description(unsigned short descIndex)
+{
+    return descIndex == CAMEO_ITEM_NOTE - 1 ? (unsigned char*)s_noteText.bytes : NULL;
+}
+
+// The note's record copies the MUSIC NOTES' (a key item, one held, name always known)
+// with its own image type. Its stack limit is the byte before its record - the
+// max-quantity table overlaps the lookup by one byte (dc_apply_item_tables).
+void cameo_apply_item_tables(void)
+{
+    unsigned char* rec = &g_ItemImageLookupTable[CAMEO_ITEM_NOTE * 4];
+    rec[0] = CAMEO_NOTE_IMAGE;
+    rec[1] = 0x80;
+    rec[2] = 0x80;
+    rec[-1] = 1;
+    g_ItemMaxQty[CAMEO_ITEM_NOTE * 4] = 1;
+}
+
+// Into the first empty pocket; with none free it goes to the item box, as anything
+// left over would.
+static void cameo_give_note(void)
+{
+    ItemSlot* pockets = (ItemSlot*)g_ItemSlotsPointer;
+    const int n = ((g_playerEntity.id & 3) == CHAR_JILL) ? 8 : 6;
+    bool placed = false;
+    for (int i = 0; i < n && !placed; i++) {
+        if (pockets[i].Id == 0) {
+            pockets[i].Id = CAMEO_ITEM_NOTE;
+            pockets[i].qty = 1;
+            placed = true;
+        }
+    }
+    if (placed) {
+        LoadHeldItemsImages();           // a pocket shows the picture loaded for it
+    }
+    for (int i = 0; i < 48 && !placed; i++) {
+        if (g_itemboxSlots[i].Id == 0) {
+            g_itemboxSlots[i].Id = CAMEO_ITEM_NOTE;
+            g_itemboxSlots[i].qty = 1;
+            placed = true;
+        }
+    }
+    Flg_on((int)g_RoomFlags, ROOM_FLAG_FILE_BASE + CAMEO_FILE_NOTE);
+    dbg_printf("[cameo] the note: %s\n", placed ? "given" : "no room anywhere");
+}
+
+// ----------------------------------------------------------------------------
 // Brian's scene in the tool shed
 // ----------------------------------------------------------------------------
 
 // What a cue does to him.
-enum { CUE_VOICE, CUE_GESTURE, CUE_TURN, CUE_WALK, CUE_GONE };
+enum { CUE_VOICE, CUE_GESTURE, CUE_TURN, CUE_NOTE, CUE_WALK, CUE_GONE };
 
 struct Cue {
     unsigned int ms;          // from the start of the scene
@@ -145,7 +210,8 @@ static const Cue s_cues[] = {
     {  5500, CUE_GESTURE, 5 },     // my name is Brian: hand to the chest
     {  8600, CUE_GESTURE, 47 },    // my brother... we lost each other
     { 16300, CUE_GESTURE, 48 },    // the note: from the bib pocket, held out
-    { 19800, CUE_GESTURE, 50 },    // she takes it; he nods
+    { 19600, CUE_NOTE,    0 },     // she takes it
+    { 19800, CUE_GESTURE, 50 },    // ...he nods
     { 24500, CUE_GESTURE, 52 },    // a look to the far doors, then all the best
     { 27300, CUE_WALK,    0 },     // out through the courtyard doors
     { 33300, CUE_GONE,    0 },     // in case the walk never arrives
@@ -292,6 +358,7 @@ void cameo_scene_update(void)
         case CUE_VOICE:   dc_voice_play_file("brian01"); break;
         case CUE_GESTURE: brian_gesture(b, c.anim); break;
         case CUE_TURN:    s_turning = true; break;
+        case CUE_NOTE:    cameo_give_note(); break;
         case CUE_WALK:    brian_walk(b); s_walking = true; break;
         case CUE_GONE:    scene_end(b); return;
         }

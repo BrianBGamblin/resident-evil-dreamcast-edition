@@ -4,6 +4,7 @@
 #include "../Globals.h"
 #include "dc/ItemTables.h"
 #include "dc/Items.h"
+#include "dc/Cameo.h"
 #include "../marni/MarniSystem.h"
 #include "FileLoader.h"
 #include "SpriteRenderer.h"
@@ -520,6 +521,7 @@ void InitializeGame(void)
 
     // Director's Cut item tables (lookup + combine); no-op for DcMode=0.
     dc_apply_item_tables();
+    cameo_apply_item_tables();   // port-added: the CARETAKER'S NOTE (dc/Cameo.cpp)
 
     // Director's Cut zombie dispatch entry (behaviour 11); no-op for DcMode=0.
     dc_apply_zombie_tables();
