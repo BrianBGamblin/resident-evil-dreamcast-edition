@@ -1314,6 +1314,45 @@ MarniHandle dc_texture_knock_twin(MarniHandle src, const unsigned char* mask)
     return handle;
 }
 
+// Raw drawing inside a scene the caller opened itself (the movie player, video.cpp, which
+// draws its picture straight to the chip): dc_raw_begin puts the texture's header in the
+// translucent list the caller has open, dc_raw_quad one quad of it. UVs are 0..1 of the
+// image as the game uploaded it; the picture position and size settings apply.
+static float s_rawSu = 1.0f, s_rawSv = 1.0f;
+bool dc_raw_begin(MarniHandle tex)
+{
+    MarniDX::Impl* p = s_statsImpl;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES || p->slots[tex].ptr == nullptr) return false;
+    const MarniDX::Impl::TexSlot& s = p->slots[tex];
+    pvr_poly_cxt_t cxt;
+    pvr_poly_hdr_t hdr;
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY,
+                     s.fmt | PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0),
+                     s.potW, s.potH, s.ptr, PVR_FILTER_NEAREST);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
+    pvr_poly_compile(&hdr, &cxt);
+    pvr_prim(&hdr, sizeof(hdr));
+    s_rawSu = (float)s.w / (float)(s.potW << s.shift);
+    s_rawSv = (float)s.h / (float)(s.potH << s.shift);
+    return true;
+}
+
+void dc_raw_quad(float x, float y, float w, float h, float u0, float v0, float u1, float v1, uint32_t argb)
+{
+    pvr_vertex_t v[4];
+    const float xs[4] = { x, x, x + w, x + w }, ys[4] = { y + h, y, y + h, y };
+    const float us[4] = { u0, u0, u1, u1 }, vs[4] = { v1, v0, v1, v0 };
+    for (int i = 0; i < 4; i++) {
+        v[i].flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+        v[i].x = xs[i]; v[i].y = ys[i]; v[i].z = 2.0f;
+        v[i].u = us[i] * s_rawSu; v[i].v = vs[i] * s_rawSv;
+        v[i].argb = argb; v[i].oargb = 0;
+        dc_picture_xform(&v[i].x, &v[i].y);
+    }
+    pvr_prim(v, sizeof(v));
+}
+
 MarniHandle MarniDX::CreateTextureFromBits(CMarniBits* bits)
 {
     if (bits == nullptr || bits->m_pPixelData == nullptr) return MARNI_NULL_HANDLE;

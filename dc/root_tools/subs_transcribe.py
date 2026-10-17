@@ -1,6 +1,8 @@
 r"""subs_transcribe.py - first draft of the subtitles: every voice clip transcribed by Whisper.
 
-  C:\Users\Brian G\tools\whisper\venv\Scripts\python.exe tools\subs_transcribe.py <voice dir> <out.jsonl> [model]
+  C:\Users\Brian G\tools\whisper\venv\Scripts\python.exe tools\subs_transcribe.py <dir> <out.jsonl> [model]
+
+<dir> is the voice folder (*.wav) or the PC movie folder (*.avi: their sound track).
 
 One JSON line per clip: name, duration, and segments (start, end, text, no_speech_prob,
 avg_logprob). Clips already in out.jsonl are skipped, so it can be stopped and resumed.
@@ -11,7 +13,6 @@ import glob
 import json
 import os
 import sys
-import wave
 
 
 def main():
@@ -25,16 +26,16 @@ def main():
             done.add(json.loads(line)['name'])
     from faster_whisper import WhisperModel
     model = WhisperModel(model_name, device='cpu', compute_type='int8')
-    files = sorted(glob.glob(os.path.join(vdir, '*.wav')))
+    files = sorted(glob.glob(os.path.join(vdir, '*.wav')) + glob.glob(os.path.join(vdir, '*.avi')))
     with open(out, 'a', encoding='utf-8') as f:
         for i, path in enumerate(files):
             name = os.path.splitext(os.path.basename(path))[0].lower()
             if name in done:
                 continue
-            w = wave.open(path)
-            dur = w.getnframes() / w.getframerate()
-            segs, _ = model.transcribe(path, language='en', beam_size=5, vad_filter=False,
-                                       condition_on_previous_text=False)
+            segs, info = model.transcribe(path, language='en', beam_size=5, vad_filter=False,
+                                          condition_on_previous_text=False)
+            segs = list(segs)
+            dur = info.duration
             rec = {'name': name, 'dur': round(dur, 2), 'segs': [
                 {'s': round(s.start, 2), 'e': round(s.end, 2), 't': s.text.strip(),
                  'ns': round(s.no_speech_prob, 3), 'lp': round(s.avg_logprob, 3)} for s in segs]}

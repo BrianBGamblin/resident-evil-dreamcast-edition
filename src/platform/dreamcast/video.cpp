@@ -294,6 +294,9 @@ void Draw(void)
         pvr_prim(v, sizeof(v));
     }
     pvr_list_finish();
+    pvr_list_begin(PVR_LIST_TR_POLY);
+    dc_subs_draw_raw();     // SUBTITLES (dc_subtitles.cpp)
+    pvr_list_finish();
     pvr_scene_finish();
 }
 
@@ -315,6 +318,7 @@ void CloseMovie(void)
         }
     }
     s_skipToGroup = false;
+    dc_subs_stop();
     QueueClear();
     IoReset();
     if (m.decoder != NULL) plm_video_destroy(m.decoder);
@@ -357,6 +361,8 @@ void StartSegment(uint32_t from, uint32_t to)
 
 void plat_video_set_overlay_callback(PlatVideoOverlayCallback) {}
 
+static char s_moviePath[128];   // the movie playing, for its subtitles
+
 BOOL plat_video_init(void) { return TRUE; }
 
 BOOL plat_video_open_and_play(const char* path, int playToMs)
@@ -379,6 +385,7 @@ BOOL plat_video_open_and_play(const char* path, int playToMs)
     Movie& m = s_movie;
     m.fd = fs_open(path, O_RDONLY);
     if (m.fd == FILEHND_INVALID) return FALSE;
+    strncpy(s_moviePath, path, sizeof(s_moviePath) - 1);
 
     uint32_t hdr[5];
     IoReset();
@@ -395,6 +402,7 @@ BOOL plat_video_open_and_play(const char* path, int playToMs)
     uint32_t to = m.pictures;
     if (playToMs > 0) to = (uint32_t)((uint64_t)playToMs * m.fps1000 / 1000000);
     StartSegment(0, to);
+    dc_subs_start(path);    // SUBTITLES: the movie's lines, by its file name
     printf("[VIDEO] %s: %lu pictures at %lu.%03lu fps\n", path, (unsigned long)m.pictures,
            (unsigned long)(m.fps1000 / 1000), (unsigned long)(m.fps1000 % 1000));
     return TRUE;
@@ -405,6 +413,7 @@ void plat_video_play_from(int fromMs)
     Movie& m = s_movie;
     if (m.fd == FILEHND_INVALID) return;
     StartSegment((uint32_t)((uint64_t)fromMs * m.fps1000 / 1000000), m.pictures);
+    if (s_moviePath[0] != '\0') dc_subs_start_at(s_moviePath, fromMs);
 }
 
 void plat_video_stop(void) { CloseMovie(); }

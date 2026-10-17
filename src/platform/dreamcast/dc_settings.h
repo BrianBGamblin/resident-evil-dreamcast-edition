@@ -61,6 +61,8 @@ void dc_notice(const char* line1, const char* line2);
 void dc_notice_draw(void);
 // SUBTITLES (dc_subtitles.cpp): a voice clip starts (its file name) / ends; drawn each frame.
 void dc_subs_start(const char* clip);
+void dc_subs_start_at(const char* clip, int fromMs);   // a movie, from a point in it
+void dc_subs_draw_raw(void);   // inside the movie player's own scene (video.cpp)
 void dc_subs_stop(void);
 void dc_subs_draw(void);
 void dc_meter_text(const char* line);

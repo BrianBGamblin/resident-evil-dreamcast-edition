@@ -23,6 +23,9 @@
 #include "../../game/PrintText.h"    // encodeChar
 
 
+bool dc_raw_begin(MarniHandle tex);     // MarniDX_PVR.cpp
+void dc_raw_quad(float x, float y, float w, float h, float u0, float v0, float u1, float v1, uint32_t argb);
+
 namespace {
 
 struct Cue { const char* name; float start, end; const char* text; };
@@ -112,7 +115,7 @@ int Rows(const char* text, const char* rows[3], int lens[3])
 // One row in the game's message font (fontus: 8x14 glyphs, 18 a row from row 2, as
 // PrintFormattedText and AddTintSprite pick them), twice size, centred; a dark copy 2 pixels down-right first so it reads over
 // a bright background.
-void Row(int y, const char* text, int len)
+void Row(int y, const char* text, int len, bool raw)
 {
     CMarniDirect3D* d3d = (CMarniDirect3D*)g_pMarniDirect3D;
     if (d3d == NULL) return;
@@ -121,6 +124,7 @@ void Row(int y, const char* text, int len)
     if (tex == MARNI_NULL_HANDLE || tw <= 0.0f || th <= 0.0f) return;
     MarniDX* dx = Marni_DX();
     const int x0 = 320 - len * 8;
+    if (raw && !dc_raw_begin(tex)) return;
     for (int pass = 0; pass < 2; pass++) {
         const uint32_t color = pass == 0 ? 0xFF000000u : 0xFFFFFFFFu;
         const int off = pass == 0 ? 2 : 0;
@@ -128,9 +132,11 @@ void Row(int y, const char* text, int len)
             const unsigned char b = pft_detail::encodeChar((unsigned char)text[i]);
             if (b == 0) continue;
             const float u = (float)((b % 18) * 8), v = (float)((b / 18 + 2) * 14);
-            dx->DrawSprite((float)(x0 + i * 16 + off), (float)(y + off), 16.0f, 28.0f,
-                           u / tw, v / th, (u + 8.0f) / tw, (v + 14.0f) / th,
-                           color, tex, MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA);
+            if (raw) dc_raw_quad((float)(x0 + i * 16 + off), (float)(y + off), 16.0f, 28.0f,
+                                 u / tw, v / th, (u + 8.0f) / tw, (v + 14.0f) / th, color);
+            else dx->DrawSprite((float)(x0 + i * 16 + off), (float)(y + off), 16.0f, 28.0f,
+                                u / tw, v / th, (u + 8.0f) / tw, (v + 14.0f) / th,
+                                color, tex, MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA);
         }
     }
 }
@@ -138,7 +144,10 @@ void Row(int y, const char* text, int len)
 }  // namespace
 
 // A voice clip starts: show its lines (file name without the folder or ".wav").
-void dc_subs_start(const char* clip)
+void dc_subs_start(const char* clip) { dc_subs_start_at(clip, 0); }
+
+// The same, `fromMs` into it already (a movie played from the middle).
+void dc_subs_start_at(const char* clip, int fromMs)
 {
     s_first = s_last = -1;
     if (!g_dcSet.subtitles) return;
@@ -154,19 +163,22 @@ void dc_subs_start(const char* clip)
         if (s_first < 0) s_first = i;
         s_last = i;
     }
-    s_startMs = (uint32_t)timer_ms_gettime64();
+    s_startMs = (uint32_t)timer_ms_gettime64() - (uint32_t)fromMs;
 }
 
 void dc_subs_stop(void) { s_first = s_last = -1; }
 
 // Called by the renderer at the end of a frame, over the game's picture and outside the
-// close-up zoom (MarniDX::Present).
-void dc_subs_draw(void)
+// close-up zoom (MarniDX::Present); with raw, by the movie player inside its own scene.
+void dc_subs_draw_mode(bool raw)
 {
     const int i = Current();
     if (i < 0) return;
     const char* rows[3]; int lens[3];
     const int count = Rows(s_cues[i].text, rows, lens);
     int y = 456 - count * 30;
-    for (int k = 0; k < count; k++, y += 30) Row(y, rows[k], lens[k]);
+    for (int k = 0; k < count; k++, y += 30) Row(y, rows[k], lens[k], raw);
 }
+
+void dc_subs_draw(void) { dc_subs_draw_mode(false); }
+void dc_subs_draw_raw(void) { dc_subs_draw_mode(true); }

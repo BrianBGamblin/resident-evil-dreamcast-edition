@@ -3,9 +3,11 @@ r"""subs_build.py - the disc's subtitle file from Whisper's draft plus the hand 
   python tools\subs_build.py [--install]
 
   subs\draft.jsonl   tools/subs_transcribe.py's output (every voice clip)
+  subs\movies_draft.jsonl  the same for the PC movies' sound (keyed by movie name: ou, ed1...)
   subs\fixes.txt     read-through corrections, one line each, tab-separated:
                        <clip>  <start>  <end>  <text>   replaces ALL of that clip's draft lines
                                                         (several lines for one clip: all kept)
+                       <clip>  =  <text>                new words over the draft's timing (whole clip)
                        <clip>  -                        drop the clip (a scream, a breath)
   -> subs\subtitles.txt, and with --install cd_root\USA\Voice\subs.txt (dc_subtitles.cpp reads it).
 
@@ -37,9 +39,40 @@ def load_fixes():
         name = f[0].strip().lower()
         if len(f) >= 2 and f[1].strip() == '-':
             fixes[name] = None
+        elif len(f) >= 3 and f[1].strip() == '=':
+            fixes[name] = ('=', f[2].strip())       # new words, the draft's timing
         elif len(f) >= 4:
             fixes.setdefault(name, []).append((float(f[1]), float(f[2]), f[3].strip()))
     return fixes
+
+
+KEEP_CAPS = {'I', 'OK', 'S.T.A.R.S.', 'T-002', 'B.O.W.', 'R&D'}
+NAMES = {'chris', 'jill', 'barry', 'wesker', 'rebecca', 'richard', 'brad', 'enrico', 'forest',
+         'kenneth', 'joseph', 'umbrella', 'raccoon', 'tyrant', 'brian', 'kyle', 'lisa', 'redfield',
+         'valentine', 'burton', 'chambers', 'marini', 'vickers', 'aiken', 'speyer', 'frost'}
+
+
+def tidy(t):
+    """House style over Whisper's spelling: the team's name, "all right" (as Brian's note),
+    sentence case for shouted lines, and only characters the game's font has."""
+    t = t.replace('…', '...').replace('—', '-').replace('–', '-')
+    t = t.replace('‘', "'").replace('’', "'").replace('“', '"').replace('”', '"')
+    t = re.sub(r"\b(STARS|Stars|stars|S\.T\.A\.R\.S|S\.T\.A\.R\.S\.)(?=\W|$)", 'S.T.A.R.S.', t)
+    t = re.sub(r"\b[Ss]tar's\b", 'S.T.A.R.S.', t)
+    t = re.sub(r'\ba S\.T\.A\.R\.S\.', 'a S.T.A.R.S.', t)
+    t = re.sub(r'S\.T\.A\.R\.S\.\.', 'S.T.A.R.S.', t)
+    t = re.sub(r'\b([Aa])lright\b', lambda m: m.group(1) + 'll right', t)
+    t = re.sub(r'\bKris\b', 'Chris', t)
+
+    def word(m):
+        w = m.group(0)
+        if w in KEEP_CAPS or len(w) < 2 or not w.isupper():
+            return w
+        w = w.lower()
+        return w.capitalize() if w.strip(".'!?") in NAMES else w
+    t = re.sub(r"[A-Za-z][A-Za-z.'&-]*", word, t)
+    t = re.sub(r'(^|(?<!S\.T\.A\.R\.S)[.?!]\s+)([a-z])', lambda m: m.group(1) + m.group(2).upper(), t)
+    return t.encode('ascii', 'replace').decode('ascii')
 
 
 def split_long(s, e, t, most=76):
@@ -68,17 +101,26 @@ def split_long(s, e, t, most=76):
 def main():
     fixes = load_fixes()
     out = []
-    for line in open(os.path.join(SUBS, 'draft.jsonl'), encoding='utf-8'):
+    lines = []
+    for draft in ('draft.jsonl', 'movies_draft.jsonl'):
+        path = os.path.join(SUBS, draft)
+        if os.path.exists(path):
+            lines += open(path, encoding='utf-8').readlines()
+    for line in lines:
         rec = json.loads(line)
         name, dur = rec['name'], rec['dur']
         if name in fixes:
             if fixes[name] is None:
                 continue
-            cues = fixes[name]
+            if isinstance(fixes[name], tuple):
+                segs = [x for x in rec['segs'] if x['t']] or [{'s': 0.0, 'e': dur}]
+                cues = split_long(segs[0]['s'], segs[-1]['e'], tidy(fixes[name][1]))
+            else:
+                cues = fixes[name]
         else:
             cues = [(s['s'], s['e'], s['t']) for s in rec['segs']
                     if s['t'] and not CRY.match(s['t']) and s['ns'] < 0.6]
-        cues = sorted(c for s, e, t in cues for c in split_long(s, e, t))
+        cues = sorted(c for s, e, t in cues for c in split_long(s, e, tidy(t)))
         for i, (s, e, t) in enumerate(cues):
             nxt = cues[i + 1][0] if i + 1 < len(cues) else dur + 1.0
             e = max(e + 0.4, s + 1.2)
