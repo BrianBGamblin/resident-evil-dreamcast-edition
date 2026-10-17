@@ -1331,6 +1331,9 @@ bool dc_raw_begin(MarniHandle tex)
                      s.potW, s.potH, s.ptr, PVR_FILTER_NEAREST);
     cxt.gen.culling = PVR_CULLING_NONE;
     cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
+    // in the order sent (a shadow, then the letter over it at the same depth)
+    cxt.depth.comparison = PVR_DEPTHCMP_ALWAYS;
+    cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
     pvr_poly_compile(&hdr, &cxt);
     pvr_prim(&hdr, sizeof(hdr));
     s_rawSu = (float)s.w / (float)(s.potW << s.shift);

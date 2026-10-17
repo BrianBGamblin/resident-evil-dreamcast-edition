@@ -57,6 +57,7 @@ NAMES = {'chris', 'jill', 'barry', 'wesker', 'rebecca', 'richard', 'brad', 'enri
 def tidy(t):
     """House style over Whisper's spelling: the team's name, "all right" (as Brian's note),
     sentence case for shouted lines, and only characters the game's font has."""
+    first = t[:1]
     t = t.replace('…', '...').replace('—', '-').replace('–', '-')
     t = t.replace('‘', "'").replace('’', "'").replace('“', '"').replace('”', '"')
     t = re.sub(r"\b(STARS|Stars|stars|S\.T\.A\.R\.S|S\.T\.A\.R\.S\.)(?=\W|$)", 'S.T.A.R.S.', t)
@@ -73,7 +74,9 @@ def tidy(t):
         w = w.lower()
         return w.capitalize() if w.strip(".'!?") in NAMES else w
     t = re.sub(r"[A-Za-z][A-Za-z.'&-]*", word, t)
-    t = re.sub(r'(^|(?<!S\.T\.A\.R\.S)[.?!]\s+)([a-z])', lambda m: m.group(1) + m.group(2).upper(), t)
+    t = re.sub(r'((?<!S\.T\.A\.R\.S)[.?!]\s+)([a-z])', lambda m: m.group(1) + m.group(2).upper(), t)
+    if first.isupper():
+        t = t[:1].upper() + t[1:]       # a line that goes on from the last one keeps its small letter
     return t.encode('ascii', 'replace').decode('ascii')
 
 
