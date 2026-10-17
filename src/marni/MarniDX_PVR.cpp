@@ -908,6 +908,95 @@ static int NextPow2(int v)
     return p;
 }
 
+// Port-added fast formats (camera changes rebuild a room background and its mask page every
+// time; through 32-bit RGBA that cost ~90 ms a cut on the console):
+//   bpp 16 = PlayStation 15-bit colour as the TIMs store it (r in the low bits), opaque
+//   bpp 8  = palette indices, the palette given beforehand by dc_texture_palette (PlayStation
+//            colours; 0x0000 exactly is see-through, the GPU's rule, as LoadEffectTextureSheet)
+// They make the same texels the 32-bit road made from the same picture.
+static const uint16_t* s_nextPalette;
+
+void dc_texture_palette(const uint16_t* ps1Palette)
+{
+    s_nextPalette = ps1Palette;
+}
+
+// 5-bit channel -> what the 32-bit road gave it: (c * 255 / 31) >> 2 for green's 6 bits.
+static const uint8_t kG6[32] = {
+    0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30,
+    32, 34, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63 };
+
+static inline uint16_t Ps1To565(uint16_t p)
+{
+    return (uint16_t)(((p & 31) << 11) | (kG6[(p >> 5) & 31] << 5) | ((p >> 10) & 31));
+}
+
+static inline uint16_t Ps1To1555(uint16_t p)
+{
+    return p == 0 ? 0 : (uint16_t)(0x8000 | ((p & 31) << 10) | (p & 0x3E0) | ((p >> 10) & 31));
+}
+
+// Pad a w x h image in dst (rows potW apart) out to potW x potH with its edge texels.
+static void PadEdges(uint16_t* dst, int w, int h, int potW, int potH)
+{
+    if (w < potW) {
+        for (int y = 0; y < h; ++y) {
+            uint16_t* row = dst + (size_t)y * potW;
+            const uint16_t edge = row[w - 1];
+            for (int x = w; x < potW; ++x) row[x] = edge;
+        }
+    }
+    for (int y = h; y < potH; ++y) memcpy(dst + (size_t)y * potW, dst + (size_t)(h - 1) * potW, (size_t)potW * 2);
+}
+
+static int ConvertFast(const unsigned char* src, int w, int h, int bpp, uint16_t* dst, int potW, int potH)
+{
+    if (bpp == 16) {
+        const uint16_t* s = (const uint16_t*)src;
+        for (int y = 0; y < h; ++y) {
+            uint16_t* row = dst + (size_t)y * potW;
+            const uint16_t* in = s + (size_t)y * w;
+            for (int x = 0; x < w; ++x) row[x] = Ps1To565(in[x]);
+        }
+        PadEdges(dst, w, h, potW, potH);
+        return PVR_TXRFMT_RGB565;
+    }
+    // bpp 8
+    uint16_t pal[256];
+    bool clear[256];
+    for (int c = 0; c < 256; ++c) {
+        const uint16_t p = s_nextPalette != nullptr ? s_nextPalette[c] : (uint16_t)0x7FFF;
+        clear[c] = (p == 0);
+        pal[c] = p;
+    }
+    bool anyClear = false;
+    for (int i = 0; i < w * h && !anyClear; ++i) anyClear = clear[src[i]];
+    for (int c = 0; c < 256; ++c) pal[c] = anyClear ? Ps1To1555(pal[c]) : Ps1To565(pal[c]);
+    for (int y = 0; y < h; ++y) {
+        uint16_t* row = dst + (size_t)y * potW;
+        const unsigned char* in = src + (size_t)y * w;
+        for (int x = 0; x < w; ++x) row[x] = pal[in[x]];
+    }
+    PadEdges(dst, w, h, potW, potH);
+    if (anyClear) {
+        // the same see-through neighbour colouring as ConvertPixels (PICTURE SMOOTHING)
+        for (int y = 0; y < h; ++y) {
+            uint16_t* row = dst + (size_t)y * potW;
+            for (int x = 0; x < w; ++x) {
+                if (row[x] & 0x8000) continue;
+                uint16_t n = 0;
+                if (x > 0 && (row[x - 1] & 0x8000)) n = row[x - 1];
+                else if (x + 1 < w && (row[x + 1] & 0x8000)) n = row[x + 1];
+                else if (y > 0 && (row[x - potW] & 0x8000)) n = row[x - potW];
+                else if (y + 1 < h && (row[x + potW] & 0x8000)) n = row[x + potW];
+                if (n) row[x] = (uint16_t)(n & 0x7FFF);
+            }
+        }
+        return PVR_TXRFMT_ARGB1555;
+    }
+    return PVR_TXRFMT_RGB565;
+}
+
 // Convert host pixels (32-bit RGBA, r in the lowest byte, or 24-bit BGR) into
 // a 16-bit PVR image padded to potW x potH. The padding repeats the edge
 // texels so bilinear sampling at the border stays clean. Returns the format.
@@ -994,7 +1083,7 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     if (p == nullptr || width <= 0 || height <= 0 || pixelData == nullptr) {
         return MARNI_NULL_HANDLE;
     }
-    if (bpp != 32 && bpp != 24) return MARNI_NULL_HANDLE;
+    if (bpp != 32 && bpp != 24 && bpp != 16 && bpp != 8) return MARNI_NULL_HANDLE;
 
     int potW = NextPow2(width), potH = NextPow2(height);
     if (potW > 1024 || potH > 1024) {
@@ -1080,8 +1169,10 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     }
 
     { const unsigned long left = pvr_mem_available(); if (left < s_vmLow) s_vmLow = left; }
-    int fmt = ConvertPixels((const unsigned char*)pixelData, width, height, bpp,
-                            converted, potW, potH);
+    int fmt = (bpp == 16 || bpp == 8)
+        ? ConvertFast((const unsigned char*)pixelData, width, height, bpp, converted, potW, potH)
+        : ConvertPixels((const unsigned char*)pixelData, width, height, bpp, converted, potW, potH);
+    s_nextPalette = nullptr;
     uint32_t traceHash = 2166136261u;
 #ifdef RE1_DC_TRACE
     for (size_t i = 0; i < bytes / 2; ++i) traceHash = (traceHash ^ converted[i]) * 16777619u;

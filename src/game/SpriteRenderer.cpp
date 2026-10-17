@@ -5,6 +5,7 @@
 #include "../marni/PSXTexture.h"
 #include "../marni/MarniBits.h"
 #include "TmdRenderer.h"
+#include "../platform/platform.h"
 #include <cstdio>
 #include <algorithm>
 #include <cstdlib>
@@ -1028,11 +1029,22 @@ void TexturePage_Create(int slotIndex) {
 }
 
 void TexturePage_SetupFull(void* imageData, short bankID, short pageOffset, int slotIndex) {
+    const DWORD t0 = plat_time_ms();
+#ifdef RE1_DREAMCAST
+    extern int g_skipLegacyTexturePage;       // TextureLoader.cpp
+    g_skipLegacyTexturePage = 1;
+#endif
     ProcessTextureImage(imageData, bankID, pageOffset, slotIndex);
+#ifdef RE1_DREAMCAST
+    g_skipLegacyTexturePage = 0;
+#endif
+    const DWORD t1 = plat_time_ms();
     // ProcessTextureImage rebuilds the legacy Marni page, but the DX11 path
     // needs an explicit SRV as well. Room masks are loaded through this entry
     // point and AddSprite samples the resulting page directly.
     LoadEffectTextureSheet(slotIndex, imageData);
+    dbg_printf("[bg] page setup slot %d: legacy %lu ms, sheet %lu ms\n", slotIndex,
+               (unsigned long)(t1 - t0), (unsigned long)(plat_time_ms() - t1));
     if (slotIndex >= 0 && slotIndex < 256) {
         // This is the same origin written by ProcessTextureImage's original
         // descriptor at 0x008ed838/0x008ed83a. AddSprite subtracts it after

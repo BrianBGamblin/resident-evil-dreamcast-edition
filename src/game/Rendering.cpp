@@ -1018,6 +1018,18 @@ void display_image(int slot, void* buffer, int width, int height)
 
     unsigned short* src = (unsigned short*)buffer;
     int pixelCount = width * height;
+#ifdef RE1_DREAMCAST
+    // straight from the PlayStation pixels (MarniDX_PVR.cpp's 16-bit road): the same
+    // texels without a 32-bit copy, ~60 ms less on every camera change
+    {
+        const DWORD tMake = plat_time_ms();
+        MarniCreateTexture(width, height, 16, src, &g_displayImageSRV);
+        dbg_printf("[bg] display_image %dx%d: texture %lu ms\n", width, height,
+                   (unsigned long)(plat_time_ms() - tMake));
+        (void)pixelCount;
+        return;
+    }
+#endif
     unsigned int* rgba = (unsigned int*)malloc(pixelCount * 4);
     if (rgba == NULL) return;
 
@@ -1034,6 +1046,7 @@ void display_image(int slot, void* buffer, int width, int height)
     // shadow. Keying those transparent let VTable_Clear's clear colour — which
     // is (0, 0, 0.05), not pure black, and is overridable via g_debugClearR/G/B —
     // bleed through every dark area of every background as a blue lift.
+    const DWORD tConv = plat_time_ms();
     for (int i = 0; i < pixelCount; i++) {
         unsigned short px = src[i];
         unsigned char r = ((px >> 0)  & 0x1F) * 255 / 31;
@@ -1042,8 +1055,11 @@ void display_image(int slot, void* buffer, int width, int height)
         rgba[i] = (0xFFu << 24) | (b << 16) | (g << 8) | r;
     }
 
+    const DWORD tMake = plat_time_ms();
     MarniCreateTexture(width, height, 32, rgba, &g_displayImageSRV);
     free(rgba);
+    dbg_printf("[bg] display_image %dx%d: convert %lu ms, texture %lu ms\n", width, height,
+               (unsigned long)(tMake - tConv), (unsigned long)(plat_time_ms() - tMake));
 }
 
 // ============================================================================

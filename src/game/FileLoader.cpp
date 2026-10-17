@@ -6,6 +6,8 @@
 #include "../system/AssetPath.h"
 #include "FileLoader.h"
 #include <stdio.h>
+#include <stdlib.h>
+// #define PAK_VERIFY   // checks the fast LZW reader against the original, byte for byte (22 of 22 the same, 10/16)
 
 // ============================================================================
 // LoadFile - Load a game asset file into memory (0x00411e10)
@@ -131,6 +133,21 @@ static unsigned int pak_decomp_read_code(void* src, unsigned int codeSize)
     return result;
 }
 
+// Port-added: the same bitstream read a whole code at a time. The original's reader
+// above takes one bit per loop pass; on the Dreamcast that made unpacking a room
+// background about 75 ms of every camera change. Codes are 9 to 12 bits, MSB first:
+// three bytes always hold one. (It may look up to two bytes past the stream's end,
+// which in every caller is more of the same buffer.)
+static unsigned int s_pakBitPos;
+
+static inline unsigned int pak_read_code_fast(const unsigned char* src, unsigned int codeSize)
+{
+    const unsigned int at = s_pakBitPos >> 3, off = s_pakBitPos & 7;
+    const unsigned int w = ((unsigned int)src[at] << 16) | ((unsigned int)src[at + 1] << 8) | src[at + 2];
+    s_pakBitPos += codeSize;
+    return (w >> (24 - off - codeSize)) & ((1u << codeSize) - 1);
+}
+
 // FUN_00425bc0 - Decode a string from the LZW dictionary into g_pakStringBuf
 // Returns the count of characters written (starting from param_1)
 static int pak_decomp_decode_string(int startPos, unsigned int code)
@@ -152,23 +169,28 @@ static int pak_decomp_decode_string(int startPos, unsigned int code)
     return startPos + 1;
 }
 
+// The dictionary holds 34,981 codes, so a code never needs more than 16 bits.
+#define PAK_READ(src, n) (fast ? pak_read_code_fast((const unsigned char*)(src), (n)) \
+                               : pak_decomp_read_code((src), (n)))
+
 // unpack_pakfile_ (0x00425ab0) - LZW decompression of a PAK file
 // src: pointer to compressed PAK data
 // dst: pointer to output buffer for decompressed data
 // Returns: number of bytes written to dst
-int unpack_pakfile_(void* src, void* dst)
+static int unpack_impl(void* src, void* dst, bool fast)
 {
     int outPos = 0;
     g_pakDecompInputPos = 0;
     g_pakDecompBitMask = 0x80;
     g_pakDecompCurByte = 0;
+    s_pakBitPos = 0;
 
     do {
         // 0x00425abf: Reset dictionary
         pak_decomp_reset();
 
         // 0x00425ac4: Read first code
-        unsigned int curCode = pak_decomp_read_code(src, g_pakDecompCodeSize);
+        unsigned int curCode = PAK_READ(src, g_pakDecompCodeSize);
         if (curCode == 0x100) {
             return outPos;
         }
@@ -186,7 +208,7 @@ int unpack_pakfile_(void* src, void* dst)
 
         // 0x00425aee: Main decompression loop
         while (true) {
-            curCode = pak_decomp_read_code(src, g_pakDecompCodeSize);
+            curCode = PAK_READ(src, g_pakDecompCodeSize);
 
             // 0x100 = end of data
             if (curCode == 0x100) {
@@ -241,4 +263,21 @@ int unpack_pakfile_(void* src, void* dst)
             prevCode = curCode;
         }
     } while (true);
+}
+
+int unpack_pakfile_(void* src, void* dst)
+{
+    const int n = unpack_impl(src, dst, true);
+#ifdef PAK_VERIFY
+    // a check of the fast reader against the original's, byte for byte
+    unsigned char* ref = (unsigned char*)malloc(200000);
+    if (ref != NULL) {
+        const int m = unpack_impl(src, ref, false);
+        int diff = (m != n) ? -1 : 0;
+        for (int i = 0; diff == 0 && i < n; i++) if (ref[i] != ((unsigned char*)dst)[i]) diff = i + 1;
+        printf("[PAKCHECK] %d bytes, %s\n", n, diff == 0 ? "same" : "DIFFERENT");
+        free(ref);
+    }
+#endif
+    return n;
 }

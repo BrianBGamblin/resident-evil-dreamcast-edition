@@ -49,6 +49,22 @@ void LoadEffectTextureSheet(int slot, void* timData)
     int bpp = psxTex.m_BitDepth;
     if (w <= 0 || h <= 0 || psxTex.m_pPixelData == NULL) return;
 
+#ifdef RE1_DREAMCAST
+    if (bpp == 8) {
+        // the palette road (MarniDX_PVR.cpp): the room masks' 256x256 pages, ~25 ms less a cut
+        extern void dc_texture_palette(const uint16_t* ps1Palette);
+        if (g_TexturePageSRV[slot] != MARNI_NULL_HANDLE) {
+            Marni_DX()->DestroyTexture(g_TexturePageSRV[slot]);
+            g_TexturePageSRV[slot] = MARNI_NULL_HANDLE;
+        }
+        dc_texture_palette((const uint16_t*)psxTex.m_pCLUTData);
+        MarniCreateTexture(w, h, 8, psxTex.m_pPixelData, &g_TexturePageSRV[slot]);
+        g_TexturePageWidth[slot] = w;
+        g_TexturePageHeight[slot] = h;
+        g_TexturePageBpp[slot] = bpp;
+        return;
+    }
+#endif
     DWORD* rgba = new DWORD[w * h];
     if (bpp == 4 || bpp == 8) {
         int numClutEntries = (bpp == 4) ? 16 : 256;
@@ -453,6 +469,8 @@ int create_texture_page(void* psxTexData, int flags)
 // ProcessTextureImage (0x0046c5f0)
 // Auto-positioned font texture loader. Computes X/Y from bank ID.
 // ============================================================================
+int g_skipLegacyTexturePage = 0;
+
 void ProcessTextureImage(void* imageBuffer, short textureBankID, short pageOffset, int slotIndex)
 {
     int slotOffset = slotIndex * 0x37C;
@@ -508,7 +526,12 @@ void ProcessTextureImage(void* imageBuffer, short textureBankID, short pageOffse
             texDesc[2] = texDesc[2] / 2;
     }
 
-    if (tableOk) {
+    if (g_skipLegacyTexturePage) {
+        // Port-added (Dreamcast, room masks): the legacy page is only ever stored here and
+        // destroyed again - the masks draw from g_TexturePageSRV (LoadEffectTextureSheet) -
+        // so making it cost ~60 ms and 128 KB of video memory on every camera change.
+        if (tableOk) ((DWORD*)((BYTE*)&g_TexturePageTable_DAT + slotOffset))[0] = 0;
+    } else if (tableOk) {
         DWORD* pageTable = (DWORD*)((BYTE*)&g_TexturePageTable_DAT + slotOffset);
         pageTable[0] = create_texture_page(&psxTex, 2);
     } else {
