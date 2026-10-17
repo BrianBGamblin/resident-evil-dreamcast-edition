@@ -22,6 +22,9 @@
 #include "../DebugPrint.h"
 #include "../system/AssetPath.h"
 #include "dc/Cameo.h"
+#ifdef RE1_DREAMCAST
+#include "../platform/dreamcast/dc_settings.h"   // g_dcSet.analogRun, dc_stick_y
+#endif
 
 void DebugScript_RoomChangeIfRequested(void);   // DebugMenu.cpp
 int  DebugScript_EndingRequested(void);         // DebugMenu.cpp
@@ -302,6 +305,15 @@ LAB_00480e89:
                     update_entities();
                 }
 
+#ifdef RE1_DREAMCAST
+                // Port-added (ANALOG RUN, Dreamcast Options): the stick pushed nearly all the
+                // way forward runs, as if the run button (bit 0x200 here, B on the pad) were
+                // held; a lighter push walks. Only while the player has the stick for walking:
+                // the line below takes it back whenever the game has the controls.
+                if (g_dcSet.analogRun != 0 && dc_stick_y < -100 && (g_PlayerDpadHeld & 1) != 0) {
+                    g_PlayerDpadHeld |= 0x200;
+                }
+#endif
                 if (((g_playerEntity.zoneFlags & 0x20) != 0) ||
                     ((g_message_flags & 0x100) == 0))
                 {

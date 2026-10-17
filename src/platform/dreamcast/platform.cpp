@@ -132,6 +132,12 @@ static maple_device_t* SaveCard(void)
 }
 
 static uint8_t s_vmuIcon[512];    // one 32x32 frame, 4 bits per pixel
+static bool s_cardIsGameSave;     // CardStore is writing one of the game's saves
+
+// vmu_save_art.cpp
+void dc_save_icon(uint16_t pal[16], uint8_t icon[512]);
+bool dc_save_eyecatch(uint8_t* out);
+void dc_save_description(char* out, int size);
 static FILE* s_saveFile = NULL;   // a save the game has open for writing
 static char  s_saveName[32];
 
@@ -149,37 +155,18 @@ int plat_card_write(const char* name, const char* description, const void* data,
     strcpy(pkg.app_id, "RE1-GODA");
     pkg.icon_cnt = 1;
     pkg.eyecatch_type = VMUPKG_EC_NONE;
-    pkg.icon_pal[0] = 0xF000;   // black
-    pkg.icon_pal[1] = 0xFC00;   // red
-    pkg.icon_pal[2] = 0xF666;   // grey frame
-    // The icon: "RE" in red on black inside a grey frame, drawn 16x16 and doubled.
-    static const char* const kIcon[16] = {
-        "################",
-        "#..............#",
-        "#..............#",
-        "#.RRRR...RRRRR.#",
-        "#.R...R..R.....#",
-        "#.R...R..R.....#",
-        "#.R...R..R.....#",
-        "#.RRRR...RRRR..#",
-        "#.R.R....R.....#",
-        "#.R..R...R.....#",
-        "#.R...R..R.....#",
-        "#.R...R..RRRRR.#",
-        "#..............#",
-        "#..............#",
-        "#..............#",
-        "################",
-    };
-    memset(s_vmuIcon, 0, sizeof(s_vmuIcon));
-    for (int y = 0; y < 32; y++) {
-        for (int x = 0; x < 32; x++) {
-            const char c = kIcon[y / 2][x / 2];
-            const uint8_t index = (c == 'R') ? 1 : (c == '#') ? 2 : 0;
-            s_vmuIcon[y * 16 + x / 2] |= (x & 1) ? index : (uint8_t)(index << 4);
+    dc_save_icon(pkg.icon_pal, s_vmuIcon);          // the Umbrella logo (vmu_save_art.cpp)
+    pkg.icon_data = s_vmuIcon;
+    // A game save: the room it was made in as the eyecatch, and who / where / time played
+    // as its description, the way the game's own save list reads.
+    static uint8_t s_eyecatch[32 + 72 * 56 / 2];
+    if (s_cardIsGameSave) {
+        dc_save_description(pkg.desc_long, (int)sizeof(pkg.desc_long));
+        if (dc_save_eyecatch(s_eyecatch)) {
+            pkg.eyecatch_type = VMUPKG_EC_16COL;
+            pkg.eyecatch_data = s_eyecatch;
         }
     }
-    pkg.icon_data = s_vmuIcon;
     pkg.data_len = size;
     pkg.data = (const uint8_t*)data;
 
@@ -221,7 +208,9 @@ static void CardStore(const char* name)
     snprintf(path, sizeof(path), SAVE_RAM_DIR "/%s", name);
     ssize_t size = fs_load(path, &data);
     if (size <= 0) return;
+    s_cardIsGameSave = true;
     int written = plat_card_write(name, "Resident Evil save data", data, (int)size);
+    s_cardIsGameSave = false;
     free(data);
     // The game has already said the save went well (it wrote the RAM disk). Without
     // this the player finds out at the next power-on.

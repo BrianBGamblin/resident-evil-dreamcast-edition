@@ -942,6 +942,13 @@ void load_room_bg_image(void) // 0x004629c0
         cameo_bg_keep(g_roomCameraId, g_TimImageBuffer, unpacked);
     }
     const DWORD tShow = plat_time_ms();
+#ifdef RE1_DREAMCAST
+    {
+        // a thumbnail of every room picture shown, for the memory card's save eyecatch
+        extern void dc_save_thumb_capture(const uint16_t* ps1, int w, int h);
+        dc_save_thumb_capture((const uint16_t*)g_TimImageBuffer__bitmap, 320, 240);
+    }
+#endif
 
     int width, height;
     if ((g_main_state_flags2 & MSF2_SCREEN_BORDER) == 0) {

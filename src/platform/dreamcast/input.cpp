@@ -247,14 +247,18 @@ uint32_t plat_script_cont_buttons(void)
     return b;
 }
 
+int dc_stick_y;
+
 static DWORD BuildPadMask(void)
 {
     maple_device_t* dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
     s_padPresent = (dev != NULL);
+    dc_stick_y = 0;
     if (dev == NULL) return 0;
 
     cont_state_t* st = (cont_state_t*)maple_dev_status(dev);
     if (st == NULL) return 0;
+    dc_stick_y = st->joyy;
 
     DWORD mask = 0;
 

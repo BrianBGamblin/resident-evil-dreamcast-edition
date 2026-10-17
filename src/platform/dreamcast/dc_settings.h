@@ -31,10 +31,13 @@ struct DcSettings {
     int8_t volSfx;      // SOUND EFFECTS VOLUME, the same scale
     int8_t volVoice;    // DIALOGUE VOLUME, the same scale
     int8_t brothers;    // LOST BROTHERS SCENARIO: 1 = Brian and Kyle are in the game (dc/Cameo.cpp); off by default
-    int8_t reserved[2];
+    int8_t analogRun;   // ANALOG RUN (FULL TILT): 1 = the stick pushed nearly all the way forward runs (GameLoop.cpp)
+    int8_t reserved[1];
 };
 
 extern DcSettings g_dcSet;
+// The analog stick's forward/back reading this poll, -128 (pushed up) .. 127; 0 with no pad (input.cpp).
+extern int dc_stick_y;
 // 1 while the PVR runs with horizontal supersampling (set once, before pvr_init, from
 // g_dcSet.edgeAA): every x handed to the PVR is doubled and the scaler register keeps bit 16.
 extern int dc_fsaa;
