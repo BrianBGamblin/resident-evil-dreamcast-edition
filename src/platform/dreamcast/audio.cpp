@@ -14,8 +14,18 @@
 // file open instead and is read from the disc in windows while it plays.
 //
 // Only the PC tree's plain PCM WAVs are read (22.05 kHz mostly): no Ogg.
+//
+// Short sounds play on the sound chip itself. A bank of at most CHIP_FRAMES_MAX frames
+// that is not music (the gunshot, a footstep, a door, a short line of dialogue) is loaded
+// into the AICA's own 2 MB once and played on one of its channels (two for stereo), at its
+// own rate with the chip's interpolation; no copy stays in main RAM and the mixer never
+// touches it. The software mixer keeps the music (its fades), the long voice lines and
+// the movie sound.
 #include <kos.h>
 #include <dc/sound/stream.h>
+#include <dc/sound/sfxmgr.h>
+#include <dc/sound/aica_comm.h>
+#include <dc/sound/sound.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -35,6 +45,8 @@
 #define WINDOW_BYTES    (32 * 1024)     // disc window of a streamed bank (two per bank)
 #define STREAM_BUFFER   8192            // bytes handed to the AICA per refill
 #define MIX_FRAMES_MAX  (STREAM_BUFFER / 4)
+#define CHIP_FRAMES_MAX 65534           // the longest sound one AICA channel plays (16-bit loop end)
+#define CHIP_CHANNELS   48              // channels the chip banks may use (the stream has its own)
 
 namespace {
 
@@ -58,6 +70,12 @@ struct Bank {
     uint32_t pcmBytes;
     uint32_t nameHash;         // of the file's path, for the parked list
     uint8_t  kind;             // 0 a sound effect, 1 music, 2 a voice (Dreamcast Options volumes)
+
+    // A chip bank (see the top): its data in sound RAM, the channel it plays on.
+    sfxhnd_t sfx;              // SFXHND_INVALID for a mixed bank
+    int      chn;              // -1 when not on a channel
+    uint32_t endMs;            // a one-shot is over at this time (it is not polled)
+    int      chipVol, chipPan; // 0..255, from vol / pan as gainL / gainR are
 
     // Fades (see "Music fades" below). Only a bank the game marked as a music channel has them.
     bool     bgm;
@@ -119,6 +137,69 @@ inline int32_t FadeStepFor(int ms)
 
 void UpdateGain(Bank& b);
 
+// ---- the chip banks' channels ----------------------------------------------
+uint64_t s_chipPool = 0;        // the channels set aside for chip banks
+int8_t s_chipOwner[64];         // the bank on each channel, 0 = free
+uint32_t s_chipBytes = 0;       // sound RAM held by chip banks and parked ones
+
+void ChipCommand(int chn, uint32_t what, int vol, int pan)
+{
+    AICA_CMDSTR_CHANNEL(tmp, cmd, chan);
+    cmd->cmd = AICA_CMD_CHAN;
+    cmd->timestamp = 0;
+    cmd->size = AICA_CMDSTR_CHANNEL_SIZE;
+    cmd->cmd_id = chn;
+    chan->cmd = AICA_CH_CMD_UPDATE | what;
+    chan->vol = (uint32)vol;
+    chan->pan = (uint32)pan;
+    snd_sh4_to_aica(tmp, cmd->size);
+}
+
+bool IsStereo(const Bank& b) { return b.channels == 2; }
+
+// Take a bank off its channel(s), stopping them.
+void ChipRelease(Bank& b)
+{
+    if (b.chn < 0) return;
+    for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) {
+        snd_sfx_stop(b.chn + k);
+        s_chipOwner[b.chn + k] = 0;
+    }
+    b.chn = -1;
+}
+
+// A free channel (and the next one, for stereo). One-shots whose time is up give theirs back.
+int ChipAlloc(bool stereo)
+{
+    const uint32_t now = (uint32_t)timer_ms_gettime64();
+    for (int c = 0; c < 64; c++) {
+        const int o = s_chipOwner[c];
+        if (o != 0 && !s_banks[o].loop && (int32_t)(now - s_banks[o].endMs) >= 0) {
+            s_banks[o].chn = -1;
+            s_banks[o].status = 0;
+            s_banks[o].playing = false;
+            s_chipOwner[c] = 0;
+        }
+    }
+    for (int c = 0; c < 64 - (stereo ? 1 : 0); c++) {
+        if (!(s_chipPool >> c & 1) || s_chipOwner[c] != 0) continue;
+        if (stereo && (!(s_chipPool >> (c + 1) & 1) || s_chipOwner[c + 1] != 0)) continue;
+        return c;
+    }
+    return -1;
+}
+
+void ChipLevels(Bank& b)
+{
+    if (b.chn < 0) return;
+    if (IsStereo(b)) {      // its two halves left and right (both centred for SOUND: MONO)
+        ChipCommand(b.chn, AICA_CH_UPDATE_SET_VOL | AICA_CH_UPDATE_SET_PAN, b.chipVol, g_dcSet.mono ? 128 : 0);
+        ChipCommand(b.chn + 1, AICA_CH_UPDATE_SET_VOL | AICA_CH_UPDATE_SET_PAN, b.chipVol, g_dcSet.mono ? 128 : 255);
+    } else {
+        ChipCommand(b.chn, AICA_CH_UPDATE_SET_VOL | AICA_CH_UPDATE_SET_PAN, b.chipVol, b.chipPan);
+    }
+}
+
 void FadeReset(Bank& b)
 {
     b.held = false;
@@ -148,6 +229,16 @@ void UpdateGain(Bank& b)
     else if (b.pan < 0) right *= powf(10.0f, (float)b.pan / 2000.0f);
     b.gainL = (int)(left * 4096.0f);
     b.gainR = (int)(right * 4096.0f);
+    if (b.sfx != SFXHND_INVALID) {
+        // The chip: a level 0..255 (linear; it attenuates in 0.375 dB steps) and a pan that
+        // takes 3 dB steps off one side, as the game's own pan does.
+        const int v = (int)(amp * 255.0f + 0.5f);
+        b.chipVol = v > 255 ? 255 : v;
+        int steps = (b.pan < 0 ? -b.pan : b.pan) / 300;
+        if (steps > 15) steps = 15;
+        b.chipPan = g_dcSet.mono || steps == 0 ? 128 : b.pan > 0 ? 128 + steps * 8 : 127 - steps * 8;
+        ChipLevels(b);
+    }
 }
 
 inline int32_t Sample(const Bank& b, const BYTE* base, uint32_t frame, int channel)
@@ -259,7 +350,7 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     if (!s_suspended) {
         for (int i = 1; i < MAX_BANKS; ++i) {
             Bank& b = s_banks[i];
-            if (b.active && b.playing && !b.held && b.totalFrames > 0) MixBank(b, s_acc, frames);
+            if (b.active && b.playing && !b.held && b.totalFrames > 0 && b.sfx == SFXHND_INVALID) MixBank(b, s_acc, frames);
         }
     }
     mutex_unlock(&s_lock);
@@ -421,6 +512,7 @@ void StopBank(Bank& b)
 bool FadeStart(Bank& b, int ms, int then)
 {
     if (!b.active || !b.bgm || !b.playing || b.held || s_suspended) return false;
+    if (b.sfx != SFXHND_INVALID) return false;      // a chip bank: the mixer cannot fade it
     if (b.fade <= 0 || (b.gainL | b.gainR) == 0) return false;
     if (b.fadeStep < 0 && b.fadeThen != 3) {
         if (then > b.fadeThen) b.fadeThen = (uint8_t)then;     // already on its way out
@@ -464,6 +556,10 @@ void ParkFreeOldest(void)
     }
     s_parkedBytes -= s_parked[oldest].bank.pcmBytes;
     free(s_parked[oldest].bank.pcm);
+    if (s_parked[oldest].bank.sfx != SFXHND_INVALID) {
+        snd_sfx_unload(s_parked[oldest].bank.sfx);
+        s_chipBytes -= s_parked[oldest].bank.totalFrames * (uint32_t)(s_parked[oldest].bank.bytesPerSample * s_parked[oldest].bank.channels);
+    }
     s_parked[oldest] = s_parked[--s_parkedCount];
 }
 
@@ -473,9 +569,42 @@ void ParkMakeRoom(uint32_t bytes)
     while (s_parkedCount > 0 && s_ramTotal + s_parkedBytes + bytes > RAM_TOTAL_MAX) ParkFreeOldest();
 }
 
+// Free parked chip banks, oldest first, while any are parked (sound RAM is short).
+bool ParkFreeChip(void)
+{
+    int oldest = -1;
+    for (int i = 0; i < s_parkedCount; ++i) {
+        if (s_parked[i].bank.sfx != SFXHND_INVALID && (oldest < 0 || s_parked[i].stamp < s_parked[oldest].stamp)) oldest = i;
+    }
+    if (oldest < 0) return false;
+    Parked t = s_parked[oldest];
+    s_parked[oldest] = s_parked[s_parkedCount - 1];
+    s_parked[s_parkedCount - 1] = t;
+    s_parked[s_parkedCount - 1].stamp = 0;
+    ParkFreeOldest();       // the one just moved to the end, stamp 0: the oldest now
+    return true;
+}
+
 void FreeBank(Bank& b)
 {
     StopBank(b);
+    ChipRelease(b);
+    if (b.sfx != SFXHND_INVALID) {
+        if (b.nameHash != 0 && s_parkedCount == PARK_MAX) ParkFreeOldest();
+        if (b.nameHash != 0 && s_parkedCount < PARK_MAX) {
+            Parked& k = s_parked[s_parkedCount++];
+            k.hash = b.nameHash;
+            k.stamp = ++s_parkStamp;
+            k.bank = b;
+        } else {
+            snd_sfx_unload(b.sfx);
+            s_chipBytes -= b.totalFrames * (uint32_t)(b.bytesPerSample * b.channels);
+        }
+        memset(&b, 0, sizeof(b));
+        b.fd = FILEHND_INVALID;
+        b.chn = -1;
+        return;
+    }
     if (b.pcm != NULL) {
         s_ramTotal -= b.pcmBytes;
         if (b.nameHash != 0 && s_parkedCount == PARK_MAX) ParkFreeOldest();
@@ -494,6 +623,7 @@ void FreeBank(Bank& b)
     free(b.next);
     memset(&b, 0, sizeof(b));
     b.fd = FILEHND_INVALID;
+    b.chn = -1;
 }
 
 // Find the fmt and data chunks of a PCM WAV. The file position is left anywhere.
@@ -536,6 +666,24 @@ bool ParseWav(file_t fd, Bank& b, uint32_t* dataBytes)
 // The sound thread's trace line, printed from the game's thread (main.cpp, once a pass).
 void audio_trace_flush(void)
 {
+#ifdef RE1_DC_TRACE
+    // About once a second: the chip channels in use (bank@channel:position), the position
+    // read back from the chip - it moves while the sound is really playing.
+    static uint32_t s_chipTraceMs = 0;
+    const uint32_t now = (uint32_t)timer_ms_gettime64();
+    if (now - s_chipTraceMs >= 1000) {
+        s_chipTraceMs = now;
+        char line[200];
+        char* p = line + sprintf(line, "[CHIP]");
+        int n = 0;
+        for (int c = 0; c < 64 && p < line + 170; c++) {
+            if (s_chipOwner[c] == 0) continue;
+            p += sprintf(p, " %d@%d:%u", s_chipOwner[c], c, (unsigned)snd_get_pos((unsigned)c));
+            n++;
+        }
+        if (n > 0) printf("%s\n", line);
+    }
+#endif
     if (!s_traceReady) return;
     printf("%s\n", s_traceLine);
     s_traceReady = false;
@@ -560,10 +708,31 @@ void DirectSound::compact(void) {}
 int DirectSound::GetStatus(int bank)
 {
     if (bank <= 0 || bank >= MAX_BANKS) return 0;
-    return s_banks[bank].status;
+    Bank& b = s_banks[bank];
+    if (b.sfx != SFXHND_INVALID && b.status == 1 && !b.loop &&
+        (int32_t)((uint32_t)timer_ms_gettime64() - b.endMs) >= 0) {
+        mutex_lock(&s_lock);
+        if (b.chn >= 0) for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) s_chipOwner[b.chn + k] = 0;
+        b.chn = -1;
+        b.status = 0;
+        b.playing = false;
+        mutex_unlock(&s_lock);
+    }
+    return b.status;
 }
 
-void DirectSound::Release(void) { s_suspended = 1; }
+void DirectSound::Release(void)
+{
+    s_suspended = 1;
+    mutex_lock(&s_lock);
+    for (int i = 1; i < MAX_BANKS; ++i) {
+        if (s_banks[i].sfx != SFXHND_INVALID && s_banks[i].chn >= 0) {
+            ChipRelease(s_banks[i]);
+            StopBank(s_banks[i]);
+        }
+    }
+    mutex_unlock(&s_lock);
+}
 void DirectSound::Reload(void)  { s_suspended = 0; }
 
 void DirectSound::DestroySound(int bank)
@@ -593,6 +762,7 @@ void DirectSound::StopSound(int bank)
         b.status = 0;
     } else {
         StopBank(b);
+        ChipRelease(b);
         if (b.active) { FadeReset(b); UpdateGain(b); }
     }
     mutex_unlock(&s_lock);
@@ -611,6 +781,27 @@ void DirectSound::PlaySound(int bank, unsigned int slot)
         b.loop = (slot != 0);
         b.playing = true;
         b.status = 1;
+        if (b.sfx != SFXHND_INVALID) {
+            ChipRelease(b);
+            const int c = s_suspended ? -1 : ChipAlloc(IsStereo(b));
+            if (c < 0) {
+                b.playing = false;          // no channel free (all 48 busy): not heard
+                b.status = 0;
+            } else {
+                for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) s_chipOwner[c + k] = (int8_t)bank;
+                b.chn = c;
+                sfx_play_data_t d = {};
+                d.chn = c;
+                d.idx = b.sfx;
+                d.vol = b.chipVol;
+                d.pan = b.chipPan;
+                d.loop = b.loop ? 1 : 0;
+                d.freq = b.sampleRate;
+                snd_sfx_play_ex(&d);
+                if (IsStereo(b) && g_dcSet.mono) ChipLevels(b);
+                b.endMs = (uint32_t)timer_ms_gettime64() + (uint32_t)((uint64_t)b.totalFrames * 1000 / (uint32_t)b.sampleRate) + 20;
+            }
+        }
     }
     mutex_unlock(&s_lock);
 }
@@ -663,7 +854,7 @@ void dc_audio_hold(int bank, int on)
     if (bank <= 0 || bank >= MAX_BANKS) return;
     mutex_lock(&s_lock);
     Bank& b = s_banks[bank];
-    if (b.active && b.playing) {
+    if (b.active && b.playing && b.sfx == SFXHND_INVALID) {
         if (on) {
             if (!b.held && !(b.fadeStep < 0)) {
                 if (s_suspended || b.fade <= 0 || (b.gainL | b.gainR) == 0) b.held = true;
@@ -737,6 +928,7 @@ int DirectSound::CreateSound(const char* wavName)
         nb.pan = 400;
         nb.bgm = false;
         nb.reap = false;
+        nb.chn = -1;
         FadeReset(nb);
         UpdateGain(nb);
         s_banks[slot] = nb;
@@ -761,6 +953,7 @@ int DirectSound::CreateSound(const char* wavName)
 
     memset(&nb, 0, sizeof(nb));
     nb.fd = FILEHND_INVALID;
+    nb.chn = -1;
     nb.nameHash = hash;
     {   // /voice/ holds the dialogue; the music files are sound/Bgm_xx.wav
         const char* base = strrchr(norm, '/');
@@ -781,6 +974,60 @@ int DirectSound::CreateSound(const char* wavName)
     nb.pan = 400;      // same default as the other backends
     FadeReset(nb);
     UpdateGain(nb);
+
+    // A short sound that is not music goes to the chip: read, made signed (8-bit WAVs
+    // are unsigned) and split into left and right halves (stereo), each padded to 32
+    // bytes, and copied into sound RAM. Nothing stays in main RAM.
+    if (nb.kind != 1 && nb.totalFrames > 0 && nb.totalFrames <= CHIP_FRAMES_MAX && s_chipPool != 0) {
+        const uint32_t chanBytes = nb.totalFrames * (uint32_t)nb.bytesPerSample;
+        const uint32_t padded = (chanBytes + 31) & ~31u;
+        BYTE* raw = (BYTE*)malloc(dataBytes);
+        BYTE* planar = (BYTE*)malloc(padded * (uint32_t)nb.channels);
+        if (raw != NULL && planar != NULL && fs_seek(fd, (off_t)nb.dataOffset, SEEK_SET) >= 0 &&
+            fs_read(fd, raw, dataBytes) == (ssize_t)dataBytes) {
+            memset(planar, 0, padded * (uint32_t)nb.channels);
+            for (int c = 0; c < nb.channels; c++) {
+                BYTE* out = planar + padded * (uint32_t)c;
+                for (uint32_t f = 0; f < nb.totalFrames; f++) {
+                    const BYTE* in = raw + (f * (uint32_t)nb.channels + (uint32_t)c) * (uint32_t)nb.bytesPerSample;
+                    if (nb.bytesPerSample == 1) out[f] = (BYTE)(in[0] ^ 0x80);
+                    else { out[f * 2] = in[0]; out[f * 2 + 1] = in[1]; }
+                }
+            }
+            for (;;) {
+                mutex_lock(&s_lock);
+                nb.sfx = snd_sfx_load_raw_buf((char*)planar, padded * (uint32_t)nb.channels, (uint32_t)nb.sampleRate,
+                                              (uint16_t)(nb.bytesPerSample * 8), (uint16_t)nb.channels);
+                const bool more = nb.sfx == SFXHND_INVALID && ParkFreeChip();
+                mutex_unlock(&s_lock);
+                if (!more) break;
+            }
+        }
+        free(raw);
+        free(planar);
+        if (nb.sfx != SFXHND_INVALID) {
+            fs_close(fd);
+            UpdateGain(nb);
+            mutex_lock(&s_lock);
+            int bank = 0;
+            for (int i = 1; i < MAX_BANKS; ++i) {
+                if (!s_banks[i].active) { bank = i; break; }
+            }
+            if (bank != 0) {
+                nb.active = true;
+                s_banks[bank] = nb;
+                s_chipBytes += dataBytes;
+            }
+            mutex_unlock(&s_lock);
+            if (bank == 0) { snd_sfx_unload(nb.sfx); return 0; }
+#ifdef RE1_DC_TRACE
+            printf("[AUDIO] bank %d %s: %lu KB on the sound chip (%lu KB there, %lu KB of sound RAM free)\n", bank, norm,
+                   (unsigned long)(dataBytes / 1024), (unsigned long)(s_chipBytes / 1024),
+                   (unsigned long)(snd_mem_available() / 1024));
+#endif
+            return bank;
+        }
+    }
 
     if (dataBytes <= RAM_BANK_MAX && s_ramTotal + dataBytes <= RAM_TOTAL_MAX) {
         mutex_lock(&s_lock);
@@ -845,7 +1092,7 @@ void InitializeSoundSystem(void)
     g_pDirectSound = mgr;
     g_SoundManager = (void*)mgr;
 
-    for (int i = 0; i < MAX_BANKS; ++i) s_banks[i].fd = FILEHND_INVALID;
+    for (int i = 0; i < MAX_BANKS; ++i) { s_banks[i].fd = FILEHND_INVALID; s_banks[i].chn = -1; }
 
     snd_stream_init();
     s_stream = snd_stream_alloc(StreamCallback, STREAM_BUFFER);
@@ -855,6 +1102,12 @@ void InitializeSoundSystem(void)
     }
     snd_stream_volume(s_stream, 255);
     snd_stream_start(s_stream, OUT_RATE, 1);
+    // channels for the chip banks, after the stream has taken its own
+    for (int i = 0; i < CHIP_CHANNELS; ++i) {
+        const int c = snd_sfx_chn_alloc();
+        if (c < 0 || c > 63) break;
+        s_chipPool |= (uint64_t)1 << c;
+    }
 
     kthread_attr_t attr = {};
     attr.prio = PRIO_DEFAULT - 1;   // ahead of the game thread
@@ -864,7 +1117,8 @@ void InitializeSoundSystem(void)
     disc.prio = PRIO_DEFAULT;
     disc.label = "sound disc";
     thd_create_ex(&disc, DiscThread, NULL);
-    printf("[AUDIO] stream open: %d Hz stereo\n", OUT_RATE);
+    printf("[AUDIO] stream open: %d Hz stereo; %d channels for sounds on the chip\n", OUT_RATE,
+           __builtin_popcountll(s_chipPool));
 }
 
 void CleanupSoundManagerResources(void) {}
