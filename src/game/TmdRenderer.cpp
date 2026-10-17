@@ -1163,6 +1163,7 @@ void render_entity(Entity* ent)
     update_entity_lighting((VECTOR*)(param_1 + 0x34));
 #ifdef RE1_DREAMCAST
     s_tmdGroupNow = ++s_tmdGroupNext;
+    { extern int dc_pace_entities; dc_pace_entities++; }   // frame pacing trace (MarniDX_PVR.cpp)
 #endif
 
     do {

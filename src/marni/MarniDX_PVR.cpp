@@ -868,10 +868,50 @@ static void DrawMeter(MarniDX* dx)
     if (line[0] != 0) dc_meter_text(line);
 }
 
+// Frame pacing (trace builds): the game draws every tick it runs, so an animation is only as
+// smooth as the frames are even. Once a second: frames shown, how many took longer than a 30 Hz
+// frame (a hitch you can see), the worst, and how many characters were drawn a frame on average.
+int dc_pace_entities = 0;
+extern volatile uint32_t dc_atmos_us;
+static void PaceTrace(void)
+{
+#ifdef RE1_DC_TRACE
+    static uint64_t last = 0, since = 0;
+    static uint32_t frames = 0, late = 0, hitch = 0, worst = 0, ents = 0, lateWork = 0, lateWait = 0, atmos = 0;
+    atmos += dc_atmos_us;
+    const uint64_t now = timer_us_gettime64();
+    if (last != 0) {
+        const uint32_t d = (uint32_t)(now - last);
+        frames++;
+        if (d > 34500) {
+            late++;
+            // the game's own work, or the wait for the graphics chip's last frame
+            const uint32_t work = dc_meter_loop_us > dc_meter_wait_us ? dc_meter_loop_us - dc_meter_wait_us : 0;
+            if (work > dc_meter_wait_us) lateWork++; else lateWait++;
+        }
+        if (d > 45000) hitch++;
+        if (d > worst) worst = d;
+    }
+    ents += (uint32_t)dc_pace_entities;
+    last = now;
+    if (since == 0) since = now;
+    if (now - since >= 1000000 && frames > 0) {
+        printf("[PACE] %lu frames, %lu late (%lu work, %lu chip), %lu over 45 ms, worst %lu.%lu ms, %lu.%lu characters, atmosphere %lu us\n",
+               (unsigned long)frames, (unsigned long)late, (unsigned long)lateWork, (unsigned long)lateWait,
+               (unsigned long)hitch, (unsigned long)(worst / 1000), (unsigned long)(worst / 100 % 10),
+               (unsigned long)(ents / frames), (unsigned long)(ents * 10 / frames % 10), (unsigned long)(atmos / frames));
+        since = now; frames = late = hitch = worst = ents = lateWork = lateWait = atmos = 0;
+    }
+#endif
+    dc_pace_entities = 0;
+    dc_atmos_us = 0;
+}
+
 void MarniDX::Present()
 {
     Impl* p = m_pImpl;
     if (p == nullptr || !p->ready) return;
+    PaceTrace();
 
     s_zoomOff = true;
     if (g_dcSet.meter) DrawMeter(this);

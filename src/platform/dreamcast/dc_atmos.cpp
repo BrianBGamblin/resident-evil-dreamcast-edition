@@ -809,7 +809,16 @@ void dc_atmos_muzzle(float sx, float sy, float k)
     if (k > s_flashK) s_flashK = k;
 }
 
+volatile uint32_t dc_atmos_us = 0;     // this frame's time in dc_atmos_draw (the PACE trace)
+static void AtmosDraw(void);
 void dc_atmos_draw(void)
+{
+    const uint64_t t0 = timer_us_gettime64();
+    AtmosDraw();
+    dc_atmos_us += (uint32_t)(timer_us_gettime64() - t0);
+}
+
+static void AtmosDraw(void)
 {
     const uint32_t now = (uint32_t)timer_ms_gettime64();
     const float dt = s_lastMs != 0 && now - s_lastMs < 200 ? (float)(now - s_lastMs) * 0.001f : 0.033f;
