@@ -961,6 +961,16 @@ void load_room_bg_image(void) // 0x004629c0
 
     display_image(8, g_TimImageBuffer__bitmap, width, height);
     title_setup_texture_pages(8, 1);
+#ifdef RE1_DREAMCAST
+    {
+        // ATMOSPHERE: the lamps and the light in this picture (after display_image, which
+        // says a picture that is not a room's is up)
+        extern void dc_atmos_capture(const uint16_t* ps1, int w, int h, int stage, int room, int camera);
+        int fileStage = room_file_stage();
+        if (fileStage >= STAGE_ARRANGE_FIRST) fileStage -= STAGE_ARRANGE_FIRST;
+        dc_atmos_capture((const uint16_t*)g_TimImageBuffer__bitmap, 320, 240, fileStage, g_roomId, g_roomCameraId);
+    }
+#endif
     dbg_printf("[bg] camera %d: unpack %lu ms, show %lu ms\n", (int)g_roomCameraId,
                (unsigned long)(tShow - tUnpack), (unsigned long)(plat_time_ms() - tShow));
     // empty_00470960(8): empty in the original - call dropped

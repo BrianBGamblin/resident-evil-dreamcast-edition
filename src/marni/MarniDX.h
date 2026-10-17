@@ -40,6 +40,8 @@ typedef enum MarniBlend : DWORD32 {
     MARNI_BLEND_ALPHA    = 0,   // src*srcA + dst*(1-srcA) — standard alpha blend
     MARNI_BLEND_ADD      = 1,   // src + dst (light/flash effects)
     MARNI_BLEND_DISABLE = 2,   // no blending — straight overwrite
+    MARNI_BLEND_ADD_ALPHA = 3, // Dreamcast only (ATMOSPHERE): src*srcA + dst, a soft glow
+    MARNI_BLEND_MULTIPLY  = 4, // Dreamcast only (ATMOSPHERE): dst*src, a tint over the picture
 } MarniBlend;
 
 // ============================================================================

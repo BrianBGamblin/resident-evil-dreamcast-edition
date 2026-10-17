@@ -48,8 +48,9 @@ static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 
 
 // DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
-// PlayerAnimations.cpp asks when a shot is fired (MUZZLE FLASH LIGHT).
-int dc_muzzle_light_enabled(void) { return g_dcSet.muzzle; }    // 2 = a test script's long flash
+// PlayerAnimations.cpp asks when a shot is fired (ATMOSPHERE lights the models near the gun).
+int dc_muzzle_long = 0;
+int dc_muzzle_light_enabled(void) { return g_dcSet.atmos == 0 ? 0 : dc_muzzle_long ? 2 : 1; }    // 2 = a test script's long flash
 
 DcSettings g_dcSet = kDefaults;
 int dc_fsaa = 0;
@@ -138,7 +139,7 @@ void Text(int x, int y, uint32_t color, const char* s)
 }
 
 // ---- the options -------------------------------------------------------------
-enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_REPORT, K_DEFAULTS };
+enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_ATMOS, K_REPORT, K_DEFAULTS };
 struct Option { const char* label; int8_t* value; int lo, hi, kind; };
 const Option kOptions[] = {
     { "PICTURE POSITION ACROSS", &g_dcSet.posX,   -16, 16,  K_VALUE },
@@ -162,7 +163,7 @@ const Option kOptions[] = {
     { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
     { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON },
     { "SPEED UP DOORS (A OR B)", &g_dcSet.doorSkip, 0, 1,   K_OFFON },
-    { "MUZZLE FLASH LIGHT",      &g_dcSet.muzzle,  0,  1,   K_OFFON },
+    { "ATMOSPHERE",              &g_dcSet.atmos,   0,  2,   K_ATMOS },
     { "SMOOTH EDGES (NEXT START)", &g_dcSet.edgeAA, 0, 1,  K_OFFON },
     { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
     { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
@@ -180,6 +181,7 @@ void ValueText(const Option& o, char* out, size_t size)
     case K_TVMODE:   snprintf(out, size, "%s", vid_check_cable() == CT_VGA ? "VGA 480P" : (*o.value ? "240P" : "480I")); break;
     case K_LEVEL:    snprintf(out, size, "%d", (int)*o.value * 10); break;   // percent of the game's own level
     case K_SMOOTH:   snprintf(out, size, "%s", *o.value == 0 ? "OFF" : (*o.value == 1 ? "BACKDROPS" : "ALL")); break;
+    case K_ATMOS:    snprintf(out, size, "%s", *o.value == 0 ? "OFF" : (*o.value == 1 ? "LIGHT" : "FULL")); break;
     case K_REPORT:   snprintf(out, size, "PRESS A"); break;
     default:         snprintf(out, size, "PRESS A"); break;
     }
@@ -370,7 +372,8 @@ void dcopt_load(void)
         s.volMusic >= 0 && s.volMusic <= 15 && s.volSfx >= 0 && s.volSfx <= 15 && s.volVoice >= 0 && s.volVoice <= 15 &&
         s.width >= 80 && s.width <= 100 && s.height >= 80 && s.height <= 100 &&
         s.posX >= -16 && s.posX <= 16 && s.posY >= -16 && s.posY <= 16 &&
-        s.brothers >= 0 && s.brothers <= 1 && s.analogRun >= 0 && s.analogRun <= 1 && s.subtitles >= 0 && s.subtitles <= 1) {
+        s.brothers >= 0 && s.brothers <= 1 && s.analogRun >= 0 && s.analogRun <= 1 && s.subtitles >= 0 && s.subtitles <= 1 &&
+        s.atmos >= 0 && s.atmos <= 2) {
         g_dcSet = s;
         s_saved = s;
         printf("[DCOPT] settings loaded from the memory card\n");

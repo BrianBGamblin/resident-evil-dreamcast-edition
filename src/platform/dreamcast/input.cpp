@@ -37,7 +37,7 @@ static int s_scriptCount = -1;   // -1 = not loaded yet
 // "SAVE" in the script is not a button: it writes the game to save slot 1 through
 // the debug quick save (the same file image the typewriter writes), to test saving.
 // "DCOPT" opens Dreamcast Options, as L + R + START does on the pad.
-// "<seconds> SUBS <0|1>" turns SUBTITLES off or on.
+// "<seconds> SUBS <0|1>" turns SUBTITLES off or on; "<seconds> ATMOS <0|1|2>" sets ATMOSPHERE.
 #define SCRIPT_DCOPT 0x40000000u
 #define SCRIPT_SAVE 0x80000000u
 // "<seconds> ROOM <stage> <room>" jumps to a room (stage 0-based, room in hex
@@ -49,7 +49,7 @@ static int s_roomCount = 0;
 void DebugQuick_SaveSlot(int slot);
 // "<seconds> HEALTH <n>" sets the player's health (999 = poison him instead), to
 // test what follows from his condition, like the memory card's heartbeat.
-static struct { DWORD atMs; int value; bool done; } s_healths[8];
+static struct { DWORD atMs; int value; bool done; } s_healths[48];
 static int s_healthCount = 0;
 static volatile uint32_t s_crashSink = 0;
 int dc_script_mortal = 0;
@@ -101,11 +101,11 @@ static DWORD ScriptMask(void)
                 {
                     float at = 0.0f; int value = 0;
                     if (sscanf(line, "%f SUBS %d", &at, &value) == 2) {         // SUBTITLES on (1) or off (0)
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 300000 + value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 300000 + value, false };
                         continue;
                     }
                     if (sscanf(line, "%f CRASH %d", &at, &value) == 2) {        // test the crash report: 1 a bad read, 2 a hang
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 3000 + value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 3000 + value, false };
                         continue;
                     }
                     float hold = 0.0f;
@@ -114,27 +114,32 @@ static DWORD ScriptMask(void)
                         continue;
                     }
                     if (sscanf(line, "%f INSPECT %d", &at, &value) == 2) {      // model close-up turntable (dc/Cameo.cpp)
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 200000 + value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 200000 + value, false };
                         continue;
                     }
                     if (sscanf(line, "%f CAMEO %d", &at, &value) == 2) {        // cameo progress bits; +256 = Brian's note in a pocket
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 5000 + value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 5000 + value, false };
                         continue;
                     }
                     if (sscanf(line, "%f FMV %d", &at, &value) == 2) {          // play a movie in the middle of the game
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 4000 + value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 4000 + value, false };
                         continue;
                     }
                     if (sscanf(line, "%f VMEAT %d", &at, &value) == 2) {        // take KB of video memory away (test the shortage paths)
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 100000 + value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 100000 + value, false };
                         continue;
                     }
                     if (sscanf(line, "%f METER %d", &at, &value) == 2) {        // PERFORMANCE METER, from the start
                         g_dcSet.meter = (int8_t)(value != 0);
                         continue;
                     }
-                    if (sscanf(line, "%f MUZZLE %d", &at, &value) == 2) {       // MUZZLE FLASH LIGHT, from the start
-                        g_dcSet.muzzle = (int8_t)value;        // 2: a second-long flash, to photograph
+                    if (sscanf(line, "%f MUZZLE %d", &at, &value) == 2) {       // the shot's flash, from the start
+                        if (g_dcSet.atmos == 0) g_dcSet.atmos = 1;
+                        dc_muzzle_long = value > 1;            // 2: a second-long flash, to photograph
+                        continue;
+                    }
+                    if (sscanf(line, "%f ATMOS %d", &at, &value) == 2) {        // ATMOSPHERE 0/1/2 at a time (A/B in one run)
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 400000 + value, false };
                         continue;
                     }
                     if (sscanf(line, "%f LOADDOORS %d", &at, &value) == 2) {    // the options switch, for A/B timing
@@ -142,11 +147,11 @@ static DWORD ScriptMask(void)
                         continue;
                     }
                     if (sscanf(line, "%f TYPEWRITE%c", &at, name) == 2) {
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 2000, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 2000, false };
                         continue;
                     }
                     if (sscanf(line, "%f SMOOTH %d", &at, &value) == 2) {       // PICTURE SMOOTHING, for comparisons
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1000 + value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1000 + value, false };
                         continue;
                     }
                     if (sscanf(line, "%f SLOWMOVIE %d", &at, &value) == 2) {    // from the start, whatever the time
@@ -162,7 +167,7 @@ static DWORD ScriptMask(void)
                         continue;
                     }
                     if (sscanf(line, "%f HEALTH %d", &at, &value) == 2) {
-                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), value, false };
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), value, false };
                         continue;
                     }
                 }
@@ -209,6 +214,11 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 400000) {
+                g_dcSet.atmos = (int8_t)(s_healths[i].value - 400000);
+                printf("[SCRIPT] atmosphere %d\n", (int)g_dcSet.atmos);
+                continue;
+            }
             if (s_healths[i].value >= 300000) {
                 g_dcSet.subtitles = (int8_t)(s_healths[i].value - 300000);
                 printf("[SCRIPT] subtitles %d\n", (int)g_dcSet.subtitles);

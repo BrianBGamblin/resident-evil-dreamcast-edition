@@ -373,13 +373,19 @@ static void TmdComputeLight(const TmdLightState* ls, const float* n, const float
 #define TMD_FLASH_FRAMES 3
 #define TMD_FLASH_REACH  6000.0f
 static int   s_flashFrames = 0, s_flashTotal = TMD_FLASH_FRAMES;
-static float s_flashX = 0.0f, s_flashZ = 0.0f;
+static float s_flashX = 0.0f, s_flashY = 0.0f, s_flashZ = 0.0f;
+#ifdef RE1_DREAMCAST
+// ATMOSPHERE (platform/dreamcast/dc_atmos.cpp): a model's light by where it stands in the
+// picture; the shot's flash on the picture itself.
+void dc_atmos_object(float sx, float sy, float vz, float mul[3]);
+void dc_atmos_muzzle(float sx, float sy, float k);
+#endif
 
 // frames: 0 for the normal three; a test script asks for a long one to photograph.
 void TmdMuzzleFlash(int viewX, int viewY, int viewZ, int frames)
 {
-    (void)viewY;
     s_flashX = (float)viewX;
+    s_flashY = (float)viewY;
     s_flashZ = (float)viewZ;
     s_flashTotal = frames > 0 ? frames : TMD_FLASH_FRAMES;
     s_flashFrames = s_flashTotal;
@@ -487,6 +493,13 @@ void FlushTmdObjects(void)
         }
         bool uniformBlend = (g_stageId % 5 == STAGE_MANSION_2F &&
                              g_roomId == ROOM_FRONT_LESSON_ROOM);
+#ifdef RE1_DREAMCAST
+        if (s_flashFrames > 0 && s_flashZ > nearZ) {
+            const float iz = fg / s_flashZ;
+            dc_atmos_muzzle(cx + s_flashX * iz * scaleX, cy - s_flashY * iz * scaleY,
+                            (float)s_flashFrames / (float)s_flashTotal);
+        }
+#endif
 
         // Triangles are collected across every queued object and submitted only
         // after a per-triangle depth sort. The original inserts each TMD object
@@ -683,6 +696,18 @@ void FlushTmdObjects(void)
                     litCol[litCount][0] = c[0]; litCol[litCount][1] = c[1]; litCol[litCount][2] = c[2];
                     litCount++;
                 }
+#ifdef RE1_DREAMCAST
+                // ATMOSPHERE: lit as the picture is lit where it stands, a little dimmer far off
+                if (M[14] > nearZ) {
+                    const float iz = fg / M[14];
+                    float mul[3];
+                    dc_atmos_object(cx + M[12] * iz * scaleX, cy - M[13] * iz * scaleY, M[14], mul);
+                    ambR *= mul[0]; ambG *= mul[1]; ambB *= mul[2];
+                    for (int li = 0; li < litCount; li++) {
+                        litCol[li][0] *= mul[0]; litCol[li][1] *= mul[1]; litCol[li][2] *= mul[2];
+                    }
+                }
+#endif
                 if (s_flashFrames > 0) {
                     const float dx = M[12] - s_flashX, dz = M[14] - s_flashZ;
                     const float d = sqrtf(dx * dx + dz * dz);

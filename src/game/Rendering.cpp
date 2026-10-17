@@ -37,6 +37,13 @@ extern void rearrange_item_slots(void);
 // below the menu window fills and room background (2100 / 0xFFF).
 #define PENDING_SCENE_DEPTH 0x400u
 
+#ifdef RE1_DREAMCAST
+// ATMOSPHERE (platform/dreamcast/dc_atmos.cpp)
+void dc_atmos_picture(void);
+void dc_atmos_bg_drawn(void);
+void dc_atmos_draw(void);
+#endif
+
 struct PendingSprite {
     float x, y, w, h;
     float u0, v0, u1, v1;
@@ -430,6 +437,9 @@ void FrameRateGovernor(void)
             // parts (820-964) and everything nearer still draw on top.
             for (int i = 0; i < g_pendingSpriteCount; i++) {
                 if (g_pendingSprites[i].valid && g_pendingSprites[i].depth >= PENDING_SCENE_DEPTH) {
+#ifdef RE1_DREAMCAST
+                    if (g_pendingSprites[i].depth == 0xFFF && g_pendingSprites[i].tex == g_displayImageSRV) dc_atmos_bg_drawn();
+#endif
                     MarniDrawSceneSprite(
                         g_pendingSprites[i].x, g_pendingSprites[i].y,
                         g_pendingSprites[i].w, g_pendingSprites[i].h,
@@ -450,6 +460,9 @@ void FrameRateGovernor(void)
 
             // Render queued 3D TMD objects (entities, options-menu character)
             FlushTmdObjects();
+#ifdef RE1_DREAMCAST
+            dc_atmos_draw();    // ATMOSPHERE: over the room and its people, under the text and fades
+#endif
 
             // Render command buffer sprites (game objects, title text, etc.).
             // The >= 0x10000 half already drew before the TMD pass.
@@ -1024,6 +1037,7 @@ void display_image(int slot, void* buffer, int width, int height)
     {
         const DWORD tMake = plat_time_ms();
         MarniCreateTexture(width, height, 16, src, &g_displayImageSRV);
+        dc_atmos_picture();     // a room's picture says so itself (Room.cpp), after this
         dbg_printf("[bg] display_image %dx%d: texture %lu ms\n", width, height,
                    (unsigned long)(plat_time_ms() - tMake));
         (void)pixelCount;

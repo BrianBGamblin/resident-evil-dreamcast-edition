@@ -268,6 +268,12 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
         if (blend == MARNI_BLEND_ADD) {
             cxt.blend.src = PVR_BLEND_ONE;
             cxt.blend.dst = PVR_BLEND_ONE;
+        } else if (blend == MARNI_BLEND_ADD_ALPHA) {
+            cxt.blend.src = PVR_BLEND_SRCALPHA;
+            cxt.blend.dst = PVR_BLEND_ONE;
+        } else if (blend == MARNI_BLEND_MULTIPLY) {
+            cxt.blend.src = PVR_BLEND_DESTCOLOR;
+            cxt.blend.dst = PVR_BLEND_ZERO;
         } else {
             cxt.blend.src = PVR_BLEND_SRCALPHA;
             cxt.blend.dst = PVR_BLEND_INVSRCALPHA;

@@ -26,7 +26,9 @@ struct DcSettings {
     int8_t doorSkip;    // SPEED UP DOORS: 1 = A or B ends a door animation early (the PC game's own skip); off by default
     int8_t edgeAA;      // SMOOTH EDGES: 1 = the PVR draws 1280 wide and blends down to 640; read once at start-up
     int8_t rumble;      // VIBRATION: 1 = the vibration pack kicks with a shot and a hit (rumble.cpp)
-    int8_t muzzle;      // MUZZLE FLASH LIGHT: 1 = a shot lights the models near the gun (TmdRenderer.cpp)
+    int8_t atmos;       // ATMOSPHERE: 0 off, 1 LIGHT (lamp glow and flicker, the shot's flash, characters lit
+                        // by the picture), 2 FULL (and dust, mist, a tint and darker edges); dc_atmos.cpp.
+                        // Was MUZZLE FLASH LIGHT (0/1): a card that had it on starts at LIGHT
     int8_t volMusic;    // MUSIC VOLUME, 0..15 tenths of the game's own level (10 = as the game sets it)
     int8_t volSfx;      // SOUND EFFECTS VOLUME, the same scale
     int8_t volVoice;    // DIALOGUE VOLUME, the same scale
@@ -66,6 +68,14 @@ void dc_subs_draw_raw(void);   // inside the movie player's own scene (video.cpp
 void dc_subs_stop(void);
 void dc_subs_draw(void);
 void dc_meter_text(const char* line);
+// ATMOSPHERE (dc_atmos.cpp)
+void dc_atmos_capture(const uint16_t* ps1, int w, int h, int stage, int room, int camera);  // a room picture shown
+void dc_atmos_picture(void);           // display_image: some other picture is shown
+void dc_atmos_bg_drawn(void);          // the room picture went down this frame (Rendering.cpp)
+void dc_atmos_object(float sx, float sy, float vz, float mul[3]);   // a model's light, by where it is
+void dc_atmos_muzzle(float sx, float sy, float k);                  // a shot's flash on the picture
+void dc_atmos_draw(void);              // after the models, before the game's text and fades
+extern int dc_muzzle_long;             // a test script's second-long flash, to photograph
 
 // Camera zoom for the cameo scenes (MarniDX_PVR.cpp): the picture magnified `zoom`
 // times about (fx, fy) of the 640x480 picture; zoom 1 turns it off.
