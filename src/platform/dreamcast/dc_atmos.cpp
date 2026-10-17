@@ -259,7 +259,9 @@ void FindSpots(int maxSpots, float maxY, bool smallOnly, bool fires)
         // in the 640x480 picture
         c.s.x = (float)(x0 + x1 + 1) * 4.0f;
         c.s.y = (float)(y0 + y1 + 1) * 4.0f;
-        c.s.r = 2.0f * (14.0f + 6.0f * sqrtf((float)n));
+        // the halo stays close to the lamp: a big lamp's glow spread over half a wall washed the lit
+        // side of Capcom's own hard shadows brighter and made their edges starker (the cave door)
+        c.s.r = fminf(2.0f * (14.0f + 6.0f * sqrtf((float)n)), 80.0f);
         c.s.fire = fire;
         if (fire) {
             c.s.col[0] = 1.0f; c.s.col[1] = 0.62f; c.s.col[2] = 0.30f;
