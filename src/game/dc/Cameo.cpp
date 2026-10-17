@@ -85,6 +85,21 @@ static int s_musicBank;
 static int s_musicVol;
 static int s_musicTarget;
 
+// Kyle's scene crosses from the save room's own music into BGM_56 instead: the room's
+// banks sink and the new track rises on the clock, on matched curves (equal power), so
+// the two overlap and neither leaves a hole. Brian 10/16: "blend the save theme into
+// the brian music theme a bit better" (the room's music used to cut off in 0.4 s).
+static unsigned int s_musicRiseStart, s_musicRiseMs;
+static bool s_roomFading;
+static unsigned int s_roomFadeStart, s_roomFadeMs;
+
+static int level_of_gain(int full, float g)
+{
+    if (g <= 0.0001f) return -4000;
+    const int v = full + (int)(2000.0f * log10f(g));
+    return v < -4000 ? -4000 : v;
+}
+
 static void music_start(void)
 {
     if (s_musicBank != 0) return;
@@ -105,6 +120,8 @@ static void music_start(void)
 
 static void music_stop(void)
 {
+    s_roomFading = false;
+    s_musicRiseMs = 0;
     if (s_musicBank == 0) return;
     destroySndBank(s_musicBank);         // the Dreamcast backend fades a music bank out first
     s_musicBank = 0;
@@ -112,6 +129,25 @@ static void music_stop(void)
 
 static void music_update(void)
 {
+    const unsigned int now = plat_time_ms();
+    if (s_roomFading) {
+        const float t = s_roomFadeMs == 0 ? 1.0f : (float)(now - s_roomFadeStart) / (float)s_roomFadeMs;
+        const int v = t >= 1.0f ? -10000 : level_of_gain(g_bgmDefaultVolume, cosf(t * 1.5707963f));
+        for (int i = 0; i < 3; i++) {
+            if (g_SndBank[i].handle != 0) set_volume(g_SndBank[i].handle, v);
+        }
+    }
+    if (s_musicBank != 0 && s_musicRiseMs != 0) {
+        const float t = (float)(now - s_musicRiseStart) / (float)s_musicRiseMs;
+        if (t >= 1.0f) {
+            s_musicVol = s_musicTarget;
+            s_musicRiseMs = 0;
+        } else {
+            s_musicVol = level_of_gain(s_musicTarget, sinf(t * 1.5707963f));
+        }
+        set_volume(s_musicBank, s_musicVol);
+        return;
+    }
     if (s_musicBank == 0 || s_musicVol == s_musicTarget) return;
     if (s_musicVol < s_musicTarget) {
         s_musicVol = (s_musicVol + MUSIC_STEP > s_musicTarget) ? s_musicTarget : s_musicVol + MUSIC_STEP;
@@ -479,7 +515,7 @@ enum {
 enum {
     KC_VOICE, KC_GEST, KC_GEST_LOOP, KC_WALK, KC_FACE, KC_TURN, KC_SIT_SLIDE, KC_RISE_SLIDE, KC_PROP,
     KC_CAM, KC_ZOOM, KC_FOCUS, KC_PWALK, KC_PFACE, KC_PARM, KC_PNOD,
-    KC_TAKE_NOTE, KC_GIVE_HERB, KC_MUSIC, KC_MUSIC_AFTER,
+    KC_TAKE_NOTE, KC_GIVE_HERB, KC_ROOM_FADE, KC_MUSIC, KC_MUSIC_AFTER,
     KC_WAIT_PLAYER, KC_WAIT_KYLE, KC_NEXT, KC_END,
 };
 enum { SEC_ENTER, SEC_A, SEC_SHOO, SEC_RETURN, SEC_B, SEC_EXIT, SEC_COUNT };
@@ -559,7 +595,8 @@ static const KCue s_kB[] = {
     {  3200, KC_CAM, 1, 200 }, { 3200, KC_FOCUS, FOCUS_KYLE, 0 },
     {  3300, KC_GEST, KA_READ, 0 },
     {  6200, KC_GEST, KA_FROM_BROTHER, 0 },
-    {  6300, KC_MUSIC, 0, 0 },
+    {  4000, KC_ROOM_FADE, 6000, 0 },     // the save room's music sinks from "this handwriting"...
+    {  5000, KC_MUSIC, 4000, 0 },         // ...as "Long Lost Friend" rises under it
     {  7900, KC_GEST, KA_PLEAD, 0 },
     { 10400, KC_CAM, 0, 240 }, { 10400, KC_FOCUS, FOCUS_PLAYER, 0 },
     { 10900, KC_PNOD, 0, 0 },
@@ -1079,12 +1116,15 @@ static void kyle_update(void)
         case KC_GIVE_HERB:
             dbg_printf("[cameo] the green herb: %s\n", give_item(ITEM_GREEN_HERB, 1) ? "given" : "no room anywhere");
             break;
+        case KC_ROOM_FADE:
+            s_roomFading = true;
+            s_roomFadeStart = now;
+            s_roomFadeMs = (unsigned int)c.a;
+            break;
         case KC_MUSIC:
-            // the save room's own music gives way (the mixer fades a muted music bank)
-            for (int i = 0; i < 3; i++) {
-                if (g_SndBank[i].handle != 0) set_volume(g_SndBank[i].handle, -10000);
-            }
             music_start();
+            s_musicRiseStart = now;
+            s_musicRiseMs = (unsigned int)c.a;
             break;
         case KC_MUSIC_AFTER: s_musicTarget = MUSIC_AFTER; break;
         case KC_NEXT:     kyle_section(c.a); return;
