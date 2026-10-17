@@ -46,10 +46,12 @@ def load_fixes():
     return fixes
 
 
+# Whisper's stock phrases for sound that is not speech (YouTube outros, captions)
+INVENTED = re.compile(r'(thanks?|thank you) (you )?for watching|see you in the next video|subscribe|available noises', re.I)
 KEEP_CAPS = {'I', 'OK', 'S.T.A.R.S.', 'T-002', 'B.O.W.', 'R&D'}
 NAMES = {'chris', 'jill', 'barry', 'wesker', 'rebecca', 'richard', 'brad', 'enrico', 'forest',
          'kenneth', 'joseph', 'umbrella', 'raccoon', 'tyrant', 'brian', 'kyle', 'lisa', 'redfield',
-         'valentine', 'burton', 'chambers', 'marini', 'vickers', 'aiken', 'speyer', 'frost'}
+         'valentine', 'burton', 'chambers', 'marini', 'vickers', 'aiken', 'speyer', 'frost', 'god'}
 
 
 def tidy(t):
@@ -105,10 +107,14 @@ def main():
     for draft in ('draft.jsonl', 'movies_draft.jsonl'):
         path = os.path.join(SUBS, draft)
         if os.path.exists(path):
-            lines += open(path, encoding='utf-8').readlines()
-    for line in lines:
+            lines += [(draft, l) for l in open(path, encoding='utf-8')]
+    for draft, line in lines:
         rec = json.loads(line)
         name, dur = rec['name'], rec['dur']
+        # The movies are mostly music, which Whisper fills with invented words ("Thanks for
+        # watching!"): a movie's lines are kept only when fixes.txt gives them.
+        if draft == 'movies_draft.jsonl' and name not in fixes:
+            continue
         if name in fixes:
             if fixes[name] is None:
                 continue
@@ -118,8 +124,18 @@ def main():
             else:
                 cues = fixes[name]
         else:
-            cues = [(s['s'], s['e'], s['t']) for s in rec['segs']
-                    if s['t'] and not CRY.match(s['t']) and s['ns'] < 0.6]
+            cues = []
+            for seg in rec['segs']:
+                t = seg['t']
+                if not t or CRY.match(t) or seg['ns'] >= 0.6 or INVENTED.search(t):
+                    continue
+                if (seg['lp'] < -0.8 or seg['ns'] > 0.5) and len(t) < 8:
+                    continue        # a doubtful scrap ("You" at the end of a clip)
+                if cues and t[:1].islower():
+                    s0, e0, t0 = cues[-1]          # the rest of a sentence Whisper broke
+                    cues[-1] = (s0, seg['e'], t0 + ' ' + t)
+                else:
+                    cues.append((seg['s'], seg['e'], t))
         cues = sorted(c for s, e, t in cues for c in split_long(s, e, tidy(t)))
         for i, (s, e, t) in enumerate(cues):
             nxt = cues[i + 1][0] if i + 1 < len(cues) else dur + 1.0

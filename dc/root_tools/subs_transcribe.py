@@ -41,7 +41,7 @@ def main():
                  'ns': round(s.no_speech_prob, 3), 'lp': round(s.avg_logprob, 3)} for s in segs]}
             f.write(json.dumps(rec, ensure_ascii=False) + '\n')
             f.flush()
-            print(f'{i + 1}/{len(files)} {name} {dur:.1f}s: ' + ' | '.join(s['t'] for s in rec['segs']), flush=True)
+            print((f'{i + 1}/{len(files)} {name} {dur:.1f}s: ' + ' | '.join(s['t'] for s in rec['segs'])).encode('ascii', 'replace').decode(), flush=True)
 
 
 if __name__ == '__main__':
