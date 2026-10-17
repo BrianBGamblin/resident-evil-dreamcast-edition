@@ -51,7 +51,7 @@ static const CameoSpot s_spots[] = {
     // Brian: the tool shed between the mansion and the courtyard, until he has met the player.
     { CAMEO_SHED_STAGE, CAMEO_SHED_ROOM, "enemy/brian_sc.emd", 2700, 0, 4200, 0x800, CAMEO_BRIAN_MET },
     // Kyle: the guardhouse save room, sitting on the bed, until he has his brother's note.
-    { CAMEO_GUARD_STAGE, CAMEO_GUARD_ROOM, "enemy/kyle_sc.emd", 7600, 0, 3000, 0xC00, CAMEO_KYLE_MET },
+    { CAMEO_GUARD_STAGE, CAMEO_GUARD_ROOM, "enemy/kyle_sc.emd", 7600, 0, 3200, 0xC00, CAMEO_KYLE_MET },
 };
 
 #define CAMEO_SLOTS 16
@@ -467,7 +467,8 @@ enum {
 #define KYLE_HERB_JOINT 16       // ...and the green herb
 
 #define KYLE_SEAT_X   7600
-#define KYLE_SEAT_Z   3000
+#define KYLE_SEAT_Z   3200       // hips on the edge of the mattress (the bed box ends at z 3564)
+#define KYLE_RISE_Z   3850       // where he stands up to: clear of the bed
 #define KYLE_SEAT_ANGLE 0xC00
 #define KYLE_MARK_X   7020       // where he stands to talk to her (cameo/tools/blocking.py)
 #define KYLE_MARK_Z   5570
@@ -476,7 +477,7 @@ enum {
 #define KYLE_DONE_FLAG 0x3F      // g_SysFlags bit his walks raise on arrival (as Brian's)
 
 enum {
-    KC_VOICE, KC_GEST, KC_GEST_LOOP, KC_WALK, KC_FACE, KC_TURN, KC_SIT_SLIDE, KC_PROP,
+    KC_VOICE, KC_GEST, KC_GEST_LOOP, KC_WALK, KC_FACE, KC_TURN, KC_SIT_SLIDE, KC_RISE_SLIDE, KC_PROP,
     KC_CAM, KC_ZOOM, KC_FOCUS, KC_PWALK, KC_PFACE, KC_PARM, KC_PNOD,
     KC_TAKE_NOTE, KC_GIVE_HERB, KC_MUSIC, KC_MUSIC_AFTER,
     KC_WAIT_PLAYER, KC_WAIT_KYLE, KC_NEXT, KC_END,
@@ -504,7 +505,7 @@ static const KCue s_kEnter[] = {
 // your own hiding spot."  5.71 "This room isn't big enough for the both of us."  7.5 end
 static const KCue s_kA[] = {
     {  300, KC_VOICE, 1, 0 },
-    {  350, KC_GEST, KA_STAND_UP, 0 },
+    {  350, KC_GEST, KA_STAND_UP, 0 }, { 350, KC_RISE_SLIDE, 500, 0 },
     {  750, KC_FACE, 1, 0 },
     { 1100, KC_CAM, 1, 100 }, { 1100, KC_FOCUS, FOCUS_BOTH, 0 },
     { 1400, KC_GEST, KA_BACK_OFF, 0 },
@@ -520,7 +521,7 @@ static const KCue s_kA[] = {
 static const KCue s_kShoo[] = {
     {    0, KC_ZOOM, 100, 700 },
     {  500, KC_FACE, 0, 0 },
-    {  500, KC_WALK, KYLE_SEAT_X, KYLE_SEAT_Z + 800 },
+    {  500, KC_WALK, KYLE_SEAT_X, KYLE_RISE_Z },
     {  500, KC_WAIT_KYLE, 0, 0 },
     {  550, KC_TURN, KYLE_SEAT_ANGLE, 0 },
     { 1100, KC_GEST, KA_SIT_DOWN, 0 }, { 1100, KC_SIT_SLIDE, 900, 0 },
@@ -530,7 +531,7 @@ static const KCue s_kShoo[] = {
 
 // She is back with the note: he gets up and comes over without a word.
 static const KCue s_kReturn[] = {
-    {    0, KC_GEST, KA_STAND_SLOW, 0 },
+    {    0, KC_GEST, KA_STAND_SLOW, 0 }, { 0, KC_RISE_SLIDE, 1100, 0 },
     {  700, KC_FACE, 1, 0 },
     { 1200, KC_WALK, KYLE_MARK_X, KYLE_MARK_Z },
     { 1200, KC_WAIT_KYLE, 0, 0 },
@@ -614,7 +615,7 @@ static int s_kPending;           // a gesture held back until his walk arrives, 
 static bool s_kPendingLoop;
 static bool s_kProp[2];          // note, herb shown
 static unsigned int s_kSlideStart, s_kSlideMs;
-static int s_kSlideX0, s_kSlideZ0;
+static int s_kSlideX0, s_kSlideZ0, s_kSlideX1, s_kSlideZ1;
 
 // the player
 static bool s_pWalking, s_pFacing;
@@ -829,7 +830,7 @@ static void camera_update(Entity* k)
     }
 
     const PlayerEntity* p = &g_playerEntity;
-    const float kyleHead = s_kSeated ? -1900.0f : -2500.0f;
+    const float kyleHead = s_kSeated ? -1800.0f : -2250.0f;     // his head, at 0.9 of Barry's size
     float kx, ky, px, py, tx, ty;
     const bool okK = cam_project((float)k->scaMatrixData.localMatrix.t[0], kyleHead,
                                  (float)k->scaMatrixData.localMatrix.t[2], &kx, &ky);
@@ -999,8 +1000,8 @@ static void kyle_update(void)
         const unsigned int ms = plat_time_ms() - s_kSlideStart;
         float t = ms >= s_kSlideMs ? 1.0f : (float)ms / (float)s_kSlideMs;
         t = t * t * (3.0f - 2.0f * t);
-        const int x = s_kSlideX0 + (int)((KYLE_SEAT_X - s_kSlideX0) * t);
-        const int z = s_kSlideZ0 + (int)((KYLE_SEAT_Z - s_kSlideZ0) * t);
+        const int x = s_kSlideX0 + (int)((s_kSlideX1 - s_kSlideX0) * t);
+        const int z = s_kSlideZ0 + (int)((s_kSlideZ1 - s_kSlideZ0) * t);
         k->scaMatrixData.localMatrix.t[0] = x;
         k->scaMatrixData.localMatrix.t[2] = z;
         k->position.x = x;
@@ -1041,8 +1042,12 @@ static void kyle_update(void)
         case KC_FACE:     s_kFacing = c.a != 0; s_kTurnTo = -1; break;
         case KC_TURN:     s_kTurnTo = c.a; s_kFacing = false; break;
         case KC_SIT_SLIDE:
+        case KC_RISE_SLIDE:
+            // onto the bed as he sits, off it as he stands (he is inside its collision box when seated)
             s_kSlideX0 = k->scaMatrixData.localMatrix.t[0];
             s_kSlideZ0 = k->scaMatrixData.localMatrix.t[2];
+            s_kSlideX1 = KYLE_SEAT_X;
+            s_kSlideZ1 = c.what == KC_SIT_SLIDE ? KYLE_SEAT_Z : KYLE_RISE_Z;
             s_kSlideStart = now;
             s_kSlideMs = (unsigned int)c.a;
             break;
