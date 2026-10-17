@@ -57,6 +57,10 @@ void dc_notice(const char* line1, const char* line2);
 void dc_notice_draw(void);
 void dc_meter_text(const char* line);
 
+// Camera zoom for the cameo scenes (MarniDX_PVR.cpp): the picture magnified `zoom`
+// times about (fx, fy) of the 640x480 picture; zoom 1 turns it off.
+void dc_view_zoom(float zoom, float fx, float fy);
+
 // Picture position and size: map a point of the 640x480 picture to the screen.
 static inline void dc_picture_xform(float* x, float* y)
 {

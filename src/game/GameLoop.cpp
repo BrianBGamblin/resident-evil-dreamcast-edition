@@ -313,6 +313,7 @@ LAB_00480e89:
                 update_player_anim();
                 g_main_state_flags2 &= ~MSF2_EFFECT_ZONE;
                 update_player_position(&g_playerEntity, 1);
+                cameo_after_player();   // port-added (dc/Cameo.cpp): the player's arm and head in a cameo scene
 
                 // 0x00480ecf-0x00480f70: Screen effects, room objects, entity
                 // and player rendering, 2D effects and room sprites.

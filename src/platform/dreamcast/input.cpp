@@ -99,6 +99,10 @@ static DWORD ScriptMask(void)
                         if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 3000 + value, false };
                         continue;
                     }
+                    if (sscanf(line, "%f CAMEO %d", &at, &value) == 2) {        // cameo progress bits; +256 = Brian's note in a pocket
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 5000 + value, false };
+                        continue;
+                    }
                     if (sscanf(line, "%f FMV %d", &at, &value) == 2) {          // play a movie in the middle of the game
                         if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 4000 + value, false };
                         continue;
@@ -192,6 +196,11 @@ static DWORD ScriptMask(void)
                 int left = s_healths[i].value - 100000, got = 0;
                 for (; left >= 64; left -= 64) if (pvr_mem_malloc(64 * 1024) != NULL) got += 64;
                 printf("[SCRIPT] %d KB of video memory taken away, %lu KB free\n", got, (unsigned long)(pvr_mem_available() / 1024));
+                continue;
+            }
+            if (s_healths[i].value >= 5000) {
+                extern void cameo_script(int v);    // dc/Cameo.cpp
+                cameo_script(s_healths[i].value - 5000);
                 continue;
             }
             if (s_healths[i].value >= 4000) {

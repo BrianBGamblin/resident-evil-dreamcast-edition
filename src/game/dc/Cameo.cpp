@@ -21,6 +21,7 @@
 #include "../../system/AssetPath.h"
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 
 extern int cmd_enemy_set(void);
 extern unsigned char g_ItemImageLookupTable[459];
@@ -43,17 +44,21 @@ struct CameoSpot {
 
 #define CAMEO_SHED_STAGE 0
 #define CAMEO_SHED_ROOM  0x1B
+#define CAMEO_GUARD_STAGE 3
+#define CAMEO_GUARD_ROOM  0x03
 
 static const CameoSpot s_spots[] = {
     // Brian: the tool shed between the mansion and the courtyard, until he has met the player.
     { CAMEO_SHED_STAGE, CAMEO_SHED_ROOM, "enemy/brian_sc.emd", 2700, 0, 4200, 0x800, CAMEO_BRIAN_MET },
-    // Kyle: the guardhouse save room, sitting on the bed.
-    { 3, 0x03, "enemy/kyle_sit.emd", 7600, 0, 3000, 0xC00, 0 },
+    // Kyle: the guardhouse save room, sitting on the bed, until he has his brother's note.
+    { CAMEO_GUARD_STAGE, CAMEO_GUARD_ROOM, "enemy/kyle_sc.emd", 7600, 0, 3000, 0xC00, CAMEO_KYLE_MET },
 };
 
 #define CAMEO_SLOTS 16
 static const char* s_slotEmd[CAMEO_SLOTS];
 static int s_brianSlot = -1;
+static int s_kyleSlot = -1;
+static void kyle_spawned(void);
 
 const char* cameo_emd_path(const Entity* em)
 {
@@ -121,6 +126,7 @@ void cameo_room_spawn(void)
     music_stop();                        // a new room: the player has left the shed
     memset(s_slotEmd, 0, sizeof(s_slotEmd));
     s_brianSlot = -1;
+    s_kyleSlot = -1;
     s_sceneStep = -1;
     if ((g_main_state_flags2 & MSF2_ATTRACT_DEMO) != 0) return;
 
@@ -174,6 +180,10 @@ void cameo_room_spawn(void)
         s_brianSlot = slot;
         s_sceneStep = 0;
     }
+    if (spot->stage == CAMEO_GUARD_STAGE && spot->room == CAMEO_GUARD_ROOM) {
+        s_kyleSlot = slot;
+        kyle_spawned();
+    }
     dbg_printf("[cameo] stage %u room %02X: %s in slot %d\n",
                (unsigned int)get_stage_id(), (unsigned int)g_roomId, spot->emd, slot);
 }
@@ -214,15 +224,19 @@ void cameo_apply_item_tables(void)
 
 // Into the first empty pocket; with none free it goes to the item box, as anything
 // left over would.
-static void cameo_give_note(void)
+static int pocket_count(void)
+{
+    return ((g_playerEntity.id & 3) == CHAR_JILL) ? 8 : 6;
+}
+
+static bool give_item(unsigned char id, unsigned char qty)
 {
     ItemSlot* pockets = (ItemSlot*)g_ItemSlotsPointer;
-    const int n = ((g_playerEntity.id & 3) == CHAR_JILL) ? 8 : 6;
     bool placed = false;
-    for (int i = 0; i < n && !placed; i++) {
+    for (int i = 0; i < pocket_count() && !placed; i++) {
         if (pockets[i].Id == 0) {
-            pockets[i].Id = CAMEO_ITEM_NOTE;
-            pockets[i].qty = 1;
+            pockets[i].Id = id;
+            pockets[i].qty = qty;
             placed = true;
         }
     }
@@ -231,11 +245,17 @@ static void cameo_give_note(void)
     }
     for (int i = 0; i < 48 && !placed; i++) {
         if (g_itemboxSlots[i].Id == 0) {
-            g_itemboxSlots[i].Id = CAMEO_ITEM_NOTE;
-            g_itemboxSlots[i].qty = 1;
+            g_itemboxSlots[i].Id = id;
+            g_itemboxSlots[i].qty = qty;
             placed = true;
         }
     }
+    return placed;
+}
+
+static void cameo_give_note(void)
+{
+    const bool placed = give_item(CAMEO_ITEM_NOTE, 1);
     Flg_on((int)g_RoomFlags, ROOM_FLAG_FILE_BASE + CAMEO_FILE_NOTE);
     dbg_printf("[cameo] the note: %s\n", placed ? "given" : "no room anywhere");
 }
@@ -351,9 +371,8 @@ static void scene_end(Entity* b)
 }
 
 
-void cameo_scene_update(void)
+static void brian_update(void)
 {
-    music_update();
     if (s_sceneStep < 0 || s_brianSlot < 0) return;
     Entity* b = &g_EnemiesList[s_brianSlot];
     PlayerEntity* p = &g_playerEntity;
@@ -419,4 +438,676 @@ void cameo_scene_update(void)
     if (s_walking && Flg_ck((int)g_SysFlags, BRIAN_DONE_FLAG) != 0) {
         scene_end(b);
     }
+}
+
+// ----------------------------------------------------------------------------
+// Kyle's scene in the guardhouse save room
+//
+// He sits on the bed. On the way in the player walks a few steps into the room and he
+// jumps up: "Hey, back off!" (his recorded line, cameo/voice/kyle01.wav). With
+// Brian's note in her pockets she holds it out and the second half plays (kyle02.wav):
+// he reads it, asks after his brother, says sorry, gives her a green herb and leaves
+// by the door. Without the note he tells her to find her own hiding spot and sits down
+// again; the next time she comes in with it he gets up and the second half plays.
+//
+// Shots cut between the room's two cameras (camera 1 sees his face over her shoulder,
+// camera 0 hers over his) with the renderer's zoom for the close-ups (Dreamcast only).
+// The player is moved by the pad (a held "forward") and her left arm and head by
+// joint rotations of our own: bit 0x10 on a joint makes Joint_move leave it alone.
+// ----------------------------------------------------------------------------
+#ifdef RE1_DREAMCAST
+extern void dc_view_zoom(float zoom, float fx, float fy);   // MarniDX_PVR.cpp
+#endif
+
+enum {
+    KA_SIT = 60, KA_STAND_UP, KA_BACK_OFF, KA_POINT, KA_ARMS_CROSS, KA_LOOK_NOTE, KA_TAKE_NOTE,
+    KA_READ, KA_FROM_BROTHER, KA_PLEAD, KA_SORRY, KA_NIGHTMARE, KA_MY_HEAD, KA_MY_NAME,
+    KA_THANKS, KA_ACCORDING, KA_POCKET, KA_CAREFUL, KA_HERB, KA_GOODBYE, KA_SIT_DOWN, KA_STAND_SLOW,
+};
+#define KYLE_NOTE_JOINT 15       // cameo/tools/make_kyle_scene.py: the note in his right hand
+#define KYLE_HERB_JOINT 16       // ...and the green herb
+
+#define KYLE_SEAT_X   7600
+#define KYLE_SEAT_Z   3000
+#define KYLE_SEAT_ANGLE 0xC00
+#define KYLE_MARK_X   7020       // where he stands to talk to her (cameo/tools/blocking.py)
+#define KYLE_MARK_Z   5570
+#define PLAYER_MARK_X 7400
+#define PLAYER_MARK_Z 6600
+#define KYLE_DONE_FLAG 0x3F      // g_SysFlags bit his walks raise on arrival (as Brian's)
+
+enum {
+    KC_VOICE, KC_GEST, KC_GEST_LOOP, KC_WALK, KC_FACE, KC_TURN, KC_SIT_SLIDE, KC_PROP,
+    KC_CAM, KC_ZOOM, KC_FOCUS, KC_PWALK, KC_PFACE, KC_PARM, KC_PNOD,
+    KC_TAKE_NOTE, KC_GIVE_HERB, KC_MUSIC, KC_MUSIC_AFTER,
+    KC_WAIT_PLAYER, KC_WAIT_KYLE, KC_NEXT, KC_END,
+};
+enum { SEC_ENTER, SEC_A, SEC_SHOO, SEC_RETURN, SEC_B, SEC_EXIT, SEC_COUNT };
+enum { FOCUS_KYLE, FOCUS_PLAYER, FOCUS_BOTH };
+#define NEXT_AFTER_ENTER  -1      // KC_NEXT targets the scene decides at its start
+#define NEXT_AFTER_A      -2
+
+struct KCue {
+    unsigned short ms;           // from the start of the section
+    unsigned char  what;
+    short          a, b;
+};
+
+static const KCue s_kEnter[] = {
+    {    0, KC_CAM, 0, 100 }, { 0, KC_FOCUS, FOCUS_BOTH, 0 },
+    {    0, KC_PWALK, PLAYER_MARK_X, PLAYER_MARK_Z },
+    {    0, KC_WAIT_PLAYER, 0, 0 },
+    {    0, KC_PFACE, 1, 0 },
+    {  300, KC_NEXT, NEXT_AFTER_ENTER, 0 },
+};
+
+// kyle01: 0.15 "Hey, back off!"  2.19 "What are you doing in here?"  3.61 "Get out and find
+// your own hiding spot."  5.71 "This room isn't big enough for the both of us."  7.5 end
+static const KCue s_kA[] = {
+    {  300, KC_VOICE, 1, 0 },
+    {  350, KC_GEST, KA_STAND_UP, 0 },
+    {  750, KC_FACE, 1, 0 },
+    { 1100, KC_CAM, 1, 100 }, { 1100, KC_FOCUS, FOCUS_BOTH, 0 },
+    { 1400, KC_GEST, KA_BACK_OFF, 0 },
+    { 2450, KC_WALK, KYLE_MARK_X, KYLE_MARK_Z },
+    { 3850, KC_GEST, KA_POINT, 0 },
+    { 3850, KC_ZOOM, 140, 500 },
+    { 5950, KC_GEST, KA_ARMS_CROSS, 0 },
+    { 6300, KC_CAM, 0, 180 }, { 6300, KC_FOCUS, FOCUS_PLAYER, 0 },
+    { 8000, KC_NEXT, NEXT_AFTER_A, 0 },
+};
+
+// No note: he goes back to the bed and sits down again.
+static const KCue s_kShoo[] = {
+    {    0, KC_ZOOM, 100, 700 },
+    {  500, KC_FACE, 0, 0 },
+    {  500, KC_WALK, KYLE_SEAT_X, KYLE_SEAT_Z + 800 },
+    {  500, KC_WAIT_KYLE, 0, 0 },
+    {  550, KC_TURN, KYLE_SEAT_ANGLE, 0 },
+    { 1100, KC_GEST, KA_SIT_DOWN, 0 }, { 1100, KC_SIT_SLIDE, 900, 0 },
+    { 2200, KC_GEST_LOOP, KA_SIT, 0 },
+    { 2300, KC_END, CAMEO_KYLE_SHOOED, 0 },
+};
+
+// She is back with the note: he gets up and comes over without a word.
+static const KCue s_kReturn[] = {
+    {    0, KC_GEST, KA_STAND_SLOW, 0 },
+    {  700, KC_FACE, 1, 0 },
+    { 1200, KC_WALK, KYLE_MARK_X, KYLE_MARK_Z },
+    { 1200, KC_WAIT_KYLE, 0, 0 },
+    { 1300, KC_FACE, 1, 0 },
+    { 1600, KC_NEXT, SEC_B, 0 },
+};
+
+// kyle02 (from 0.6 s here): 0.27 "What's this? A note?"  3.53 "Wait, this handwriting."
+// 5.71 "It's from my brother."  7.45 "Where did you get this? Is he still alive?"
+// 12.37 "Ah, I'm sorry. I shouldn't have yelled at you like that."  15.87 "It's just,
+// this place is a total nightmare."  17.93 "My head is all over the place."  20.35 "My
+// name is Kyle."  21.43 "Thank you for bringing this to me."  23.29 "According to this
+// note, my brother made it to the main hall."  25.89 "I have to go find him before it's
+// too late."  28.69 "You should be careful out there. There are things everywhere."
+// 32.71 "Good luck."  33.53 "Goodbye."
+static const KCue s_kB[] = {
+    {     0, KC_PARM, 1, 0 },
+    {     0, KC_CAM, 1, 150 }, { 0, KC_FOCUS, FOCUS_BOTH, 0 },
+    {   600, KC_VOICE, 2, 0 },
+    {   700, KC_GEST, KA_LOOK_NOTE, 0 },
+    {  1900, KC_CAM, 0, 190 }, { 1900, KC_FOCUS, FOCUS_BOTH, 0 },     // the hand-off, from her side
+    {  2100, KC_GEST, KA_TAKE_NOTE, 0 },
+    {  2450, KC_PROP, KYLE_NOTE_JOINT, 1 }, { 2450, KC_TAKE_NOTE, 0, 0 },
+    {  2650, KC_PARM, 0, 0 },
+    {  3200, KC_CAM, 1, 200 }, { 3200, KC_FOCUS, FOCUS_KYLE, 0 },
+    {  3300, KC_GEST, KA_READ, 0 },
+    {  6200, KC_GEST, KA_FROM_BROTHER, 0 },
+    {  6300, KC_MUSIC, 0, 0 },
+    {  7900, KC_GEST, KA_PLEAD, 0 },
+    { 10400, KC_CAM, 0, 240 }, { 10400, KC_FOCUS, FOCUS_PLAYER, 0 },
+    { 10900, KC_PNOD, 0, 0 },
+    { 12800, KC_CAM, 1, 160 }, { 12800, KC_FOCUS, FOCUS_KYLE, 0 },
+    { 12800, KC_GEST, KA_SORRY, 0 },
+    { 16300, KC_GEST, KA_NIGHTMARE, 0 },
+    { 18400, KC_GEST, KA_MY_HEAD, 0 },
+    { 20800, KC_GEST, KA_MY_NAME, 0 },
+    { 21900, KC_GEST, KA_THANKS, 0 },
+    { 21900, KC_CAM, 0, 150 }, { 21900, KC_FOCUS, FOCUS_BOTH, 0 },
+    { 23800, KC_CAM, 1, 140 }, { 23800, KC_FOCUS, FOCUS_KYLE, 0 },
+    { 23800, KC_GEST, KA_ACCORDING, 0 },
+    { 26400, KC_GEST, KA_POCKET, 0 },
+    { 26900, KC_PROP, KYLE_NOTE_JOINT, 0 },
+    { 29200, KC_GEST, KA_CAREFUL, 0 },
+    { 29200, KC_CAM, 0, 130 }, { 29200, KC_FOCUS, FOCUS_BOTH, 0 },
+    { 31800, KC_GEST, KA_HERB, 0 },
+    { 32400, KC_PROP, KYLE_HERB_JOINT, 1 },
+    { 33100, KC_PARM, 2, 0 },
+    { 33800, KC_GIVE_HERB, 0, 0 }, { 33800, KC_PROP, KYLE_HERB_JOINT, 0 },
+    { 34000, KC_GEST, KA_GOODBYE, 0 }, { 34000, KC_PARM, 0, 0 },
+    { 35400, KC_ZOOM, 100, 900 },
+    { 35500, KC_NEXT, SEC_EXIT, 0 },
+};
+
+// Out by the door, round her side (cameo/tools/blocking.py).
+static const KCue s_kExit[] = {
+    {   0, KC_FACE, 0, 0 }, { 0, KC_MUSIC_AFTER, 0, 0 },
+    {   0, KC_WALK, 8500, 5900 },
+    {   0, KC_WAIT_KYLE, 0, 0 },
+    { 100, KC_WALK, 8600, 9300 },
+    { 100, KC_WAIT_KYLE, 0, 0 },
+    { 200, KC_END, CAMEO_KYLE_MET, 0 },
+};
+
+static const KCue* const s_kSections[SEC_COUNT] = { s_kEnter, s_kA, s_kShoo, s_kReturn, s_kB, s_kExit };
+static const int s_kSectionLen[SEC_COUNT] = {
+    (int)(sizeof(s_kEnter) / sizeof(KCue)), (int)(sizeof(s_kA) / sizeof(KCue)),
+    (int)(sizeof(s_kShoo) / sizeof(KCue)), (int)(sizeof(s_kReturn) / sizeof(KCue)),
+    (int)(sizeof(s_kB) / sizeof(KCue)), (int)(sizeof(s_kExit) / sizeof(KCue)),
+};
+
+enum { KS_NONE, KS_WAITING, KS_PLAYING, KS_IDLE };
+static int s_kState;
+static bool s_kSeated;           // he is on the bed (the camera aims lower)
+static bool s_kSitStarted;       // the sitting loop has been started after the room loaded
+static int s_kSection, s_kCue;
+static unsigned int s_kSecStart;
+static int s_kAfterEnter, s_kAfterA;
+static bool s_kWalking, s_kFacing;
+static int s_kTurnTo;            // absolute angle to turn to, -1 none
+static int s_kPending;           // a gesture held back until his walk arrives, 0 none
+static bool s_kPendingLoop;
+static bool s_kProp[2];          // note, herb shown
+static unsigned int s_kSlideStart, s_kSlideMs;
+static int s_kSlideX0, s_kSlideZ0;
+
+// the player
+static bool s_pWalking, s_pFacing;
+static int s_pWalkX, s_pWalkZ;
+static unsigned int s_pWalkStart;
+
+// camera
+static float s_zoom = 1.0f, s_zoomFrom = 1.0f, s_zoomTo = 1.0f;
+static unsigned int s_zoomStart, s_zoomMs;
+static int s_focus;
+static float s_fx = 320.0f, s_fy = 240.0f;
+static bool s_focusSnap;
+
+static void kyle_gesture(Entity* k, int anim, bool loop)
+{
+    k->state = 8;
+    k->ignore_player_flag = 0;
+    k->action_behavior = 1;
+    k->action_state = 0;
+    k->animationId = (unsigned char)anim;
+    k->scd_anim_param = KYLE_DONE_FLAG;
+    k->scd_entity_flags = loop ? 0x10 : 0;
+    k->scd_timer = 0;
+}
+
+static void kyle_walk(Entity* k, int x, int z)
+{
+    FUN_00473f10((int*)g_SysFlags, KYLE_DONE_FLAG);
+    k->state = 8;
+    k->ignore_player_flag = 0;
+    k->action_behavior = 2;
+    k->action_state = 0;
+    k->collisionFlags &= 0x7F;
+    k->unk_c6 = (short)x;
+    k->unk_c8 = (short)z;
+    k->scd_anim_param = KYLE_DONE_FLAG;
+    k->scd_timer = 0x60;
+    k->scd_entity_flags = 0;
+    s_kWalking = true;
+}
+
+static void kyle_props(Entity* k)
+{
+    if (k->jointCount <= KYLE_HERB_JOINT || k->jointsStructs == NULL) return;
+    k->jointsStructs[KYLE_NOTE_JOINT].flags = s_kProp[0] ? 3 : 0;
+    k->jointsStructs[KYLE_HERB_JOINT].flags = s_kProp[1] ? 3 : 0;
+}
+
+static bool player_has_note(void)
+{
+    ItemSlot* pockets = (ItemSlot*)g_ItemSlotsPointer;
+    for (int i = 0; i < pocket_count(); i++) {
+        if (pockets[i].Id == CAMEO_ITEM_NOTE) return true;
+    }
+    return false;
+}
+
+static void take_note(void)
+{
+    ItemSlot* pockets = (ItemSlot*)g_ItemSlotsPointer;
+    for (int i = 0; i < pocket_count(); i++) {
+        if (pockets[i].Id == CAMEO_ITEM_NOTE) {
+            pockets[i].Id = 0;
+            pockets[i].qty = 0;
+        }
+    }
+    LoadHeldItemsImages();
+    dbg_printf("[cameo] Kyle has the note\n");
+}
+
+// ---- the player's arm and head --------------------------------------------
+// Her left arm (joints 12-14) held out to him, the poses as offsets from where her
+// idle had it; a nod is her head (joint 1) going down and up.
+static const short s_pArmPoses[3][3][3] = {
+    { {0, 0, 0}, {0, 0, 0}, {0, 0, 0} },
+    { {0, 0, -650}, {0, 0, -200}, {0, 0, 0} },       // the note held out
+    { {0, 0, -720}, {0, 0, -260}, {0, 0, 0} },       // reaching for the herb
+};
+static int s_pArmPose, s_pArmShown;
+static float s_pArmT;
+static bool s_pArmLocked;
+static SVECTOR s_pArmBase[3];
+static unsigned int s_pNodStart;
+static bool s_pNodding;
+static SVECTOR s_pHeadBase;
+
+static void player_joint_set(JointStruct* j, const SVECTOR& base, float t, const short* d)
+{
+    j->rotation.x = (short)(base.x + (int)(t * d[0]));
+    j->rotation.y = (short)(base.y + (int)(t * d[1]));
+    j->rotation.z = (short)(base.z + (int)(t * d[2]));
+    RotMatrix(&j->rotation, &j->transform);
+}
+
+static void player_joints_update(void)
+{
+    PlayerEntity* p = &g_playerEntity;
+    if (p->jointsStructs == NULL || p->jointCount < 15) return;
+    JointStruct* arm = &p->jointsStructs[12];
+
+    if (s_pArmPose != 0 && !s_pArmLocked) {
+        for (int k = 0; k < 3; k++) {
+            s_pArmBase[k] = arm[k].rotation;
+            arm[k].flags |= 0x10;
+        }
+        s_pArmLocked = true;
+        s_pArmT = 0.0f;
+    }
+    if (s_pArmLocked) {
+        if (s_pArmPose != 0) s_pArmShown = s_pArmPose;
+        if (s_pArmPose != 0) {
+            s_pArmT += 0.08f;
+            if (s_pArmT > 1.0f) s_pArmT = 1.0f;
+        } else {
+            s_pArmT -= 0.08f;
+            if (s_pArmT < 0.0f) s_pArmT = 0.0f;
+        }
+        const float e = s_pArmT * s_pArmT * (3.0f - 2.0f * s_pArmT);
+        for (int k = 0; k < 3; k++) player_joint_set(&arm[k], s_pArmBase[k], e, s_pArmPoses[s_pArmShown][k]);
+        if (s_pArmPose == 0 && s_pArmT <= 0.0f) {
+            for (int k = 0; k < 3; k++) arm[k].flags &= ~0x10;
+            s_pArmLocked = false;
+        }
+    }
+
+    if (s_pNodding) {
+        JointStruct* head = &p->jointsStructs[1];
+        const unsigned int ms = plat_time_ms() - s_pNodStart;
+        static const short nod[3] = { 0, 0, 170 };
+        float t = ms < 450 ? ms / 450.0f : ms < 700 ? 1.0f : ms < 1150 ? 1.0f - (ms - 700) / 450.0f : 0.0f;
+        t = t * t * (3.0f - 2.0f * t);
+        player_joint_set(head, s_pHeadBase, t, nod);
+        if (ms >= 1150) {
+            head->flags &= ~0x10;
+            s_pNodding = false;
+        }
+    }
+}
+
+static void player_nod(void)
+{
+    PlayerEntity* p = &g_playerEntity;
+    if (p->jointsStructs == NULL || p->jointCount < 15 || s_pNodding) return;
+    s_pHeadBase = p->jointsStructs[1].rotation;
+    p->jointsStructs[1].flags |= 0x10;
+    s_pNodStart = plat_time_ms();
+    s_pNodding = true;
+}
+
+// Turn the player toward (x, z) by at most `step`; returns how far off she still is.
+static int player_turn_toward(int x, int z, int step)
+{
+    PlayerEntity* p = &g_playerEntity;
+    Entity* saved = ENTITY;
+    ENTITY = (Entity*)p;
+    const int toward = getAngleTowardsTarget(x, z);
+    ENTITY = saved;
+    int full = (toward - (p->directionAngle & 0xFFF)) & 0xFFF;    // turn_toward_target's sense
+    if (full >= 0x800) full -= 0x1000;
+    int d = full > step ? step : (full < -step ? -step : full);
+    p->directionAngle = (short)((p->directionAngle + d) & 0xFFF);
+    return full - d;
+}
+
+// ---- the camera ------------------------------------------------------------
+static void kyle_cut(int cam)
+{
+    if (cam == g_roomCameraId) return;
+    g_roomCameraId = (unsigned char)cam;
+    // the same walk cmd_cut_lock_set does to find the camera's group of zones
+    unsigned int zonePtr = (unsigned int)g_RdtPointer->cam_switch_zones;
+    while (*(U16U*)(zonePtr + 2) != (unsigned short)cam && *(U16U*)(zonePtr + 2) != 0xFFFF) {
+        zonePtr += 0x14;
+    }
+    g_CurrentRdtDataTypePtr = (void*)zonePtr;
+    cut_set();
+}
+
+// A point of the room on the 640x480 picture, through the current camera (the same
+// pinhole the game's renderer uses: cameo/tools/room_shot.py View).
+static bool cam_project(float x, float y, float z, float* sx, float* sy)
+{
+    const RDT_Camera* c = (const RDT_Camera*)((const char*)g_RdtPointer + sizeof(RDT)) + g_roomCameraId;
+    float fx = (float)(c->cam_to_x - c->cam_from_x);
+    float fy = (float)(c->cam_to_y - c->cam_from_y);
+    float fz = (float)(c->cam_to_z - c->cam_from_z);
+    float n = sqrtf(fx * fx + fy * fy + fz * fz);
+    if (n < 1.0f) return false;
+    fx /= n; fy /= n; fz /= n;
+    float rx = fz, rz = -fx;
+    n = sqrtf(rx * rx + rz * rz);
+    if (n < 1e-6f) return false;
+    rx /= n; rz /= n;
+    const float dx = fy * rz, dy = fz * rx - fx * rz, dz = -fy * rx;    // f x r (r.y = 0)
+    const float px = x - (float)c->cam_from_x, py = y - (float)c->cam_from_y, pz = z - (float)c->cam_from_z;
+    const float depth = px * fx + py * fy + pz * fz;
+    if (depth < 100.0f) return false;
+    *sx = 2.0f * (160.0f + (px * rx + pz * rz) * (float)c->fov / depth);
+    *sy = 2.0f * (120.0f + (px * dx + py * dy + pz * dz) * (float)c->fov / depth);
+    return true;
+}
+
+static void camera_update(Entity* k)
+{
+    const unsigned int now = plat_time_ms();
+    if (s_zoomMs == 0 || now - s_zoomStart >= s_zoomMs) {
+        s_zoom = s_zoomTo;
+    } else {
+        float t = (float)(now - s_zoomStart) / (float)s_zoomMs;
+        t = t * t * (3.0f - 2.0f * t);
+        s_zoom = s_zoomFrom + (s_zoomTo - s_zoomFrom) * t;
+    }
+
+    const PlayerEntity* p = &g_playerEntity;
+    const float kyleHead = s_kSeated ? -1900.0f : -2500.0f;
+    float kx, ky, px, py, tx, ty;
+    const bool okK = cam_project((float)k->scaMatrixData.localMatrix.t[0], kyleHead,
+                                 (float)k->scaMatrixData.localMatrix.t[2], &kx, &ky);
+    const bool okP = cam_project((float)p->scaMatrixData.localMatrix.t[0], -2300.0f,
+                                 (float)p->scaMatrixData.localMatrix.t[2], &px, &py);
+    if (s_focus == FOCUS_KYLE && okK) { tx = kx; ty = ky + 40.0f; }
+    else if (s_focus == FOCUS_PLAYER && okP) { tx = px; ty = py + 40.0f; }
+    else if (okK && okP) { tx = (kx + px) * 0.5f; ty = (ky + py) * 0.5f + 60.0f; }
+    else { tx = 320.0f; ty = 240.0f; }
+    if (s_focusSnap) {
+        s_fx = tx; s_fy = ty;
+        s_focusSnap = false;
+    } else {
+        s_fx += (tx - s_fx) * 0.12f;
+        s_fy += (ty - s_fy) * 0.12f;
+    }
+    // keep the magnified picture inside the room's background
+    const float hw = 320.0f / s_zoom, hh = 240.0f / s_zoom;
+    float fx = s_fx < hw ? hw : (s_fx > 640.0f - hw ? 640.0f - hw : s_fx);
+    float fy = s_fy < hh ? hh : (s_fy > 480.0f - hh ? 480.0f - hh : s_fy);
+#ifdef RE1_DREAMCAST
+    dc_view_zoom(s_zoom, fx, fy);
+#else
+    (void)fx; (void)fy;
+#endif
+}
+
+static void kyle_release(void)
+{
+    s_pArmPose = 0;
+    s_pWalking = false;
+    s_pFacing = false;
+    g_main_state_flags &= ~MSF_CAMERA_LOCK;
+    s_zoom = s_zoomFrom = s_zoomTo = 1.0f;
+    s_zoomMs = 0;
+#ifdef RE1_DREAMCAST
+    dc_view_zoom(1.0f, 320.0f, 240.0f);
+#endif
+}
+
+static void kyle_end(Entity* k, int progress)
+{
+    g_BioCard.cameoProgress |= (unsigned char)progress;
+    if (progress & CAMEO_KYLE_MET) {
+        // gone through the door: hidden in place, as Brian is after his scene
+        k->state = 1;
+        k->ignore_player_flag = 0;
+        k->action_behavior = 0;
+        k->action_state = 0;
+        k->scd_entity_flags |= 0x40;
+        s_kProp[0] = s_kProp[1] = false;
+        for (int j = 0; j < k->jointCount; j++) {
+            k->jointsStructs[j].flags = 0;
+        }
+        k->scaMatrixData.localMatrix.t[0] = 8600;
+        k->scaMatrixData.localMatrix.t[2] = 12600;
+        k->position.x = 8600;
+        k->position.z = 12600;
+    }
+    kyle_release();
+    s_kState = (progress & CAMEO_KYLE_MET) ? KS_NONE : KS_IDLE;
+    dbg_printf("[cameo] Kyle's scene over (progress %02X)\n", (unsigned int)g_BioCard.cameoProgress);
+}
+
+static void kyle_section(int sec)
+{
+    if (sec == NEXT_AFTER_ENTER) sec = s_kAfterEnter;
+    if (sec == NEXT_AFTER_A) sec = s_kAfterA;
+    s_kSection = sec;
+    s_kCue = 0;
+    s_kSecStart = plat_time_ms();
+    dbg_printf("[cameo] Kyle: section %d\n", sec);
+}
+
+static void kyle_spawned(void)
+{
+    s_kState = KS_WAITING;
+    s_kSeated = true;
+    s_kSitStarted = false;
+    s_kProp[0] = s_kProp[1] = false;
+    s_kWalking = s_kFacing = false;
+    s_kTurnTo = -1;
+    s_kPending = 0;
+    s_kSlideMs = 0;
+    s_pWalking = s_pFacing = false;
+    s_pArmPose = 0;
+}
+
+static void kyle_update(void)
+{
+    if (s_kyleSlot < 0 || s_kState == KS_NONE) return;
+    Entity* k = &g_EnemiesList[s_kyleSlot];
+    if ((k->status_flags & 1) == 0 || k->jointsStructs == NULL) return;
+    kyle_props(k);
+    // State 0 is the character's own set-up (char_init_barry: the joints' rest offsets,
+    // shadow, collision); it runs on his first update and must not be taken over before.
+    if (k->state == 0) return;
+    if (!s_kSitStarted) {
+        kyle_gesture(k, KA_SIT, true);
+        s_kSitStarted = true;
+    }
+    if (s_kState == KS_IDLE) return;
+
+    PlayerEntity* p = &g_playerEntity;
+    const int px = p->scaMatrixData.localMatrix.t[0];
+    const int pz = p->scaMatrixData.localMatrix.t[2];
+
+    if (s_kState == KS_WAITING) {
+        if ((g_main_state_flags & (MSF_DOOR_TRANSITION | MSF_ROOM_TRANSITION | MSF_FADE_ACTIVE |
+                                   MSF_MENU_PENDING | MSF_MENU_ACTIVE)) != 0) return;
+        const bool hasNote = player_has_note();
+        const bool shooed = (g_BioCard.cameoProgress & CAMEO_KYLE_SHOOED) != 0;
+        if (!hasNote && shooed) {
+            s_kState = KS_IDLE;           // he has had his say; he sits
+            return;
+        }
+        s_kAfterEnter = shooed ? SEC_RETURN : SEC_A;
+        s_kAfterA = hasNote ? SEC_B : SEC_SHOO;
+        g_main_state_flags |= MSF_CAMERA_LOCK;
+        s_zoom = s_zoomFrom = s_zoomTo = 1.0f;
+        s_zoomMs = 0;
+        s_focusSnap = true;
+        s_kState = KS_PLAYING;
+        kyle_section(SEC_ENTER);
+        dbg_printf("[cameo] Kyle's scene starts (note %d, shooed %d)\n", hasNote ? 1 : 0, shooed ? 1 : 0);
+    }
+
+    // the player: walks in, stands and listens (a blank pad but for the walk's "forward")
+    bool forward = false;
+    if (s_pWalking) {
+        const int dx = s_pWalkX - px, dz = s_pWalkZ - pz;
+        const bool there = dx * dx + dz * dz < 300 * 300;
+        if (there || plat_time_ms() - s_pWalkStart > 6000) {
+            s_pWalking = false;
+        } else {
+            const int off = player_turn_toward(s_pWalkX, s_pWalkZ, 0x50);
+            forward = off > -0x180 && off < 0x180;
+        }
+    } else if (s_pFacing) {
+        player_turn_toward(k->scaMatrixData.localMatrix.t[0], k->scaMatrixData.localMatrix.t[2], 0x30);
+    }
+    g_PlayerDpadHeld = forward ? 1 : 0;
+    g_PlayerDpadPressed = 0;
+    g_PlayerPadHeld = 0;
+
+    // his walk
+    if (s_kWalking && Flg_ck((int)g_SysFlags, KYLE_DONE_FLAG) != 0) {
+        s_kWalking = false;
+        if (s_kPending != 0) {
+            kyle_gesture(k, s_kPending, s_kPendingLoop);
+            s_kPending = 0;
+        }
+    }
+    if (!s_kWalking) {
+        if (s_kTurnTo >= 0) {
+            int d = ((s_kTurnTo - k->angle) & 0xFFF);
+            if (d > 0x800) d -= 0x1000;
+            if (d > 0x40) d = 0x40;
+            if (d < -0x40) d = -0x40;
+            k->angle = (short)((k->angle + d) & 0xFFF);
+            if (d == 0) s_kTurnTo = -1;
+        } else if (s_kFacing) {
+            face_toward(k, px, pz, 0x40);
+        }
+    }
+    if (s_kSlideMs != 0) {
+        const unsigned int ms = plat_time_ms() - s_kSlideStart;
+        float t = ms >= s_kSlideMs ? 1.0f : (float)ms / (float)s_kSlideMs;
+        t = t * t * (3.0f - 2.0f * t);
+        const int x = s_kSlideX0 + (int)((KYLE_SEAT_X - s_kSlideX0) * t);
+        const int z = s_kSlideZ0 + (int)((KYLE_SEAT_Z - s_kSlideZ0) * t);
+        k->scaMatrixData.localMatrix.t[0] = x;
+        k->scaMatrixData.localMatrix.t[2] = z;
+        k->position.x = x;
+        k->position.z = z;
+        if (ms >= s_kSlideMs) s_kSlideMs = 0;
+    }
+
+    // the cues
+    while (s_kState == KS_PLAYING && s_kCue < s_kSectionLen[s_kSection]) {
+        const unsigned int now = plat_time_ms();
+        const KCue& c = s_kSections[s_kSection][s_kCue];
+        if (now - s_kSecStart < c.ms) break;
+        if (c.what == KC_WAIT_PLAYER || c.what == KC_WAIT_KYLE) {
+            const bool waiting = c.what == KC_WAIT_PLAYER ? s_pWalking : s_kWalking;
+            if (waiting) {
+                s_kSecStart = now - c.ms;     // the section's clock stands still
+                break;
+            }
+            s_kCue++;
+            continue;
+        }
+        s_kCue++;
+        switch (c.what) {
+        case KC_VOICE:
+            dc_voice_play_file(c.a == 1 ? "kyle01" : "kyle02");
+            break;
+        case KC_GEST:
+        case KC_GEST_LOOP:
+            if (s_kWalking) {
+                s_kPending = c.a;
+                s_kPendingLoop = c.what == KC_GEST_LOOP;
+            } else {
+                kyle_gesture(k, c.a, c.what == KC_GEST_LOOP);
+            }
+            s_kSeated = c.a == KA_SIT || c.a == KA_SIT_DOWN;
+            break;
+        case KC_WALK:     kyle_walk(k, c.a, c.b); break;
+        case KC_FACE:     s_kFacing = c.a != 0; s_kTurnTo = -1; break;
+        case KC_TURN:     s_kTurnTo = c.a; s_kFacing = false; break;
+        case KC_SIT_SLIDE:
+            s_kSlideX0 = k->scaMatrixData.localMatrix.t[0];
+            s_kSlideZ0 = k->scaMatrixData.localMatrix.t[2];
+            s_kSlideStart = now;
+            s_kSlideMs = (unsigned int)c.a;
+            break;
+        case KC_PROP:     s_kProp[c.a == KYLE_HERB_JOINT ? 1 : 0] = c.b != 0; kyle_props(k); break;
+        case KC_CAM:
+            kyle_cut(c.a);
+            s_zoom = s_zoomFrom = s_zoomTo = (float)c.b / 100.0f;
+            s_zoomMs = 0;
+            s_focusSnap = true;
+            break;
+        case KC_ZOOM:
+            s_zoomFrom = s_zoom;
+            s_zoomTo = (float)c.a / 100.0f;
+            s_zoomStart = now;
+            s_zoomMs = (unsigned int)c.b;
+            break;
+        case KC_FOCUS:    s_focus = c.a; s_focusSnap = true; break;
+        case KC_PWALK:
+            s_pWalkX = c.a;
+            s_pWalkZ = c.b;
+            s_pWalkStart = now;
+            s_pWalking = true;
+            s_pFacing = false;
+            break;
+        case KC_PFACE:    s_pFacing = c.a != 0; break;
+        case KC_PARM:     s_pArmPose = c.a; break;
+        case KC_PNOD:     player_nod(); break;
+        case KC_TAKE_NOTE: take_note(); break;
+        case KC_GIVE_HERB:
+            dbg_printf("[cameo] the green herb: %s\n", give_item(ITEM_GREEN_HERB, 1) ? "given" : "no room anywhere");
+            break;
+        case KC_MUSIC:
+            // the save room's own music gives way (the mixer fades a muted music bank)
+            for (int i = 0; i < 3; i++) {
+                if (g_SndBank[i].handle != 0) set_volume(g_SndBank[i].handle, -10000);
+            }
+            music_start();
+            break;
+        case KC_MUSIC_AFTER: s_musicTarget = MUSIC_AFTER; break;
+        case KC_NEXT:     kyle_section(c.a); return;
+        case KC_END:      kyle_end(k, c.a); return;
+        }
+    }
+    if (s_kState == KS_PLAYING) camera_update(k);
+}
+
+void cameo_scene_update(void)
+{
+    music_update();
+    brian_update();
+    kyle_update();
+}
+
+void cameo_after_player(void)
+{
+    if (s_kState == KS_PLAYING || s_pArmLocked || s_pNodding) player_joints_update();
+}
+
+// The Dreamcast input script's "CAMEO <v>": cameoProgress = the low byte; with 256 added,
+// Brian's note goes into a pocket as if his scene had played.
+void cameo_script(int v)
+{
+    g_BioCard.cameoProgress = (unsigned char)(v & 0xFF);
+    if ((v & 0x100) != 0 && !player_has_note()) cameo_give_note();
+    dbg_printf("[cameo] script: progress %02X, note %d\n", (unsigned int)g_BioCard.cameoProgress,
+               player_has_note() ? 1 : 0);
 }

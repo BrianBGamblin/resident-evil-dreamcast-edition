@@ -274,6 +274,28 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     dl->depthWrite = (int)depthWrite;
 }
 
+// The camera zoom (dc_view_zoom, the cameo scenes' close-ups): the whole picture
+// magnified about one point of it, before the picture position and size settings.
+// x' = x * k + o, worked out per batch together with those settings. The meter and
+// the notices are drawn without it.
+float dc_zoom = 1.0f, dc_zoom_fx = 320.0f, dc_zoom_fy = 240.0f;
+static bool s_zoomOff;
+
+void dc_view_zoom(float zoom, float fx, float fy)
+{
+    dc_zoom = zoom < 1.0f ? 1.0f : zoom;
+    dc_zoom_fx = fx;
+    dc_zoom_fy = fy;
+}
+
+static inline void ZoomTerms(float* k, float* ox, float* oy)
+{
+    const float z = s_zoomOff ? 1.0f : dc_zoom;
+    *k = z;
+    *ox = z == 1.0f ? 0.0f : 320.0f - dc_zoom_fx * z;
+    *oy = z == 1.0f ? 0.0f : 240.0f - dc_zoom_fy * z;
+}
+
 // Collect a triangle list. `verts` is in the internal 10-float layout
 // { x, y, z, w, u, v, r, g, b, a }. depthTest: the draw is sorted by depth
 // against the other depth-tested draws around it. persp: w is a real
@@ -325,10 +347,14 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
 
     // Picture position and size (dc_picture_xform), worked out once for the batch:
     // x' = x * sx + ox. At the default 100% and no offset that is x itself, exactly.
-    const float xfSx = (float)g_dcSet.width * 0.01f, xfSy = (float)g_dcSet.height * 0.01f;
+    float zk, zox, zoy;
+    ZoomTerms(&zk, &zox, &zoy);
+    const float xfSx = (float)g_dcSet.width * 0.01f * zk, xfSy = (float)g_dcSet.height * 0.01f * zk;
     const float xfMul = dc_fsaa ? 2.0f : 1.0f;      // SMOOTH EDGES: 1280 columns
-    const float xfOx = (320.0f - 320.0f * xfSx + (float)g_dcSet.posX * 2.0f) * xfMul;
-    const float xfOy = 240.0f - 240.0f * xfSy + (float)g_dcSet.posY * 2.0f;
+    const float xfOx = (320.0f - 320.0f * (float)g_dcSet.width * 0.01f + (float)g_dcSet.posX * 2.0f
+                        + zox * (float)g_dcSet.width * 0.01f) * xfMul;
+    const float xfOy = 240.0f - 240.0f * (float)g_dcSet.height * 0.01f + (float)g_dcSet.posY * 2.0f
+                       + zoy * (float)g_dcSet.height * 0.01f;
 
     float wMin = 1e30f, wMax = 0.0f;
     int corner = 0;
@@ -410,10 +436,13 @@ bool MarniDX::DrawIndexedTris3D(const float* sx, const float* sy, const float* v
     p->AddSegment(list, dl->count - triCount * 3, triCount * 3, band);
 
     const float su = (float)s.w / (float)(s.potW << s.shift), sv = (float)s.h / (float)(s.potH << s.shift);
+    float zk, zox, zoy;
+    ZoomTerms(&zk, &zox, &zoy);
     const float xfMul = dc_fsaa ? 2.0f : 1.0f;
-    const float xfSx = (float)g_dcSet.width * 0.01f * xfMul, xfSy = (float)g_dcSet.height * 0.01f;
-    const float xfOx = (320.0f - 320.0f * (float)g_dcSet.width * 0.01f + (float)g_dcSet.posX * 2.0f) * xfMul;
-    const float xfOy = 240.0f - 240.0f * xfSy + (float)g_dcSet.posY * 2.0f;
+    const float wPct = (float)g_dcSet.width * 0.01f, hPct = (float)g_dcSet.height * 0.01f;
+    const float xfSx = wPct * zk * xfMul, xfSy = hPct * zk;
+    const float xfOx = (320.0f - 320.0f * wPct + (float)g_dcSet.posX * 2.0f + zox * wPct) * xfMul;
+    const float xfOy = 240.0f - 240.0f * hPct + (float)g_dcSet.posY * 2.0f + zoy * hPct;
     for (int i = 0; i < vtxCount; ++i) {
         Prepared& q = s_prep[i];
         float w = vz[i];
@@ -819,8 +848,10 @@ void MarniDX::Present()
     Impl* p = m_pImpl;
     if (p == nullptr || !p->ready) return;
 
+    s_zoomOff = true;
     if (g_dcSet.meter) DrawMeter(this);
     dc_notice_draw();
+    s_zoomOff = false;
     AssignDepth(p);
 #ifdef RE1_DC_TRACE
     TraceTileBins(p);
