@@ -108,6 +108,10 @@ static DWORD ScriptMask(void)
                         if (s_stickCount < 8) s_sticks[s_stickCount++] = { (DWORD)(at * 1000.0f), (DWORD)((at + hold) * 1000.0f), value };
                         continue;
                     }
+                    if (sscanf(line, "%f INSPECT %d", &at, &value) == 2) {      // model close-up turntable (dc/Cameo.cpp)
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 200000 + value, false };
+                        continue;
+                    }
                     if (sscanf(line, "%f CAMEO %d", &at, &value) == 2) {        // cameo progress bits; +256 = Brian's note in a pocket
                         if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 5000 + value, false };
                         continue;
@@ -200,6 +204,11 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 200000) {
+                extern void cameo_inspect(int code);    // dc/Cameo.cpp
+                cameo_inspect(s_healths[i].value - 200000);
+                continue;
+            }
             if (s_healths[i].value >= 100000) {
                 // in 64 KB pieces, so what is left is in pieces too, as on a console
                 int left = s_healths[i].value - 100000, got = 0;

@@ -1223,11 +1223,72 @@ static void kyle_update(void)
     if (s_kState == KS_PLAYING) camera_update(k);
 }
 
+// ---- model inspection (test script "INSPECT <mode * 1000 + zoom * 100>") ---------------
+// The camera zoomed onto the player's shoulders while she turns on the spot (mode 1; mode 3
+// slowly) or walks in small circles (mode 2), so burst screenshots show every side of the
+// model up close: for seams, overlapping pieces and parts that pop in and out. Mode 0 stops
+// it. Use a quiet one-camera room (ROOM 3 03): in 0 00 a room script moved her and cut cameras.
+static int s_inspectMode;
+static float s_inspectZoom = 1.0f;
+static int s_pinX, s_pinZ, s_pinMode;
+
+void cameo_inspect(int code)
+{
+    s_inspectMode = code / 1000;
+    s_inspectZoom = (float)(code % 1000) / 100.0f;
+    s_pinMode = 0;
+    if (s_inspectZoom < 1.0f) s_inspectZoom = 1.0f;
+    dbg_printf("[inspect] mode %d zoom %.2f\n", s_inspectMode, (double)s_inspectZoom);
+#ifdef RE1_DREAMCAST
+    if (s_inspectMode == 0) dc_view_zoom(1.0f, 320.0f, 240.0f);
+#endif
+    if (s_inspectMode == 0) g_main_state_flags &= ~MSF_CAMERA_LOCK;
+}
+
+static void inspect_update(void)
+{
+    if (s_inspectMode == 0) return;
+    if ((g_main_state_flags & (MSF_DOOR_TRANSITION | MSF_ROOM_TRANSITION | MSF_FADE_ACTIVE |
+                               MSF_MENU_PENDING | MSF_MENU_ACTIVE)) != 0) return;
+    g_main_state_flags |= MSF_CAMERA_LOCK;     // no cuts while she turns
+    PlayerEntity* p = &g_playerEntity;
+    // Modes 1 and 3 hold her on the spot where they began.
+    if (s_pinMode != s_inspectMode) {
+        s_pinMode = s_inspectMode;
+        s_pinX = p->scaMatrixData.localMatrix.t[0];
+        s_pinZ = p->scaMatrixData.localMatrix.t[2];
+    }
+    if (s_inspectMode != 2) {
+        p->scaMatrixData.localMatrix.t[0] = s_pinX;
+        p->scaMatrixData.localMatrix.t[2] = s_pinZ;
+    }
+    // turned by hand a little each frame (mode 2 walks forward while turning: circles,
+    // mode 3 turns slowly)
+    static const short kTurn[4] = { 0, 12, 28, 4 };
+    p->directionAngle = (short)((p->directionAngle + kTurn[s_inspectMode & 3]) & 0xFFF);
+    g_PlayerDpadHeld = (s_inspectMode == 2) ? 1 : 0;
+    g_PlayerDpadPressed = 0;
+    g_PlayerPadHeld = 0;
+    float sx, sy;
+    if (cam_project((float)p->scaMatrixData.localMatrix.t[0], -1900.0f,
+                    (float)p->scaMatrixData.localMatrix.t[2], &sx, &sy)) {
+        const float hw = 320.0f / s_inspectZoom, hh = 240.0f / s_inspectZoom;
+        if (sx < hw) sx = hw;
+        if (sx > 640.0f - hw) sx = 640.0f - hw;
+        if (sy < hh) sy = hh;
+        if (sy > 480.0f - hh) sy = 480.0f - hh;
+#ifdef RE1_DREAMCAST
+        dc_view_zoom(s_inspectZoom, sx, sy);
+#endif
+    }
+}
+
 void cameo_scene_update(void)
 {
     music_update();
     brian_update();
     kyle_update();
+    inspect_update();
 }
 
 void cameo_after_player(void)
