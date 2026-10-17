@@ -18,6 +18,13 @@ void cameo_scene_update(void);
 // her arm and head when a cameo scene asks for it.
 void cameo_after_player(void);
 
+// load_room_bg_image: during a cameo scene each camera's unpacked background is kept, so a
+// cut back to it skips the unpack. cached copies it into dst and returns true if kept.
+// cam is the camera for a background, CAMEO_BG_MASK + camera for its mask page.
+#define CAMEO_BG_MASK 3
+bool cameo_bg_cached(int cam, void* dst);
+void cameo_bg_keep(int cam, const void* src, int size);
+
 // g_BioCard.cameoProgress bits (saved with the game).
 #define CAMEO_BRIAN_MET   0x01   // Brian's scene in the tool shed has played; the player has his note
 #define CAMEO_KYLE_SHOOED 0x02   // Kyle has told the player to find her own hiding spot (no note yet)

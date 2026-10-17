@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <cstdlib>
 
 extern int cmd_enemy_set(void);
 extern unsigned char g_ItemImageLookupTable[459];
@@ -59,6 +60,39 @@ static const char* s_slotEmd[CAMEO_SLOTS];
 static int s_brianSlot = -1;
 static int s_kyleSlot = -1;
 static void kyle_spawned(void);
+static bool player_has_note(void);
+
+// ---- kept backgrounds (cameo_bg_cached / cameo_bg_keep, Room.cpp) ----------------------
+#define BG_KEEP_CAMS (CAMEO_BG_MASK * 2)   // three cameras' backgrounds, then their mask pages
+static bool s_bgKeepOn;
+static void* s_bgKeep[BG_KEEP_CAMS];
+static int s_bgKeepSize[BG_KEEP_CAMS];
+
+static void bg_keep_off(void)
+{
+    for (int i = 0; i < BG_KEEP_CAMS; i++) {
+        free(s_bgKeep[i]);
+        s_bgKeep[i] = NULL;
+        s_bgKeepSize[i] = 0;
+    }
+    s_bgKeepOn = false;
+}
+
+bool cameo_bg_cached(int cam, void* dst)
+{
+    if (!s_bgKeepOn || cam < 0 || cam >= BG_KEEP_CAMS || s_bgKeep[cam] == NULL) return false;
+    memcpy(dst, s_bgKeep[cam], (size_t)s_bgKeepSize[cam]);
+    return true;
+}
+
+void cameo_bg_keep(int cam, const void* src, int size)
+{
+    if (!s_bgKeepOn || cam < 0 || cam >= BG_KEEP_CAMS || s_bgKeep[cam] != NULL || size <= 0) return;
+    s_bgKeep[cam] = malloc((size_t)size);
+    if (s_bgKeep[cam] == NULL) return;            // short of memory: it just unpacks every time
+    memcpy(s_bgKeep[cam], src, (size_t)size);
+    s_bgKeepSize[cam] = size;
+}
 
 const char* cameo_emd_path(const Entity* em)
 {
@@ -100,9 +134,13 @@ static int level_of_gain(int full, float g)
     return v < -4000 ? -4000 : v;
 }
 
-static void music_start(void)
+// Opening the track is a disc read the game waits for: done in the middle of Kyle's scene
+// it stuttered the picture and the voice (Brian 10/16). His scene opens it during the
+// door into the room (music_preload, silent and not started) and only starts it later.
+static bool s_musicPreloaded;
+
+static void music_open(void)
 {
-    if (s_musicBank != 0) return;
     char path[260];
     sprintf(path, "%s", GAME_DATA_ROOT "sound\\bgm_56.wav");
     findAndOpenFile(path);
@@ -111,6 +149,23 @@ static void music_start(void)
 #ifdef RE1_DREAMCAST
     dc_audio_mark_music(s_musicBank);
 #endif
+    pan_set(s_musicBank, 0);
+    set_volume(s_musicBank, -10000);
+}
+
+static void music_preload(void)
+{
+    if (s_musicBank != 0) return;
+    music_open();
+    s_musicPreloaded = s_musicBank != 0;
+}
+
+static void music_start(void)
+{
+    if (s_musicBank != 0 && !s_musicPreloaded) return;
+    if (s_musicBank == 0) music_open();
+    if (s_musicBank == 0) return;
+    s_musicPreloaded = false;
     s_musicVol = MUSIC_SILENT;
     s_musicTarget = MUSIC_UNDER;
     pan_set(s_musicBank, 0);
@@ -121,6 +176,7 @@ static void music_start(void)
 static void music_stop(void)
 {
     s_roomFading = false;
+    s_musicPreloaded = false;
     s_musicRiseMs = 0;
     if (s_musicBank == 0) return;
     destroySndBank(s_musicBank);         // the Dreamcast backend fades a music bank out first
@@ -137,6 +193,7 @@ static void music_update(void)
             if (g_SndBank[i].handle != 0) set_volume(g_SndBank[i].handle, v);
         }
     }
+    if (s_musicPreloaded) return;           // opened, waiting for its cue
     if (s_musicBank != 0 && s_musicRiseMs != 0) {
         const float t = (float)(now - s_musicRiseStart) / (float)s_musicRiseMs;
         if (t >= 1.0f) {
@@ -160,6 +217,7 @@ static void music_update(void)
 void cameo_room_spawn(void)
 {
     music_stop();                        // a new room: the player has left the shed
+    bg_keep_off();
     memset(s_slotEmd, 0, sizeof(s_slotEmd));
     s_brianSlot = -1;
     s_kyleSlot = -1;
@@ -219,6 +277,9 @@ void cameo_room_spawn(void)
     if (spot->stage == CAMEO_GUARD_STAGE && spot->room == CAMEO_GUARD_ROOM) {
         s_kyleSlot = slot;
         kyle_spawned();
+        if (player_has_note()) music_preload();     // his scene will want it: open it behind the door
+        // his scene will cut between the cameras (not when he only sits: shooed, no note)
+        s_bgKeepOn = player_has_note() || (g_BioCard.cameoProgress & CAMEO_KYLE_SHOOED) == 0;
     }
     dbg_printf("[cameo] stage %u room %02X: %s in slot %d\n",
                (unsigned int)get_stage_id(), (unsigned int)g_roomId, spot->emd, slot);
@@ -264,7 +325,9 @@ static int pocket_count(void)
     return ((g_playerEntity.id & 3) == CHAR_JILL) ? 8 : 6;
 }
 
-static bool give_item(unsigned char id, unsigned char qty)
+static bool s_itemsDirty;        // Kyle's scene changed the pockets; their pictures reload when it ends
+
+static bool give_item(unsigned char id, unsigned char qty, bool later = false)
 {
     ItemSlot* pockets = (ItemSlot*)g_ItemSlotsPointer;
     bool placed = false;
@@ -276,7 +339,8 @@ static bool give_item(unsigned char id, unsigned char qty)
         }
     }
     if (placed) {
-        LoadHeldItemsImages();           // a pocket shows the picture loaded for it
+        if (later) s_itemsDirty = true;
+        else LoadHeldItemsImages();      // a pocket shows the picture loaded for it
     }
     for (int i = 0; i < 48 && !placed; i++) {
         if (g_itemboxSlots[i].Id == 0) {
@@ -549,7 +613,6 @@ static const KCue s_kA[] = {
     { 3850, KC_GEST, KA_POINT, 0 },
     { 3850, KC_ZOOM, 140, 500 },
     { 5950, KC_GEST, KA_ARMS_CROSS, 0 },
-    { 6300, KC_CAM, 0, 180 }, { 6300, KC_FOCUS, FOCUS_PLAYER, 0 },
     { 8000, KC_NEXT, NEXT_AFTER_A, 0 },
 };
 
@@ -585,7 +648,7 @@ static const KCue s_kReturn[] = {
 // 32.71 "Good luck."  33.53 "Goodbye."
 static const KCue s_kB[] = {
     {     0, KC_PARM, 1, 0 },
-    {     0, KC_CAM, 1, 150 }, { 0, KC_FOCUS, FOCUS_BOTH, 0 },
+    {     0, KC_ZOOM, 150, 600 }, { 0, KC_FOCUS, FOCUS_BOTH, 1 },
     {   600, KC_VOICE, 2, 0 },
     {   700, KC_GEST, KA_LOOK_NOTE, 0 },
     {  1900, KC_CAM, 0, 190 }, { 1900, KC_FOCUS, FOCUS_BOTH, 0 },     // the hand-off, from her side
@@ -606,8 +669,8 @@ static const KCue s_kB[] = {
     { 18400, KC_GEST, KA_MY_HEAD, 0 },
     { 20800, KC_GEST, KA_MY_NAME, 0 },
     { 21900, KC_GEST, KA_THANKS, 0 },
-    { 21900, KC_CAM, 0, 150 }, { 21900, KC_FOCUS, FOCUS_BOTH, 0 },
-    { 23800, KC_CAM, 1, 140 }, { 23800, KC_FOCUS, FOCUS_KYLE, 0 },
+    { 21900, KC_ZOOM, 130, 800 }, { 21900, KC_FOCUS, FOCUS_BOTH, 1 },
+    { 23800, KC_ZOOM, 150, 800 }, { 23800, KC_FOCUS, FOCUS_KYLE, 1 },
     { 23800, KC_GEST, KA_ACCORDING, 0 },
     { 26400, KC_GEST, KA_POCKET, 0 },
     { 26900, KC_PROP, KYLE_NOTE_JOINT, 0 },
@@ -719,7 +782,7 @@ static void take_note(void)
             pockets[i].qty = 0;
         }
     }
-    LoadHeldItemsImages();
+    s_itemsDirty = true;
     dbg_printf("[cameo] Kyle has the note\n");
 }
 
@@ -829,6 +892,9 @@ static void kyle_cut(int cam)
     }
     g_CurrentRdtDataTypePtr = (void*)zonePtr;
     cut_set();
+    // cut_set holds the old picture two frames (StMask 0,2); the new background and its masks
+    // are ready by now, and in a scene those held frames read as a stutter on every cut.
+    StMask(1, 0);
 }
 
 // A point of the room on the 640x480 picture, through the current camera (the same
@@ -897,6 +963,11 @@ static void camera_update(Entity* k)
 
 static void kyle_release(void)
 {
+    bg_keep_off();
+    if (s_itemsDirty) {
+        LoadHeldItemsImages();
+        s_itemsDirty = false;
+    }
     s_pArmPose = 0;
     s_pWalking = false;
     s_pFacing = false;
@@ -1046,6 +1117,16 @@ static void kyle_update(void)
         if (ms >= s_kSlideMs) s_kSlideMs = 0;
     }
 
+    {
+        // a frame that took long (a load in the middle of the scene shows here)
+        static unsigned int s_lastFrame;
+        const unsigned int t = plat_time_ms();
+        if (s_lastFrame != 0 && t - s_lastFrame > 60) {
+            dbg_printf("[cameo] slow frame %u ms (section %d at %u ms)\n", t - s_lastFrame, s_kSection, t - s_kSecStart);
+        }
+        s_lastFrame = t;
+    }
+
     // the cues
     while (s_kState == KS_PLAYING && s_kCue < s_kSectionLen[s_kSection]) {
         const unsigned int now = plat_time_ms();
@@ -1101,7 +1182,7 @@ static void kyle_update(void)
             s_zoomStart = now;
             s_zoomMs = (unsigned int)c.b;
             break;
-        case KC_FOCUS:    s_focus = c.a; s_focusSnap = true; break;
+        case KC_FOCUS:    s_focus = c.a; s_focusSnap = c.b == 0; break;     // b: ease over to it
         case KC_PWALK:
             s_pWalkX = c.a;
             s_pWalkZ = c.b;
@@ -1114,7 +1195,7 @@ static void kyle_update(void)
         case KC_PNOD:     player_nod(); break;
         case KC_TAKE_NOTE: take_note(); break;
         case KC_GIVE_HERB:
-            dbg_printf("[cameo] the green herb: %s\n", give_item(ITEM_GREEN_HERB, 1) ? "given" : "no room anywhere");
+            dbg_printf("[cameo] the green herb: %s\n", give_item(ITEM_GREEN_HERB, 1, true) ? "given" : "no room anywhere");
             break;
         case KC_ROOM_FADE:
             s_roomFading = true;

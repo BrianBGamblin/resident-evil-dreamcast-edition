@@ -6,7 +6,9 @@
 #include <cstdio>
 #include "../system/AssetPath.h"
 #include "../DebugPrint.h"
+#include "../platform/platform.h"
 #include "dc/ArrangeStages.h"   // room_file_stage()
+#include "dc/Cameo.h"           // cameo_bg_cached / cameo_bg_keep
 
 extern void SetSpriteBufferFlag(void);
 
@@ -30,15 +32,20 @@ void cut_set(void) // 0x004628c0
 
         *(unsigned short*)&g_TextureBankCell = g_SavedTextureBankID;
 
+        const DWORD t0 = plat_time_ms();
         Room_LoadCameraSprites();
 
         if ((g_main_state_flags & MSF_ROOM_TRANSITION) != 0) {
             return;
         }
 
+        const DWORD t1 = plat_time_ms();
         Room_SetupCamera();
         load_room_bg_image();
+        const DWORD t2 = plat_time_ms();
         Room_ApplySpriteFlags();
+        dbg_printf("[bg] cut: sprites %lu ms, camera+picture %lu ms, flags %lu ms\n", (unsigned long)(t1 - t0),
+                   (unsigned long)(t2 - t1), (unsigned long)(plat_time_ms() - t2));
     }
     printf("cut set  end\n");
 }
@@ -761,7 +768,11 @@ void load_room_masks(int param_1) // 0x00475a90
         } else {
             pakData = &g_bgMaskDataBuffer[g_bgMaskOffsets[param_1]];
         }
-        unpack_pakfile_(pakData, g_TimImageBuffer__bitmap);
+        // Port-added: kept during a cameo scene, as the backgrounds are (load_room_bg_image).
+        if (!cameo_bg_cached(CAMEO_BG_MASK + param_1, g_TimImageBuffer__bitmap)) {
+            const int unpacked = unpack_pakfile_(pakData, g_TimImageBuffer__bitmap);
+            cameo_bg_keep(CAMEO_BG_MASK + param_1, g_TimImageBuffer__bitmap, unpacked);
+        }
         // The original passes texture-set parameter 0 here. Its legacy page
         // handle is stored in texture set 4 internally (SetupFull adds the 4),
         // while this port keeps the D3D SRV at the direct slot - see
@@ -923,7 +934,14 @@ void load_room_bg_image(void) // 0x004629c0
         pakData = &g_bgCacheBuffer[g_bgCameraOffsets[g_roomCameraId + 1]];
     }
 
-    unpack_pakfile_(pakData, g_TimImageBuffer);
+    // Port-added: a cameo scene keeps each camera's unpacked picture while it cuts between
+    // them (dc/Cameo.cpp), saving the unpack (~75 ms on the console) on every cut after the first.
+    const DWORD tUnpack = plat_time_ms();
+    if (!cameo_bg_cached(g_roomCameraId, g_TimImageBuffer)) {
+        const int unpacked = unpack_pakfile_(pakData, g_TimImageBuffer);
+        cameo_bg_keep(g_roomCameraId, g_TimImageBuffer, unpacked);
+    }
+    const DWORD tShow = plat_time_ms();
 
     int width, height;
     if ((g_main_state_flags2 & MSF2_SCREEN_BORDER) == 0) {
@@ -936,6 +954,8 @@ void load_room_bg_image(void) // 0x004629c0
 
     display_image(8, g_TimImageBuffer__bitmap, width, height);
     title_setup_texture_pages(8, 1);
+    dbg_printf("[bg] camera %d: unpack %lu ms, show %lu ms\n", (int)g_roomCameraId,
+               (unsigned long)(tShow - tUnpack), (unsigned long)(plat_time_ms() - tShow));
     // empty_00470960(8): empty in the original - call dropped
 }
 
