@@ -8,6 +8,9 @@
 #include "dc/ArrangeStages.h"     // room_file_stage(), STAGE_ARRANGE_FIRST
 #include "dc/ArrangeSoundRows.h"  // dc_arrange_snd_slots()
 #include "../DebugPrint.h"
+#ifdef RE1_DREAMCAST
+void dc_subs_start(const char* clip);   // platform/dreamcast/dc_subtitles.cpp
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1287,6 +1290,9 @@ static void voice_load_and_play(unsigned int id)
         }
         set_volume(g_BgmSoundBank, volume);
         SetSndSlot(g_BgmSoundBank, 0);
+#ifdef RE1_DREAMCAST
+        dc_subs_start(path);     // SUBTITLES (dc_subtitles.cpp)
+#endif
     }
 }
 
@@ -1309,6 +1315,9 @@ void dc_voice_play_file(const char* name)
         pan_set(g_BgmSoundBank, 0);
         set_volume(g_BgmSoundBank, g_voiceVolume);
         SetSndSlot(g_BgmSoundBank, 0);
+#ifdef RE1_DREAMCAST
+        dc_subs_start(path);     // SUBTITLES (dc_subtitles.cpp)
+#endif
     }
 }
 

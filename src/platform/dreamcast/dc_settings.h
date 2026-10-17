@@ -32,7 +32,7 @@ struct DcSettings {
     int8_t volVoice;    // DIALOGUE VOLUME, the same scale
     int8_t brothers;    // LOST BROTHERS SCENARIO: 1 = Brian and Kyle are in the game (dc/Cameo.cpp); off by default
     int8_t analogRun;   // ANALOG RUN (FULL TILT): 1 = the stick pushed nearly all the way forward runs (GameLoop.cpp)
-    int8_t reserved[1];
+    int8_t subtitles;   // SUBTITLES: 1 = spoken lines shown at the foot of the picture (dc_subtitles.cpp); off by default
 };
 
 extern DcSettings g_dcSet;
@@ -59,6 +59,10 @@ void audio_apply_levels(void);
 // renderer's call at the end of a frame.
 void dc_notice(const char* line1, const char* line2);
 void dc_notice_draw(void);
+// SUBTITLES (dc_subtitles.cpp): a voice clip starts (its file name) / ends; drawn each frame.
+void dc_subs_start(const char* clip);
+void dc_subs_stop(void);
+void dc_subs_draw(void);
 void dc_meter_text(const char* line);
 
 // Camera zoom for the cameo scenes (MarniDX_PVR.cpp): the picture magnified `zoom`

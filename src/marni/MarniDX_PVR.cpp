@@ -869,6 +869,7 @@ void MarniDX::Present()
 
     s_zoomOff = true;
     if (g_dcSet.meter) DrawMeter(this);
+    dc_subs_draw();
     dc_notice_draw();
     s_zoomOff = false;
     AssignDepth(p);

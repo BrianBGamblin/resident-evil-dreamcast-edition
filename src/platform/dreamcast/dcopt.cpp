@@ -44,7 +44,7 @@ uint32_t plat_script_cont_buttons(void);
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
 // RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off; RDC5: VIBRATION, on;
 // RDC6: the three volumes, 10; RDC7: ANALOG RUN, on).
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 10, 10, 10, 0, 1, {0} };
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 10, 10, 10, 0, 1, 0 };
 
 // DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
@@ -152,6 +152,7 @@ const Option kOptions[] = {
     { "MUSIC VOLUME",            &g_dcSet.volMusic, 0, 15,  K_LEVEL },
     { "SOUND EFFECTS VOLUME",    &g_dcSet.volSfx,  0,  15,  K_LEVEL },
     { "DIALOGUE VOLUME",         &g_dcSet.volVoice, 0, 15,  K_LEVEL },
+    { "SUBTITLES",               &g_dcSet.subtitles, 0, 1,  K_OFFON },
     { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
     { "LOST BROTHERS SCENARIO",  &g_dcSet.brothers, 0, 1,  K_OFFON },
     { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON },
@@ -362,14 +363,14 @@ void dcopt_load(void)
         s.volMusic = s.volSfx = s.volVoice = 10;
         s.brothers = 0;
         s.analogRun = 1;
-        s.reserved[0] = 0;
+        s.subtitles = 0;
         got = (int)sizeof(s);
     }
     if (got == (int)sizeof(s) && s.magic == SET_MAGIC &&
         s.volMusic >= 0 && s.volMusic <= 15 && s.volSfx >= 0 && s.volSfx <= 15 && s.volVoice >= 0 && s.volVoice <= 15 &&
         s.width >= 80 && s.width <= 100 && s.height >= 80 && s.height <= 100 &&
         s.posX >= -16 && s.posX <= 16 && s.posY >= -16 && s.posY <= 16 &&
-        s.brothers >= 0 && s.brothers <= 1 && s.analogRun >= 0 && s.analogRun <= 1) {
+        s.brothers >= 0 && s.brothers <= 1 && s.analogRun >= 0 && s.analogRun <= 1 && s.subtitles >= 0 && s.subtitles <= 1) {
         g_dcSet = s;
         s_saved = s;
         printf("[DCOPT] settings loaded from the memory card\n");
@@ -426,9 +427,9 @@ void dcopt_frame(void)
     dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
     dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
 
-    Text(176, 30, COL_TITLE, "DREAMCAST OPTIONS");
+    Text(176, 18, COL_TITLE, "DREAMCAST OPTIONS");
     for (int i = 0; i < kOptionCount; i++) {
-        const int y = 50 + i * 15;     // 24 rows above the help lines at 426
+        const int y = 40 + i * 15;     // 26 rows above the help lines at 438
         const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, kOptions[i].label);
@@ -436,7 +437,7 @@ void dcopt_frame(void)
         ValueText(kOptions[i], value, sizeof(value));
         Text(480, y, color, value);
     }
-    Text(64, 426, COL_DIM, "LEFT / RIGHT CHANGE    B CLOSE");
-    Text(64, 446, COL_DIM, "OPEN ANYWHERE: L + R + START");
+    Text(64, 438, COL_DIM, "LEFT / RIGHT CHANGE    B CLOSE");
+    Text(64, 456, COL_DIM, "OPEN ANYWHERE: L + R + START");
     dx->Present();
 }

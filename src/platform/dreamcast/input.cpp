@@ -37,6 +37,7 @@ static int s_scriptCount = -1;   // -1 = not loaded yet
 // "SAVE" in the script is not a button: it writes the game to save slot 1 through
 // the debug quick save (the same file image the typewriter writes), to test saving.
 // "DCOPT" opens Dreamcast Options, as L + R + START does on the pad.
+// "<seconds> SUBS <0|1>" turns SUBTITLES off or on.
 #define SCRIPT_DCOPT 0x40000000u
 #define SCRIPT_SAVE 0x80000000u
 // "<seconds> ROOM <stage> <room>" jumps to a room (stage 0-based, room in hex
@@ -99,6 +100,10 @@ static DWORD ScriptMask(void)
                 }
                 {
                     float at = 0.0f; int value = 0;
+                    if (sscanf(line, "%f SUBS %d", &at, &value) == 2) {         // SUBTITLES on (1) or off (0)
+                        if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 300000 + value, false };
+                        continue;
+                    }
                     if (sscanf(line, "%f CRASH %d", &at, &value) == 2) {        // test the crash report: 1 a bad read, 2 a hang
                         if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 3000 + value, false };
                         continue;
@@ -204,6 +209,11 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 300000) {
+                g_dcSet.subtitles = (int8_t)(s_healths[i].value - 300000);
+                printf("[SCRIPT] subtitles %d\n", (int)g_dcSet.subtitles);
+                continue;
+            }
             if (s_healths[i].value >= 200000) {
                 extern void cameo_inspect(int code);    // dc/Cameo.cpp
                 cameo_inspect(s_healths[i].value - 200000);
