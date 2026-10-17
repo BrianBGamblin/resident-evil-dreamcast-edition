@@ -1,6 +1,7 @@
 // FileLoader.cpp - Asset file loading implementation
 // Original function: LoadFile at 0x00411e10 (Ghidra)
 // Handles fopen/fread with retry logic and path resolution
+#include <cstring>
 #include "../Globals.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
@@ -19,8 +20,19 @@
 //   4. On success: fseek to end, ftell for size, fseek back, fread into buffer
 //   5. On failure after retries: show error message, return -1
 // ============================================================================
+#ifdef RE1_DC_TRACE
+char dc_tex_file[16];   // trace: the last file loaded, for the texture made from it (MarniDX_PVR.cpp)
+#endif
+
 size_t LoadFile(const char* path, void* buffer, unsigned char flags)
 {
+#ifdef RE1_DC_TRACE
+    {
+        const char* b = path;
+        for (const char* c = path; *c; ++c) if (*c == '\\' || *c == '/') b = c + 1;
+        strncpy(dc_tex_file, b, sizeof(dc_tex_file) - 1);
+    }
+#endif
     // Paths arrive already rooted at GAME_DATA_ROOT (see system/AssetPath.h).
     // ResolveAssetRoot remaps that compile-time root to the config-selected one
     // (config.ini [Assets] Version), a no-op unless the JPN tree is active.

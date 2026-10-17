@@ -188,9 +188,14 @@ void load_global_assets(void)
     ProcessTextureImage(g_DataBuffer, 1, 0, 2);
 
     // Load Options menu textures (24bits)
+#ifndef RE1_DREAMCAST
+    // Not on the Dreamcast: the PC's options screen (key and display set-up) only opens on
+    // pad code 0x900 or the pause key, which no Dreamcast button gives (Dreamcast Options
+    // replaces it). The page was 128 KB of video memory never drawn.
     LoadFile(GAME_DATA_ROOT "data\\Optkey03.tim", g_DataBuffer, 0x20);
     g_TextureBankID = 2;
     LoadTexturePage(g_DataBuffer, 2, 0, 0xB, 0, 0, 0, 0);
+#endif
 
     // Load Main menu textures (8bits)
     LoadFile(GAME_DATA_ROOT "data\\status.tim", g_DataBuffer, 0x20);
