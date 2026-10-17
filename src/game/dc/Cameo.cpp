@@ -19,6 +19,9 @@
 #include "../PrintText.h"      // STR()
 #include "../../marni/MarniSound.h"
 #include "../../system/AssetPath.h"
+#ifdef RE1_DREAMCAST
+#include "../../platform/dreamcast/dc_settings.h"   // g_dcSet.brothers
+#endif
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -223,6 +226,11 @@ void cameo_room_spawn(void)
     s_kyleSlot = -1;
     s_sceneStep = -1;
     if ((g_main_state_flags2 & MSF2_ATTRACT_DEMO) != 0) return;
+#ifdef RE1_DREAMCAST
+    // the LOST BROTHERS SCENARIO (Dreamcast Options, off by default): without it the game
+    // is the original; switched on or off it takes effect at the next room
+    if (g_dcSet.brothers == 0) return;
+#endif
 
     const CameoSpot* spot = NULL;
     for (unsigned int i = 0; i < sizeof(s_spots) / sizeof(s_spots[0]); i++) {
@@ -1232,6 +1240,9 @@ void cameo_after_player(void)
 void cameo_script(int v)
 {
     g_BioCard.cameoProgress = (unsigned char)(v & 0xFF);
+#ifdef RE1_DREAMCAST
+    g_dcSet.brothers = 1;               // a test of the scenes wants the scenario on
+#endif
     if ((v & 0x100) != 0 && !player_has_note()) cameo_give_note();
     dbg_printf("[cameo] script: progress %02X, note %d\n", (unsigned int)g_BioCard.cameoProgress,
                player_has_note() ? 1 : 0);

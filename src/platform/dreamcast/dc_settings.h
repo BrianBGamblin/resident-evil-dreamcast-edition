@@ -30,7 +30,8 @@ struct DcSettings {
     int8_t volMusic;    // MUSIC VOLUME, 0..15 tenths of the game's own level (10 = as the game sets it)
     int8_t volSfx;      // SOUND EFFECTS VOLUME, the same scale
     int8_t volVoice;    // DIALOGUE VOLUME, the same scale
-    int8_t reserved[3];
+    int8_t brothers;    // LOST BROTHERS SCENARIO: 1 = Brian and Kyle are in the game (dc/Cameo.cpp); off by default
+    int8_t reserved[2];
 };
 
 extern DcSettings g_dcSet;
