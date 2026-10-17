@@ -195,9 +195,8 @@ void cameo_room_spawn(void)
 static constexpr auto s_noteName = STR("CARETAKER'S NOTE\x07");
 // Brian's words; spelling and punctuation only. STR's escapes are doubled
 // (ItemDescriptions.cpp): \\n a new line, \\p the next page.
-static constexpr auto s_noteText = STR("Kyle, if you read this,\\nI'll be in the lounge we\\p "
-                                       "always take extra breaks\\nin. I just hope you're\\p "
-                                       "all right.\\n                - Brian");
+static constexpr auto s_noteText = STR("Kyle, if you read this,\\nI'll be in the main hall.\\p "
+                                       "I just hope you're\\nall right.\\n                - Brian");
 
 const unsigned char* cameo_item_name(unsigned char itemId)
 {
