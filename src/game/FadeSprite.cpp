@@ -503,6 +503,33 @@ void DrawFadeSpr(void)
             py[c] = ((matrix_t1 + offY - (vy[c] - matrix_t1)) * g_sceneRenderParam)
                     / vz[c] + 120;
         }
+#ifdef RE1_DREAMCAST
+        {
+            // ATMOSPHERE: the shadow falls away from the nearest lamp in the picture (or, for an
+            // instant, from a shot), drawn out along the floor as it would be (dc_atmos.cpp).
+            // Only the grey shadow: the death blood pool (red tint) stays where it is.
+            extern int dc_atmos_shadow(float x, float y, float* ux, float* uy, float* amount);
+            const unsigned char* tint = (const unsigned char*)FS_REC(i) + 0x1C + (unsigned int)g_spriteAnimActive * 0x28;
+            float cxs = 0.0f, cys = 0.0f;
+            for (int c = 0; c < n; c++) { cxs += (float)px[c]; cys += (float)py[c]; }
+            cxs /= (float)n; cys /= (float)n;
+            float ux, uy, amount;
+            if (tint[0] == tint[1] && tint[1] == tint[2] && dc_atmos_shadow(cxs * 2.0f, cys * 2.0f, &ux, &uy, &amount)) {
+                // stretch along the lamp's direction about the middle, then slide it the same way
+                float reach = 0.0f;
+                for (int c = 0; c < n; c++) {
+                    const float along = ((float)px[c] - cxs) * ux + ((float)py[c] - cys) * uy;
+                    if (along > reach) reach = along;
+                }
+                for (int c = 0; c < n; c++) {
+                    const float along = ((float)px[c] - cxs) * ux + ((float)py[c] - cys) * uy;
+                    const float move = along * amount + reach * amount;
+                    px[c] += (int)(ux * move);
+                    py[c] += (int)(uy * move);
+                }
+            }
+        }
+#endif
         // Depth (the sort key / alpha) comes from the ENTITY corners at
         // quad+0x2C - the original's RotAverage4 input - not the drawn
         // viewport quad. The entity rectangle is the actual ground footprint

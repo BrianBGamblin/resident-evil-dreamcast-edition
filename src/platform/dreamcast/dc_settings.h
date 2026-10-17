@@ -72,7 +72,8 @@ void dc_meter_text(const char* line);
 void dc_atmos_capture(const uint16_t* ps1, int w, int h, int stage, int room, int camera);  // a room picture shown
 void dc_atmos_picture(void);           // display_image: some other picture is shown
 void dc_atmos_bg_drawn(void);          // the room picture went down this frame (Rendering.cpp)
-void dc_atmos_object(float sx, float sy, float vz, float mul[3]);   // a model's light, by where it is
+int dc_atmos_object(const float view[3], float cx, float cy, float kx, float ky, float mul[3], float dir[3], float col[3]);
+int dc_atmos_shadow(float x, float y, float* ux, float* uy, float* amount);   // a ground shadow's stretch
 void dc_atmos_muzzle(float sx, float sy, float k);                  // a shot's flash on the picture
 void dc_atmos_draw(void);              // after the models, before the game's text and fades
 extern int dc_muzzle_long;             // a test script's second-long flash, to photograph

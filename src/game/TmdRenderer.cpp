@@ -377,7 +377,7 @@ static float s_flashX = 0.0f, s_flashY = 0.0f, s_flashZ = 0.0f;
 #ifdef RE1_DREAMCAST
 // ATMOSPHERE (platform/dreamcast/dc_atmos.cpp): a model's light by where it stands in the
 // picture; the shot's flash on the picture itself.
-void dc_atmos_object(float sx, float sy, float vz, float mul[3]);
+int dc_atmos_object(const float view[3], float cx, float cy, float kx, float ky, float mul[3], float dir[3], float col[3]);
 void dc_atmos_muzzle(float sx, float sy, float k);
 #endif
 
@@ -679,7 +679,7 @@ void FlushTmdObjects(void)
             // The ambient colour's three divisions leave the vertex loop as well,
             // and a light with no colour adds nothing, so it is left out.
             float ambR = 0.0f, ambG = 0.0f, ambB = 0.0f;
-            float litDir[4][3], litCol[4][3];
+            float litDir[6][3], litCol[6][3];
             int   litCount = 0;
             if (!unlit) {
                 const TmdLightState* ls = &g_tmdLight[i];
@@ -697,14 +697,22 @@ void FlushTmdObjects(void)
                     litCount++;
                 }
 #ifdef RE1_DREAMCAST
-                // ATMOSPHERE: lit as the picture is lit where it stands, a little dimmer far off
+                // ATMOSPHERE: lit as the picture is lit where it stands, a little dimmer far off,
+                // and the nearest lamp in the picture lights the side of it that faces the lamp
                 if (M[14] > nearZ) {
-                    const float iz = fg / M[14];
-                    float mul[3];
-                    dc_atmos_object(cx + M[12] * iz * scaleX, cy - M[13] * iz * scaleY, M[14], mul);
+                    const float view[3] = { M[12], M[13], M[14] };
+                    float mul[3], ld[3], lc[3];
+                    const int lamp = dc_atmos_object(view, cx, cy, fg * scaleX, fg * scaleY, mul, ld, lc);
                     ambR *= mul[0]; ambG *= mul[1]; ambB *= mul[2];
                     for (int li = 0; li < litCount; li++) {
                         litCol[li][0] *= mul[0]; litCol[li][1] *= mul[1]; litCol[li][2] *= mul[2];
+                    }
+                    if (lamp) {
+                        litDir[litCount][0] = -(M[0] * ld[0] + M[1] * ld[1] + M[2]  * ld[2]);
+                        litDir[litCount][1] = -(M[4] * ld[0] + M[5] * ld[1] + M[6]  * ld[2]);
+                        litDir[litCount][2] = -(M[8] * ld[0] + M[9] * ld[1] + M[10] * ld[2]);
+                        litCol[litCount][0] = lc[0]; litCol[litCount][1] = lc[1]; litCol[litCount][2] = lc[2];
+                        litCount++;
                     }
                 }
 #endif
