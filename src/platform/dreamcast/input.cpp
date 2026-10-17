@@ -59,6 +59,10 @@ void DebugScript_Typewriter(void);      // "<seconds> TYPEWRITER": the save flow
 extern "C" unsigned dc_sim_seeks;   // kos_fs_iso9660.c: seeks counted by the slow-drive test
 extern int dc_sim_slow_movie_ms;    // video.cpp: "<any> SLOWMOVIE <ms>" slows the movie decoder
 static DWORD s_endingAtMs = 0;
+// "<seconds> STICK <y> <hold>": the analog stick held forward/back at y (-128..127) for hold
+// seconds, as the controller would report it (tests ANALOG RUN).
+static struct { DWORD fromMs, toMs; int y; } s_sticks[8];
+static int s_stickCount = 0;
 static int s_endingSurvivors = 0;
 
 static DWORD ScriptButton(const char* name)
@@ -97,6 +101,11 @@ static DWORD ScriptMask(void)
                     float at = 0.0f; int value = 0;
                     if (sscanf(line, "%f CRASH %d", &at, &value) == 2) {        // test the crash report: 1 a bad read, 2 a hang
                         if (s_healthCount < 8) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 3000 + value, false };
+                        continue;
+                    }
+                    float hold = 0.0f;
+                    if (sscanf(line, "%f STICK %d %f", &at, &value, &hold) == 3) {
+                        if (s_stickCount < 8) s_sticks[s_stickCount++] = { (DWORD)(at * 1000.0f), (DWORD)((at + hold) * 1000.0f), value };
                         continue;
                     }
                     if (sscanf(line, "%f CAMEO %d", &at, &value) == 2) {        // cameo progress bits; +256 = Brian's note in a pocket
@@ -259,11 +268,17 @@ static DWORD BuildPadMask(void)
     cont_state_t* st = (cont_state_t*)maple_dev_status(dev);
     if (st == NULL) return 0;
     dc_stick_y = st->joyy;
+    {
+        const DWORD now = plat_time_ms();
+        for (int i = 0; i < s_stickCount; i++) {
+            if (now >= s_sticks[i].fromMs && now < s_sticks[i].toMs) dc_stick_y = s_sticks[i].y;
+        }
+    }
 
     DWORD mask = 0;
 
-    if ((st->buttons & CONT_DPAD_UP)    || st->joyy < -kStickDeadzone) mask |= 1;
-    if ((st->buttons & CONT_DPAD_DOWN)  || st->joyy >  kStickDeadzone) mask |= 2;
+    if ((st->buttons & CONT_DPAD_UP)    || dc_stick_y < -kStickDeadzone) mask |= 1;
+    if ((st->buttons & CONT_DPAD_DOWN)  || dc_stick_y >  kStickDeadzone) mask |= 2;
     if ((st->buttons & CONT_DPAD_LEFT)  || st->joyx < -kStickDeadzone) mask |= 4;
     if ((st->buttons & CONT_DPAD_RIGHT) || st->joyx >  kStickDeadzone) mask |= 8;
 
