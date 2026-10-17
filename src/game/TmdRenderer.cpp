@@ -132,6 +132,12 @@ static_assert(sizeof(TmdDrawEntry) == 20, "TmdDrawEntry must stay 20 bytes");
 static TmdDrawEntry  g_tmdQueue[TMD_MAX_QUEUE];
 static int           g_tmdQueueCount = 0;
 static TmdLightState* g_tmdLight = NULL;   // TMD_MAX_QUEUE records, heap, never freed
+#ifdef RE1_DREAMCAST
+// ATMOSPHERE: which character each queued object belongs to (render_entity numbers them; 0 =
+// an object on its own), so a whole body takes one light from the picture, not one a limb.
+static int s_tmdGroupNow = 0, s_tmdGroupNext = 0;
+static int s_tmdGroup[TMD_MAX_QUEUE];
+#endif
 
 // Per-frame triangle pool. Triangles from every queued object are gathered here
 // and submitted only after a global depth sort (see FlushTmdObjects).
@@ -246,6 +252,9 @@ void TmdQueueObject(void* objData, int depth)
         ls->col[i][0] = L[6]; ls->col[i][1] = L[7]; ls->col[i][2] = L[8];
     }
     ls->ambient = g_d3dAmbientColor;
+#ifdef RE1_DREAMCAST
+    s_tmdGroup[idx] = s_tmdGroupNow;
+#endif
 }
 
 // ============================================================================
@@ -279,6 +288,9 @@ void TmdQueueComplexObject(void* objData, void* elem, int depth)
         ls->col[i][0] = L[6]; ls->col[i][1] = L[7]; ls->col[i][2] = L[8];
     }
     ls->ambient = g_d3dAmbientColor;
+#ifdef RE1_DREAMCAST
+    s_tmdGroup[idx] = s_tmdGroupNow;
+#endif
 }
 
 // ============================================================================
@@ -501,6 +513,23 @@ void FlushTmdObjects(void)
         }
 #endif
 
+#ifdef RE1_DREAMCAST
+        // ATMOSPHERE: each character's anchor - its torso (joint 0) or else its first part - and
+        // the light the picture gives it there, worked out once for the whole body.
+        // (a character's parts are queued one after another, so its group is one run)
+        static int s_anchor[TMD_MAX_QUEUE];
+        for (int i = 0; i < queued; ) {
+            const int g = s_tmdGroup[i];
+            int end = i + 1;
+            while (g != 0 && end < queued && s_tmdGroup[end] == g) end++;
+            int a = i;
+            for (int j = i; j < end; j++) if (g_tmdQueue[j].objIndex == 0) { a = j; break; }
+            for (int j = i; j < end; j++) s_anchor[j] = a;
+            i = end;
+        }
+        int   atmosFor = -1, atmosLamp = 0;
+        float atmosMul[3] = { 1.0f, 1.0f, 1.0f }, atmosDir[3], atmosCol[3];
+#endif
         // Triangles are collected across every queued object and submitted only
         // after a per-triangle depth sort. The original inserts each TMD object
         // into the ordering table at a single depth and lets the D3D depth
@@ -699,10 +728,17 @@ void FlushTmdObjects(void)
 #ifdef RE1_DREAMCAST
                 // ATMOSPHERE: lit as the picture is lit where it stands, a little dimmer far off,
                 // and the nearest lamp in the picture lights the side of it that faces the lamp
-                if (M[14] > nearZ) {
-                    const float view[3] = { M[12], M[13], M[14] };
-                    float mul[3], ld[3], lc[3];
-                    const int lamp = dc_atmos_object(view, cx, cy, fg * scaleX, fg * scaleY, mul, ld, lc);
+                const float* AM = (const float*)(g_tmdQueue[s_anchor[i]].objData + 0x08);
+                if (AM[14] > nearZ) {
+                    if (atmosFor != s_anchor[i]) {
+                        atmosFor = s_anchor[i];
+                        const float view[3] = { AM[12], AM[13], AM[14] };
+                        atmosLamp = dc_atmos_object(view, cx, cy, fg * scaleX, fg * scaleY, atmosMul, atmosDir, atmosCol);
+                    }
+                    const float* mul = atmosMul;
+                    const float* ld = atmosDir;
+                    const float* lc = atmosCol;
+                    const int lamp = atmosLamp;
                     ambR *= mul[0]; ambG *= mul[1]; ambB *= mul[2];
                     for (int li = 0; li < litCount; li++) {
                         litCol[li][0] *= mul[0]; litCol[li][1] *= mul[1]; litCol[li][2] *= mul[2];
@@ -1125,6 +1161,9 @@ void render_entity(Entity* ent)
     MATRIX* pJoint = (MATRIX*)((unsigned int)jointIdx * 0x7c + *(int*)(param_1 + 0x98));
 
     update_entity_lighting((VECTOR*)(param_1 + 0x34));
+#ifdef RE1_DREAMCAST
+    s_tmdGroupNow = ++s_tmdGroupNext;
+#endif
 
     do {
         short jointFlags = pJoint->m[0][0];
@@ -1185,6 +1224,9 @@ checkSwitchZone:
         bool done = (jointIdx == 0);
         jointIdx--;
         if (!done) continue;
+#ifdef RE1_DREAMCAST
+        s_tmdGroupNow = 0;
+#endif
         return;
     } while (true);
 }

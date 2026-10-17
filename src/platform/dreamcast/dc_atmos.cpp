@@ -702,8 +702,15 @@ int dc_atmos_object(const float view[3], float cx, float cy, float kx, float ky,
     if (g_dcSet.atmos == 0 || !s_bgThisFrame) return 0;
     const float vz = view[2];
     const float sx = cx + view[0] * kx / vz, sy = cy - view[1] * ky / vz;
-    float c[3];
-    ColourAt(sx, sy, c);
+    // the light around where they stand: the picture about them and the floor below, not only
+    // what is right behind them (a dark doorway at their back cut them out of the room)
+    float c[3] = { 0.0f, 0.0f, 0.0f };
+    static const float kAround[5][2] = { { 0, 0 }, { -70, 0 }, { 70, 0 }, { -40, 70 }, { 40, 70 } };
+    for (int a = 0; a < 5; a++) {
+        float ca[3];
+        ColourAt(sx + kAround[a][0], sy + kAround[a][1], ca);
+        c[0] += ca[0] * 0.2f; c[1] += ca[1] * 0.2f; c[2] += ca[2] * 0.2f;
+    }
     // brighter or darker than the picture as a whole, there: a softened share of it
     const float l = Lum(c[0], c[1], c[2]);
     float k = sqrtf((l + 0.04f) / (s_meanLum + 0.04f));
@@ -718,7 +725,7 @@ int dc_atmos_object(const float view[3], float cx, float cy, float kx, float ky,
     if (haze > 1.0f) haze = 1.0f;
     const float light = k * (1.0f - 0.2f * haze) * s_dim * (1.0f + 0.35f * (s_lightAvg - 1.0f));
     for (int i = 0; i < 3; i++) {
-        float t = 1.0f + (c[i] * m - 1.0f) * 0.18f;
+        float t = 1.0f + (c[i] * m - 1.0f) * 0.12f;
         if (t < 0.85f) t = 0.85f;
         if (t > 1.15f) t = 1.15f;
         mul[i] = light * t;
