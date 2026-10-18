@@ -879,6 +879,8 @@ static void PaceTrace(void)
     static uint64_t last = 0, since = 0;
     static uint32_t frames = 0, late = 0, hitch = 0, worst = 0, ents = 0, lateWork = 0, lateWait = 0, atmos = 0;
     atmos += dc_atmos_us;
+    static uint32_t workSum = 0;
+    workSum += dc_meter_loop_us > dc_meter_wait_us ? dc_meter_loop_us - dc_meter_wait_us : 0;
     const uint64_t now = timer_us_gettime64();
     if (last != 0) {
         const uint32_t d = (uint32_t)(now - last);
@@ -896,11 +898,11 @@ static void PaceTrace(void)
     last = now;
     if (since == 0) since = now;
     if (now - since >= 1000000 && frames > 0) {
-        printf("[PACE] %lu frames, %lu late (%lu work, %lu chip), %lu over 45 ms, worst %lu.%lu ms, %lu.%lu characters, atmosphere %lu us\n",
+        printf("[PACE] %lu frames, %lu late (%lu work, %lu chip), %lu over 45 ms, worst %lu.%lu ms, %lu.%lu characters, atmosphere %lu us, work %lu us\n",
                (unsigned long)frames, (unsigned long)late, (unsigned long)lateWork, (unsigned long)lateWait,
                (unsigned long)hitch, (unsigned long)(worst / 1000), (unsigned long)(worst / 100 % 10),
-               (unsigned long)(ents / frames), (unsigned long)(ents * 10 / frames % 10), (unsigned long)(atmos / frames));
-        since = now; frames = late = hitch = worst = ents = lateWork = lateWait = atmos = 0;
+               (unsigned long)(ents / frames), (unsigned long)(ents * 10 / frames % 10), (unsigned long)(atmos / frames), (unsigned long)(workSum / frames));
+        since = now; frames = late = hitch = worst = ents = lateWork = lateWait = atmos = workSum = 0;
     }
 #endif
     dc_pace_entities = 0;

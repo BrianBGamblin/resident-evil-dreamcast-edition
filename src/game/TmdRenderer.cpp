@@ -744,11 +744,34 @@ void FlushTmdObjects(void)
                         litCol[li][0] *= mul[0]; litCol[li][1] *= mul[1]; litCol[li][2] *= mul[2];
                     }
                     if (lamp) {
-                        litDir[litCount][0] = -(M[0] * ld[0] + M[1] * ld[1] + M[2]  * ld[2]);
-                        litDir[litCount][1] = -(M[4] * ld[0] + M[5] * ld[1] + M[6]  * ld[2]);
-                        litDir[litCount][2] = -(M[8] * ld[0] + M[9] * ld[1] + M[10] * ld[2]);
-                        litCol[litCount][0] = lc[0]; litCol[litCount][1] = lc[1]; litCol[litCount][2] = lc[2];
-                        litCount++;
+                        float d0 = -(M[0] * ld[0] + M[1] * ld[1] + M[2]  * ld[2]);
+                        float d1 = -(M[4] * ld[0] + M[5] * ld[1] + M[6]  * ld[2]);
+                        float d2 = -(M[8] * ld[0] + M[9] * ld[1] + M[10] * ld[2]);
+                        if (litCount < 3) {
+                            litDir[litCount][0] = d0; litDir[litCount][1] = d1; litDir[litCount][2] = d2;
+                            litCol[litCount][0] = lc[0]; litCol[litCount][1] = lc[1]; litCol[litCount][2] = lc[2];
+                            litCount++;
+                        } else {
+                            // The room already has its three lights: fold the lamp into the weakest of
+                            // them (directions weighted by strength, colours added), so a model costs no
+                            // more lighting work than in the original game (Brian's stairs video: three
+                            // zombies took the console's work to 33 ms).
+                            int w = 0;
+                            float ws = 1e9f;
+                            for (int li = 0; li < litCount; li++) {
+                                const float sum = litCol[li][0] + litCol[li][1] + litCol[li][2];
+                                if (sum < ws) { ws = sum; w = li; }
+                            }
+                            const float wl = lc[0] + lc[1] + lc[2];
+                            float x = litDir[w][0] * ws + d0 * wl, y = litDir[w][1] * ws + d1 * wl, z = litDir[w][2] * ws + d2 * wl;
+                            const float n = sqrtf(x * x + y * y + z * z);
+                            if (n > 1e-6f) {
+                                // keep the length the directions had (the model space may be scaled)
+                                const float len = sqrtf(d0 * d0 + d1 * d1 + d2 * d2) / n;
+                                litDir[w][0] = x * len; litDir[w][1] = y * len; litDir[w][2] = z * len;
+                            }
+                            litCol[w][0] += lc[0]; litCol[w][1] += lc[1]; litCol[w][2] += lc[2];
+                        }
                     }
                 }
 #endif

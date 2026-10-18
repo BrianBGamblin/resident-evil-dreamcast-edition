@@ -42,7 +42,16 @@
 #define MAX_BANKS       81              // 1..80
 #define RAM_BANK_MAX    (128 * 1024)    // bytes of PCM
 #define RAM_TOTAL_MAX   (1280 * 1024)   // the heap has little over 1 MB to spare in a busy room
-#define WINDOW_BYTES    (32 * 1024)     // disc window of a streamed bank (two per bank)
+// A streamed sound's disc windows (two per bank) hold WINDOW_SECONDS of it each, at least
+// WINDOW_MIN bytes: the next window is read while the current one plays, so a read may wait on the
+// drive that long before the sound runs dry. They held 32 KB, 0.74 s of a 22 kHz 16-bit voice line:
+// a room picture or a model loading at the same time on a console drive outlasted it now and then,
+// and the line broke up for a moment ("dialogue distortion ... randomly a few times in different
+// spots", disc 9). Three seconds outlasts any load the game does while it talks.
+#define WINDOW_SECONDS  3
+#define WINDOW_MIN      (32 * 1024)
+#define WINDOW_MAX      (192 * 1024)
+#define WINDOW_BUDGET   (640 * 1024)    // all the long windows together (s_winLong)
 #define STREAM_BUFFER   8192            // bytes handed to the AICA per refill
 #define MIX_FRAMES_MAX  (STREAM_BUFFER / 4)
 #define CHIP_FRAMES_MAX 65534           // the longest sound one AICA channel plays (16-bit loop end)
@@ -88,7 +97,8 @@ struct Bank {
 
     file_t   fd;               // streamed bank: open file, FILEHND_INVALID otherwise
     uint32_t dataOffset;       // of the data chunk in the file
-    BYTE*    window;           // WINDOW_BYTES
+    BYTE*    window;           // winBytes
+    uint32_t winBytes;         // the size of window and next (WINDOW_SECONDS of sound)
     uint32_t winStart;         // first frame held
     uint32_t winFrames;        // frames held
     BYTE*    next;             // the window read ahead by the sound thread
@@ -102,6 +112,8 @@ uint32_t s_ramTotal = 0;
 // Times the mixer had to read the disc itself because the read-ahead had not
 // delivered a streamed bank's next window: each one is a gap in the sound.
 uint32_t s_lateWindows = 0;
+int s_lateBank = 0;             // the bank of the last late window (trace)
+uint32_t s_winLong = 0;         // bytes held by windows longer than WINDOW_MIN (WINDOW_BUDGET)
 
 mutex_t s_lock = MUTEX_INITIALIZER;
 // The bank whose window the sound thread is reading from the disc outside s_lock (0 = none),
@@ -311,6 +323,7 @@ void MixBank(Bank& b, int32_t* out, int frames)
                     // mix for as long as the drive took, and the sound chip went
                     // round its buffer again - the gunshot heard twice on a console.
                     ++s_lateWindows;
+                    s_lateBank = (int)(&b - s_banks);
                     if (b.fadeStep < 0) FadeDone(b);    // nothing to fade: it is silent already
                     return;
                 }
@@ -382,7 +395,7 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
         for (int i = 1; i < MAX_BANKS && p < line + 140; ++i) {
             if (s_banks[i].active && s_banks[i].playing) p += sprintf(p, " %d", i);
         }
-        if (s_lateWindows > 0) p += sprintf(p, " (%lu late disc windows so far)", (unsigned long)s_lateWindows);
+        if (s_lateWindows > 0) p += sprintf(p, " (%lu late disc windows so far, the last bank %d)", (unsigned long)s_lateWindows, s_lateBank);
         // Handed to the game's thread to print (audio_trace_flush). A printf from this
         // thread while the game's thread was inside one left stdout dead for the rest of
         // the run: sweeps 2 and 3 lost their logs that way, each time on an [AUDIO] line.
@@ -426,7 +439,13 @@ void Prefetch(void)
         file_t fd = b.fd;
         BYTE* buf = b.next;
         const uint32_t frameBytes = (uint32_t)(b.bytesPerSample * b.channels);
-        uint32_t frames = want ? WINDOW_BYTES / frameBytes : 0;
+        // the first window of a sound is about a second, so a line starts as soon as it is asked
+        // for; the ones after it are the long ones
+        uint32_t frames = want ? b.winBytes / frameBytes : 0;
+        if (want && target == 0) {
+            const uint32_t first = (uint32_t)b.sampleRate;      // a second of frames
+            if (frames > first) frames = first;
+        }
         if (want && target + frames > b.totalFrames) frames = b.totalFrames - target;
         const uint32_t offset = b.dataOffset + target * frameBytes;
         if (want) { b.nextValid = false; s_ioBank = i; }
@@ -619,6 +638,7 @@ void FreeBank(Bank& b)
         }
     }
     if (b.fd != FILEHND_INVALID) fs_close(b.fd);
+    if (b.window != NULL && b.winBytes > WINDOW_MIN) s_winLong -= 2 * b.winBytes;     // (s_lock held)
     free(b.window);
     free(b.next);
     memset(&b, 0, sizeof(b));
@@ -1047,9 +1067,27 @@ int DirectSound::CreateSound(const char* wavName)
     if (nb.pcm != NULL) {
         fs_close(fd);
     } else {
-        nb.window = (BYTE*)malloc(WINDOW_BYTES);
-        nb.next = (BYTE*)malloc(WINDOW_BYTES);
-        if (nb.window == NULL || nb.next == NULL) { free(nb.window); free(nb.next); fs_close(fd); return 0; }
+        const uint32_t frameBytes = (uint32_t)(nb.bytesPerSample * nb.channels);
+        // Dialogue, effects and ambient loops: music's 32 KB already holds 1.5 s (8-bit mono). Up to
+        // eight streamed banks can be open at once, so the long windows share WINDOW_BUDGET; past
+        // it a bank gets the short ones it always had.
+        uint32_t wb = nb.kind != 1 ? (uint32_t)nb.sampleRate * frameBytes * WINDOW_SECONDS : WINDOW_MIN;
+        if (wb < WINDOW_MIN) wb = WINDOW_MIN;
+        if (wb > WINDOW_MAX) wb = WINDOW_MAX;
+        mutex_lock(&s_lock);
+        if (wb > WINDOW_MIN && s_winLong + 2 * wb > WINDOW_BUDGET) wb = WINDOW_MIN;
+        wb -= wb % (frameBytes * 16);                    // whole frames, and a round number of them
+        if (wb > WINDOW_MIN) s_winLong += 2 * wb;
+        mutex_unlock(&s_lock);
+        nb.winBytes = wb;
+        nb.window = (BYTE*)malloc(wb);
+        nb.next = (BYTE*)malloc(wb);
+        if (nb.window == NULL || nb.next == NULL) {
+            mutex_lock(&s_lock);
+            if (wb > WINDOW_MIN) s_winLong -= 2 * wb;
+            mutex_unlock(&s_lock);
+            free(nb.window); free(nb.next); fs_close(fd); return 0;
+        }
         nb.fd = fd;
     }
 
@@ -1066,6 +1104,11 @@ int DirectSound::CreateSound(const char* wavName)
     mutex_unlock(&s_lock);
 
     if (bank == 0) {
+        if (nb.window != NULL && nb.winBytes > WINDOW_MIN) {
+            mutex_lock(&s_lock);
+            s_winLong -= 2 * nb.winBytes;
+            mutex_unlock(&s_lock);
+        }
         free(nb.pcm);
         free(nb.window);
         free(nb.next);
@@ -1073,9 +1116,11 @@ int DirectSound::CreateSound(const char* wavName)
         return 0;
     }
 #ifdef RE1_DC_TRACE
-    printf("[AUDIO] bank %d %s: %lu KB %s (RAM banks total %lu KB)\n", bank, norm,
+    printf("[AUDIO] bank %d %s: %lu KB %s (RAM banks total %lu KB, window %lu KB = %lu ms, long windows %lu KB)\n", bank, norm,
            (unsigned long)(dataBytes / 1024), nb.pcm ? "in RAM" : "streamed",
-           (unsigned long)(s_ramTotal / 1024));
+           (unsigned long)(s_ramTotal / 1024), (unsigned long)(nb.winBytes / 1024),
+           (unsigned long)(nb.winBytes ? (uint64_t)nb.winBytes * 1000 / ((uint32_t)nb.sampleRate * (uint32_t)(nb.bytesPerSample * nb.channels)) : 0),
+           (unsigned long)(s_winLong / 1024));
 #endif
     return bank;
 }
