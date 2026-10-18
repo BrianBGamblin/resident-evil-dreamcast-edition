@@ -113,6 +113,9 @@ uint32_t s_ramTotal = 0;
 // Times the mixer had to read the disc itself because the read-ahead had not
 // delivered a streamed bank's next window: each one is a gap in the sound.
 uint32_t s_lateWindows = 0;
+}  // namespace
+int dc_audio_clear = 1;         // clarity lift (StreamCallback); script "CLEAR <0|1>" for A/B
+namespace {
 int s_lateBank = 0;             // the bank of the last late window (trace)
 uint32_t s_winLong = 0;         // bytes held by windows longer than WINDOW_MIN (WINDOW_BUDGET)
 
@@ -130,6 +133,7 @@ int s_suspended = 0;
 #define MOVIE_FIFO_FRAMES 16384
 int16_t s_movie[MOVIE_FIFO_FRAMES * 2];
 uint32_t s_movieRead = 0, s_movieWrite = 0;
+uint32_t s_movieFade = 0, s_movieFadeLen = 0;   // movie sound rising from silence: frames done, frames in all
 
 int16_t s_out[MIX_FRAMES_MAX * 2];
 int32_t s_acc[MIX_FRAMES_MAX * 2];
@@ -357,8 +361,15 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     mutex_lock(&s_lock);
     for (int f = 0; f < frames && s_movieRead != s_movieWrite; ++f) {
         const int16_t* m = s_movie + (s_movieRead % MOVIE_FIFO_FRAMES) * 2;
-        s_acc[f * 2 + 0] += m[0];
-        s_acc[f * 2 + 1] += m[1];
+        if (s_movieFade < s_movieFadeLen) {
+            const int32_t g = (int32_t)((s_movieFade * 4096u) / s_movieFadeLen);
+            s_acc[f * 2 + 0] += (m[0] * g) >> 12;
+            s_acc[f * 2 + 1] += (m[1] * g) >> 12;
+            s_movieFade++;
+        } else {
+            s_acc[f * 2 + 0] += m[0];
+            s_acc[f * 2 + 1] += m[1];
+        }
         s_movieRead++;
     }
     if (!s_suspended) {
@@ -373,6 +384,23 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
         for (int f = 0; f < frames; ++f) {
             const int32_t m = (s_acc[f * 2] + s_acc[f * 2 + 1]) / 2;
             s_acc[f * 2] = s_acc[f * 2 + 1] = m;
+        }
+    }
+    // Clarity. The sound chip plays this 22 kHz stream at its own 44.1 kHz by drawing a straight
+    // line between samples, and that dulls the top: about -2 dB at 5 kHz, -4 dB at 8 kHz, -7 dB
+    // at 10 kHz, where speech and cymbals are clear (Brian, disc 10: "a little muffled ... lacks
+    // a bit of balance and clarity"). A small three-tap lift undoes most of it before the chip:
+    //     y = (1 + 2a) x[n-1] - a (x[n-2] + x[n]),  a = 0.16
+    // flat at the bottom, +2.6 dB at 5 kHz, +4 dB at 8 kHz. One sample later, which no one hears.
+    if (dc_audio_clear) {
+        static int32_t s_h[2][2];       // the last two samples of each side, from the previous call
+        for (int f = 0; f < frames; ++f) {
+            for (int c = 0; c < 2; ++c) {
+                const int32_t x = s_acc[f * 2 + c], x1 = s_h[c][0], x2 = s_h[c][1];
+                s_h[c][1] = x1;
+                s_h[c][0] = x;
+                s_acc[f * 2 + c] = (1352 * x1 - 164 * (x2 + x)) >> 10;
+            }
         }
     }
     for (int i = 0; i < frames * 2; ++i) {
@@ -1014,6 +1042,26 @@ int DirectSound::CreateSound(const char* wavName)
                     if (nb.bytesPerSample == 1) out[f] = (BYTE)(in[0] ^ 0x80);
                     else { out[f * 2] = in[0]; out[f * 2 + 1] = in[1]; }
                 }
+                // the chip plays it at its own rate the same way: the same lift (see StreamCallback),
+                // on 16-bit sounds below 44.1 kHz, scaled down as a whole if it would clip
+                if (dc_audio_clear && nb.bytesPerSample == 2 && nb.sampleRate < 44100 && nb.totalFrames > 2) {
+                    int16_t* smp = (int16_t*)out;
+                    int32_t x1 = smp[0], x2 = smp[0], peak = 1;
+                    int32_t* lift = (int32_t*)malloc(nb.totalFrames * 4);
+                    if (lift != NULL) {
+                        for (uint32_t f = 0; f < nb.totalFrames; f++) {
+                            const int32_t x = smp[f];
+                            const int32_t y = (1352 * x1 - 164 * (x2 + x)) >> 10;
+                            if (f > 0) lift[f - 1] = y;
+                            x2 = x1; x1 = x;
+                        }
+                        lift[nb.totalFrames - 1] = (1352 * x1 - 164 * x2) >> 10;
+                        for (uint32_t f = 0; f < nb.totalFrames; f++) { const int32_t a = lift[f] < 0 ? -lift[f] : lift[f]; if (a > peak) peak = a; }
+                        const int32_t k = peak > 32767 ? (int32_t)((32767ll << 12) / peak) : 4096;
+                        for (uint32_t f = 0; f < nb.totalFrames; f++) smp[f] = (int16_t)((lift[f] * k) >> 12);
+                        free(lift);
+                    }
+                }
             }
             for (;;) {
                 mutex_lock(&s_lock);
@@ -1191,5 +1239,13 @@ void plat_audio_movie_reset(void)
 {
     mutex_lock(&s_lock);
     s_movieRead = s_movieWrite = 0;
+    mutex_unlock(&s_lock);
+}
+
+void plat_audio_movie_fade_in(int ms)
+{
+    mutex_lock(&s_lock);
+    s_movieFade = 0;
+    s_movieFadeLen = (uint32_t)(ms > 0 ? ms : 0) * OUT_RATE / 1000;
     mutex_unlock(&s_lock);
 }

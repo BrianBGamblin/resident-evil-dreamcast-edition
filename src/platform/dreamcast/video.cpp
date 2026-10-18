@@ -27,6 +27,7 @@
 
 void plat_audio_movie_write(const int16_t* pcm, int frames, int channels);
 void plat_audio_movie_reset(void);
+void plat_audio_movie_fade_in(int ms);     // audio.cpp: the movie sound rises from silence
 
 #define MOVIE_W   320
 #define MOVIE_H   240
@@ -62,6 +63,7 @@ struct Movie {
     uint32_t      doubles = 0;                 // pictures that came out more than one picture late
     uint32_t      dropped = 0;                 // pictures passed over to get back in step
     bool          clockStarted = false;        // startMs is set once the first record is in (see the tick)
+    DWORD         leadInUntil = 0;             // the boot logo: black and silent until then (see the tick)
 };
 
 Movie s_movie;
@@ -402,6 +404,19 @@ BOOL plat_video_open_and_play(const char* path, int playToMs)
     uint32_t to = m.pictures;
     if (playToMs > 0) to = (uint32_t)((uint64_t)playToMs * m.fps1000 / 1000000);
     StartSegment(0, to);
+    {
+        // The first thing the console shows is the company logo, and its music came in at full
+        // volume the instant the disc spun up, with the decoder still filling (Brian, disc 10:
+        // "boots into the music and capcom logo so fast that the music just kind of blares on",
+        // the frame rate dipping). Now: a moment of black while the start of the movie is read,
+        // then the sound rises over the first half second.
+        const char* name = strrchr(path, '/');
+        name = name ? name + 1 : path;
+        if (strcasecmp(name, "capcom.avi") == 0) {
+            m.leadInUntil = plat_time_ms() + 900;
+            plat_audio_movie_fade_in(600);
+        }
+    }
     dc_subs_start(path);    // SUBTITLES: the movie's lines, by its file name
     printf("[VIDEO] %s: %lu pictures at %lu.%03lu fps\n", path, (unsigned long)m.pictures,
            (unsigned long)(m.fps1000 / 1000), (unsigned long)(m.fps1000 % 1000));
@@ -451,6 +466,12 @@ void plat_video_tick(void)
         // first picture and threw that second away (16 pictures, in the slow-drive test).
         if (!m.clockStarted) {
             if (s_queueCount == 0) QueueRead();
+            if (m.leadInUntil != 0) {
+                // the boot logo's lead-in: read ahead while the screen stays black
+                while (s_queueCount < QUEUE_MAX && QueueRead()) {}
+                if ((int32_t)(plat_time_ms() - m.leadInUntil) < 0) { Draw(); return; }
+                m.leadInUntil = 0;
+            }
             m.startMs = plat_time_ms();
             m.clockStarted = true;
         }

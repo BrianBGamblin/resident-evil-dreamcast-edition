@@ -138,6 +138,11 @@ static DWORD ScriptMask(void)
                         dc_muzzle_long = value > 1;            // 2: a second-long flash, to photograph
                         continue;
                     }
+                    if (sscanf(line, "%f CLEAR %d", &at, &value) == 2) {        // the sound's clarity lift, from the start (audio.cpp)
+                        extern int dc_audio_clear;
+                        dc_audio_clear = value;
+                        continue;
+                    }
                     if (sscanf(line, "%f ATMOS %d", &at, &value) == 2) {        // ATMOSPHERE 0/1/2 at a time (A/B in one run)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 400000 + value, false };
                         continue;
