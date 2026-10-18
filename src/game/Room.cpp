@@ -1,6 +1,9 @@
 // Room.cpp - Room sprite, camera, and background management
 // Decompiled from Ghidra
 #include "../Globals.h"
+#ifdef RE1_DREAMCAST
+#include "../platform/dreamcast/dc_settings.h"
+#endif
 #include "FileLoader.h"
 #include "SpriteRenderer.h"
 #include <cstdio>
@@ -777,8 +780,15 @@ void load_room_masks(int param_1) // 0x00475a90
         // handle is stored in texture set 4 internally (SetupFull adds the 4),
         // while this port keeps the D3D SRV at the direct slot - see
         // ROOM_MASK_TEXTURE_SLOT.
+#ifdef RE1_DREAMCAST
+        // smoothed, the masks are stored twiddled (MarniDX_PVR.cpp, Twiddle)
+        { extern int dc_tex_twiddle_next; dc_tex_twiddle_next = g_dcSet.smooth >= 1; }
+#endif
         TexturePage_SetupFull(g_TimImageBuffer__bitmap, g_TextureBankID,
                               g_TextureCurrentPage, ROOM_MASK_TEXTURE_SLOT);
+#ifdef RE1_DREAMCAST
+        { extern int dc_tex_twiddle_next; dc_tex_twiddle_next = 0; }
+#endif
     } else {
         TexturePage_DeleteSet(ROOM_MASK_TEXTURE_SLOT);
     }

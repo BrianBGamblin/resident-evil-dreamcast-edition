@@ -122,6 +122,7 @@ struct MarniDX::Impl {
         int pitch = 0, rows = 0;   // what video memory holds: rows of `pitch` texels (see CreateTexture)
         int shift = 0;             // stored at 1/2 (1) or 1/4 (2) of its size: video memory was short
         int fmt = 0;               // PVR_TXRFMT_*
+        bool twiddled = false;     // stored in the chip's own (twiddled) order: see Twiddle
         bool drawn = false;        // a draw has used it since it was made
         void* from = nullptr;      // the code that made it (trace)
 #ifdef RE1_DC_TRACE
@@ -240,7 +241,7 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     pvr_poly_cxt_t cxt;
     static const pvr_list_t kPvrList[LIST_COUNT] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
     pvr_poly_cxt_txr(&cxt, kPvrList[list],
-                     s.fmt | PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0),
+                     s.fmt | (s.twiddled ? 0 : PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0)),
                      s.potW, s.potH, s.ptr, filter);
 
     cxt.gen.culling = PVR_CULLING_NONE;
@@ -1139,6 +1140,47 @@ static void ShrinkImage(uint16_t* img, int potW, int potH, int shift)
     }
 }
 
+// Twiddled textures. The chip reads a texture fastest in its own order, where the texels of every
+// 2x2 block (and of every block of blocks) sit together; the row-by-row order this file normally
+// uses keeps memory (CreateTexture's trimmed rows and 352-texel stride) but makes a smoothed
+// (bilinear) read fetch from two rows at once. Smoothed backgrounds at SMOOTH EDGES' 1280 columns
+// held a room at 20 frames a second on a console (Brian, disc 9, the 2F dining room). So what is
+// drawn smoothed is stored twiddled: the room picture and its masks while PICTURE SMOOTHING is on,
+// everything at ALL, and ATMOSPHERE's glows always (dc_tex_twiddle_next, set by the caller).
+int dc_tex_twiddle_next = 0;
+static uint32_t s_twid[1024];
+static inline uint32_t TwidBits(uint32_t v)
+{
+    uint32_t r = 0;
+    for (int b = 0; b < 10; ++b) r |= ((v >> b) & 1u) << (2 * b);
+    return r;
+}
+// Where texel (x, y) of a w x h (powers of two) texture sits in twiddled order: a run of min x min
+// squares, each twiddled, y in the even bits and x in the odd ones (KOS pvr_txr_load_ex's order).
+static inline size_t TwidIndex(int x, int y, int w, int h)
+{
+    const int m = w < h ? w : h, mask = m - 1;
+    return (size_t)((s_twid[x & mask] << 1) | s_twid[y & mask]) + (size_t)(x / m + y / m) * m * m;
+}
+// A column's part and a row's part of every index, worked out once: the inner loop is a load, a
+// table read and a store (no division - the SH4 has none in hardware - and no bit shuffling), so a
+// room picture twiddles in a few milliseconds.
+static void Twiddle(const uint16_t* in, uint16_t* out, int w, int h)
+{
+    if (s_twid[1] == 0) for (uint32_t i = 0; i < 1024; ++i) s_twid[i] = TwidBits(i);
+    static uint32_t col[1024];
+    const int m = w < h ? w : h, mask = m - 1;
+    int lg = 0;
+    while ((1 << lg) < m) ++lg;
+    const uint32_t square = (uint32_t)m * (uint32_t)m;
+    for (int x = 0; x < w; ++x) col[x] = (s_twid[x & mask] << 1) + (uint32_t)(x >> lg) * square;
+    for (int y = 0; y < h; ++y) {
+        uint16_t* dst = out + s_twid[y & mask] + (uint32_t)(y >> lg) * square;
+        const uint16_t* src = in + (size_t)y * w;
+        for (int x = 0; x < w; ++x) dst[col[x]] = src[x];
+    }
+}
+
 void dc_load_breath(void);      // platform/dreamcast/platform.cpp
 void* dc_tex_maker = nullptr;   // trace: MarniCreateTexture's caller, for the texture being made
 
@@ -1171,9 +1213,12 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     // 320-wide image (room backgrounds, title and menu pictures) in rows of DC_TEX_STRIDE
     // texels instead of 512. A background went from 256 KB to 170 KB, the weapon effect
     // sheets from 360 KB to 275 KB.
+    // twiddled: the whole power-of-two square layout (see Twiddle)
+    const bool twiddle = dc_tex_twiddle_next != 0 || g_dcSet.smooth >= 2;
+    dc_tex_twiddle_next = 0;
     int pitch = potW, rows = potH;
-    if (width == 320 && potW == 512) pitch = DC_TEX_STRIDE;
-    if (height + DC_TEX_SPARE_ROWS < potH) rows = height + DC_TEX_SPARE_ROWS;
+    if (!twiddle && width == 320 && potW == 512) pitch = DC_TEX_STRIDE;
+    if (!twiddle && height + DC_TEX_SPARE_ROWS < potH) rows = height + DC_TEX_SPARE_ROWS;
     size_t bytes = (size_t)pitch * rows * 2;
     uint16_t* converted = (uint16_t*)memalign(32, (size_t)potW * potH * 2);
     if (converted == nullptr) return MARNI_NULL_HANDLE;
@@ -1265,6 +1310,14 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
         rows = potH;
         bytes >>= 2 * shift;
     }
+    if (twiddle) {
+        uint16_t* tw = (uint16_t*)memalign(32, (size_t)potW * potH * 2);
+        if (tw != nullptr) {
+            Twiddle(converted, tw, potW, potH);
+            free(converted);
+            converted = tw;
+        }
+    }
     pvr_txr_load(converted, vram, bytes);
     free(converted);
 
@@ -1278,6 +1331,7 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     s.rows = rows;
     s.shift = shift;
     s.fmt = fmt;
+    s.twiddled = twiddle && pitch == potW && rows == potH;
     s.drawn = false;
     s.from = dc_tex_maker != nullptr ? dc_tex_maker : __builtin_return_address(0);
 #ifdef RE1_DC_TRACE
@@ -1327,9 +1381,11 @@ MarniHandle dc_texture_knock_twin(MarniHandle src, const unsigned char* mask)
     { const unsigned long left = pvr_mem_available(); if (left < s_vmLow) s_vmLow = left; }
 
     const uint16_t* in = (const uint16_t*)from.ptr;
+    if (from.twiddled && s_twid[1] == 0) for (uint32_t i = 0; i < 1024; ++i) s_twid[i] = TwidBits(i);
     for (int y = 0; y < from.rows; ++y) {
         for (int x = 0; x < from.pitch; ++x) {
-            uint16_t px = in[(size_t)y * from.pitch + x];
+            const size_t at = from.twiddled ? TwidIndex(x, y, from.pitch, from.rows) : (size_t)y * from.pitch + x;
+            uint16_t px = in[at];
             bool cut = false;
             const int fx = x << from.shift, fy = y << from.shift;
             if (fx < from.w && fy < from.h) {
@@ -1344,7 +1400,7 @@ MarniHandle dc_texture_knock_twin(MarniHandle src, const unsigned char* mask)
             } else {
                 if (cut) px &= 0x0FFF;
             }
-            converted[(size_t)y * from.pitch + x] = px;
+            converted[at] = px;
         }
     }
     pvr_txr_load(converted, vram, bytes);
@@ -1375,7 +1431,7 @@ bool dc_raw_begin(MarniHandle tex)
     pvr_poly_cxt_t cxt;
     pvr_poly_hdr_t hdr;
     pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY,
-                     s.fmt | PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0),
+                     s.fmt | (s.twiddled ? 0 : PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0)),
                      s.potW, s.potH, s.ptr, PVR_FILTER_NEAREST);
     cxt.gen.culling = PVR_CULLING_NONE;
     cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
@@ -1430,6 +1486,13 @@ BOOL MarniDX::UpdateTexturePixels(MarniHandle tex, const void* pixelData,
     s.fmt = ConvertPixels((const unsigned char*)pixelData, width, height, bpp, converted,
                           s.shift != 0 ? fullW : s.pitch, s.shift != 0 ? fullH : s.rows);
     if (s.shift != 0) ShrinkImage(converted, fullW, fullH, s.shift);
+    if (s.twiddled) {
+        uint16_t* tw = (uint16_t*)memalign(32, (size_t)s.potW * s.potH * 2);
+        if (tw == nullptr) { free(converted); return FALSE; }
+        Twiddle(converted, tw, s.potW, s.potH);
+        free(converted);
+        converted = tw;
+    }
     pvr_txr_load(converted, s.ptr, bytes);
     free(converted);
     return TRUE;

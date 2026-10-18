@@ -1,6 +1,9 @@
 // Rendering.cpp - Frame rendering, present, sprite drawing
 // All functions decompiled from Ghidra with original addresses
 #include "../Globals.h"
+#ifdef RE1_DREAMCAST
+#include "../platform/dreamcast/dc_settings.h"
+#endif
 #include "../platform/platform.h"
 #include "../DebugPrint.h"
 #include "../marni/MarniSystem.h"
@@ -1036,7 +1039,10 @@ void display_image(int slot, void* buffer, int width, int height)
     // texels without a 32-bit copy, ~60 ms less on every camera change
     {
         const DWORD tMake = plat_time_ms();
+        // smoothed, the room picture is stored twiddled (MarniDX_PVR.cpp, Twiddle)
+        { extern int dc_tex_twiddle_next; dc_tex_twiddle_next = g_dcSet.smooth >= 1; }
         MarniCreateTexture(width, height, 16, src, &g_displayImageSRV);
+        { extern int dc_tex_twiddle_next; dc_tex_twiddle_next = 0; }
         dc_atmos_picture();     // a room's picture says so itself (Room.cpp), after this
         dbg_printf("[bg] display_image %dx%d: texture %lu ms\n", width, height,
                    (unsigned long)(plat_time_ms() - tMake));

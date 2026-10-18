@@ -465,6 +465,9 @@ float NearestLamp(float x, float y, int* which, float reach)
 }
 
 // ---- drawing ---------------------------------------------------------------------------
+}  // namespace
+extern int dc_tex_twiddle_next;     // MarniDX_PVR.cpp: the next texture made is twiddled (drawn smoothed)
+namespace {
 MarniHandle s_glowTex = MARNI_NULL_HANDLE;    // white, a soft round alpha
 MarniHandle s_edgeTex = MARNI_NULL_HANDLE;    // white, alpha growing towards the corners
 MarniHandle s_vigTex = MARNI_NULL_HANDLE;     // grey: 1 in the middle, the area's edge value at the corners
@@ -497,7 +500,7 @@ void MakeTextures(void)
                 p[3] = (uint8_t)(a * 255.0f);
             }
         }
-        s_glowTex = Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL);
+        s_glowTex = (dc_tex_twiddle_next = 1, Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL));
         for (int y = 0; y < 64; y++) {
             for (int x = 0; x < 64; x++) {
                 uint8_t* p = px + (y * 64 + x) * 4;
@@ -505,7 +508,7 @@ void MakeTextures(void)
                 p[3] = (uint8_t)(EdgeRamp(x, y) * 255.0f);
             }
         }
-        s_edgeTex = Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL);
+        s_edgeTex = (dc_tex_twiddle_next = 1, Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL));
         // water light: two crossing wavy line sets, period 64 both ways so it tiles
         for (int y = 0; y < 64; y++) {
             for (int x = 0; x < 64; x++) {
@@ -519,7 +522,7 @@ void MakeTextures(void)
                 p[3] = (uint8_t)(a * 255.0f);
             }
         }
-        s_waterTex = Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL);
+        s_waterTex = (dc_tex_twiddle_next = 1, Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL));
         s_whiteTex = Marni_DX()->WhiteTexture();
     }
     if (s_vigEdge != s_look->edge) {
@@ -534,7 +537,7 @@ void MakeTextures(void)
                 p[3] = 255;
             }
         }
-        s_vigTex = Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL);
+        s_vigTex = (dc_tex_twiddle_next = 1, Marni_DX()->CreateTexture(64, 64, 32, px, NULL, NULL));
     }
 }
 
