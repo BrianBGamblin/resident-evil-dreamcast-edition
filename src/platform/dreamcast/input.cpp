@@ -143,6 +143,14 @@ static DWORD ScriptMask(void)
                         dc_audio_clear = value;
                         continue;
                     }
+                    {   // "<seconds> FLAG <bank 0|1> <bit> <0|1>": a scenario flag, as the room scripts number them
+                        int bank = 0, bit = 0;      // (bit 0 = the top bit of the first word), to start a scene directly
+                        if (sscanf(line, "%f FLAG %d %d %d", &at, &bank, &bit, &value) == 4) {
+                            if (s_healthCount < 48 && (bank == 0 || bank == 1) && bit >= 0 && bit < 256)
+                                s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 600000 + bank * 1024 + bit * 2 + (value != 0), false };
+                            continue;
+                        }
+                    }
                     if (sscanf(line, "%f ATMOS %d", &at, &value) == 2) {        // ATMOSPHERE 0/1/2 at a time (A/B in one run)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 400000 + value, false };
                         continue;
@@ -219,6 +227,14 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 600000) {
+                const int v = s_healths[i].value - 600000, bank = v / 1024, bit = (v % 1024) / 2;
+                uint32_t* words = (uint32_t*)(bank == 0 ? (void*)g_ScenarioFlags : (void*)g_ScenarioFlags2);
+                const uint32_t mask = 0x80000000u >> (bit & 31);
+                if (v & 1) words[bit >> 5] |= mask; else words[bit >> 5] &= ~mask;
+                printf("[SCRIPT] flag bank %d bit %d = %d\n", bank, bit, v & 1);
+                continue;
+            }
             if (s_healths[i].value >= 400000) {
                 g_dcSet.atmos = (int8_t)(s_healths[i].value - 400000);
                 printf("[SCRIPT] atmosphere %d\n", (int)g_dcSet.atmos);

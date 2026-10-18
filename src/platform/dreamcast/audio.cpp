@@ -80,6 +80,8 @@ struct Bank {
     uint32_t pcmBytes;
     uint32_t nameHash;         // of the file's path, for the parked list
     uint8_t  kind;             // 0 a sound effect, 1 music, 2 a voice (Dreamcast Options volumes)
+    int      trim;             // millibels this file is played under the game's level (kTrims)
+    bool     pending;          // a voice line the sound thread has still to read (LoadPending)
 
     // A chip bank (see the top): its data in sound RAM, the channel it plays on.
     sfxhnd_t sfx;              // SFXHND_INVALID for a mixed bank
@@ -134,6 +136,7 @@ int s_suspended = 0;
 int16_t s_movie[MOVIE_FIFO_FRAMES * 2];
 uint32_t s_movieRead = 0, s_movieWrite = 0;
 uint32_t s_movieFade = 0, s_movieFadeLen = 0;   // movie sound rising from silence: frames done, frames in all
+bool s_movieHold = false;                        // movie sound kept waiting until its first picture is up
 
 int16_t s_out[MIX_FRAMES_MAX * 2];
 int32_t s_acc[MIX_FRAMES_MAX * 2];
@@ -217,6 +220,30 @@ void ChipLevels(Bank& b)
     }
 }
 
+// Start a chip bank on a free channel (s_lock held).
+void ChipStart(Bank& b, int bank)
+{
+    ChipRelease(b);
+    const int c = s_suspended ? -1 : ChipAlloc(IsStereo(b));
+    if (c < 0) {
+        b.playing = false;          // no channel free (all 48 busy): not heard
+        b.status = 0;
+        return;
+    }
+    for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) s_chipOwner[c + k] = (int8_t)bank;
+    b.chn = c;
+    sfx_play_data_t d = {};
+    d.chn = c;
+    d.idx = b.sfx;
+    d.vol = b.chipVol;
+    d.pan = b.chipPan;
+    d.loop = b.loop ? 1 : 0;
+    d.freq = b.sampleRate;
+    snd_sfx_play_ex(&d);
+    if (IsStereo(b) && g_dcSet.mono) ChipLevels(b);
+    b.endMs = (uint32_t)timer_ms_gettime64() + (uint32_t)((uint64_t)b.totalFrames * 1000 / (uint32_t)b.sampleRate) + 20;
+}
+
 void FadeReset(Bank& b)
 {
     b.held = false;
@@ -234,6 +261,7 @@ void UpdateGain(Bank& b)
     else amp = powf(10.0f, (float)b.vol / 2000.0f);
     // Dreamcast Options: MUSIC / SOUND EFFECTS / DIALOGUE VOLUME, tenths of the game's level
     amp *= (float)(b.kind == 1 ? g_dcSet.volMusic : b.kind == 2 ? g_dcSet.volVoice : g_dcSet.volSfx) * 0.1f;
+    if (b.trim != 0) amp *= powf(10.0f, (float)b.trim / 2000.0f);
     // DirectSound's pan, which is what the game's numbers mean: hundredths of a decibel
     // taken off ONE side - the left for a positive value, the right for a negative one -
     // and nothing off the other. Centre is both sides at full level. The first version
@@ -359,7 +387,7 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     memset(s_acc, 0, (size_t)frames * 2 * sizeof(int32_t));
 
     mutex_lock(&s_lock);
-    for (int f = 0; f < frames && s_movieRead != s_movieWrite; ++f) {
+    for (int f = 0; f < frames && !s_movieHold && s_movieRead != s_movieWrite; ++f) {
         const int16_t* m = s_movie + (s_movieRead % MOVIE_FIFO_FRAMES) * 2;
         if (s_movieFade < s_movieFadeLen) {
             const int32_t g = (int32_t)((s_movieFade * 4096u) / s_movieFadeLen);
@@ -537,9 +565,65 @@ void ReapFaded(void)
     }
 }
 
+bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut);
+void TraceBank(int bank, const char* norm, const Bank& nb, uint32_t dataBytes);
+void StopBank(Bank& b);
+char s_pendingPath[MAX_BANKS][96];      // the file of each pending voice bank
+
+// Read the voice lines CreateSound left pending. The game had waited for each one itself:
+// a seek to the voice files and the read, with the picture standing still, every time a
+// line began - a third to over half a second on a console drive, mostly on a camera cut
+// where the next line starts (Brian, disc 11: "buffer loading within the cut scene ... a
+// bit excessive", Barry stuttering on a line). The bank is the game's at once; a line asked
+// for before it is read starts when it is (GetStatus says playing meanwhile, so the scene
+// waits for it as it waits for any line).
+void LoadPending(void)
+{
+    for (int i = 1; i < MAX_BANKS; ++i) {
+        char path[96];
+        uint32_t hash = 0;
+        mutex_lock(&s_lock);
+        const bool take = s_banks[i].active && s_banks[i].pending;
+        if (take) {
+            memcpy(path, s_pendingPath[i], sizeof(path));
+            hash = s_banks[i].nameHash;
+            s_ioBank = i;               // DestroySound of this bank waits for the read
+        }
+        mutex_unlock(&s_lock);
+        if (!take) continue;
+
+        Bank nb;
+        uint32_t dataBytes = 0;
+        const bool ok = LoadWav(path, hash, nb, &dataBytes);
+        mutex_lock(&s_lock);
+        Bank& b = s_banks[i];
+        if (ok) {
+            // what the game did with the bank while it was being read
+            nb.active = true;
+            nb.vol = b.vol;
+            nb.pan = b.pan;
+            nb.loop = b.loop;
+            nb.playing = b.playing;
+            nb.status = b.status;
+            b = nb;
+            if (b.sfx != SFXHND_INVALID) s_chipBytes += dataBytes;
+            else s_ramTotal += b.pcmBytes;
+            UpdateGain(b);
+            if (b.playing && b.sfx != SFXHND_INVALID) ChipStart(b, i);
+        } else {
+            b.pending = false;          // unreadable: an empty bank, freed by the game as any other
+            StopBank(b);
+        }
+        s_ioBank = 0;
+        mutex_unlock(&s_lock);
+        if (ok) TraceBank(i, path, nb, dataBytes);
+    }
+}
+
 void* DiscThread(void*)
 {
     for (;;) {
+        LoadPending();
         ReapFaded();
         Prefetch();
         thd_sleep(10);
@@ -830,27 +914,7 @@ void DirectSound::PlaySound(int bank, unsigned int slot)
         b.loop = (slot != 0);
         b.playing = true;
         b.status = 1;
-        if (b.sfx != SFXHND_INVALID) {
-            ChipRelease(b);
-            const int c = s_suspended ? -1 : ChipAlloc(IsStereo(b));
-            if (c < 0) {
-                b.playing = false;          // no channel free (all 48 busy): not heard
-                b.status = 0;
-            } else {
-                for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) s_chipOwner[c + k] = (int8_t)bank;
-                b.chn = c;
-                sfx_play_data_t d = {};
-                d.chn = c;
-                d.idx = b.sfx;
-                d.vol = b.chipVol;
-                d.pan = b.chipPan;
-                d.loop = b.loop ? 1 : 0;
-                d.freq = b.sampleRate;
-                snd_sfx_play_ex(&d);
-                if (IsStereo(b) && g_dcSet.mono) ChipLevels(b);
-                b.endMs = (uint32_t)timer_ms_gettime64() + (uint32_t)((uint64_t)b.totalFrames * 1000 / (uint32_t)b.sampleRate) + 20;
-            }
-        }
+        if (b.sfx != SFXHND_INVALID) ChipStart(b, bank);
     }
     mutex_unlock(&s_lock);
 }
@@ -938,66 +1002,25 @@ int DirectSound::GetVol(int bank)
 
 void dc_load_breath(void);      // platform.cpp
 
-int DirectSound::CreateSound(const char* wavName)
+// Files played under the game's level. Bgm_05, the stinger when Barry shoots the zombie that
+// followed Jill into the dining room (room music group 0, also group 24), is the loudest music
+// file on the disc: RMS 7424 and clipped, against 2304 for the room's own music and ~4860 for
+// the other stingers (Brian, disc 11: "a little loud"). -4 dB puts it with the other stingers.
+struct Trim { const char* name; int mb; };
+const Trim kTrims[] = {
+    { "bgm_05.wav", -400 },
+};
+
+namespace {
+
+// Open a WAV and make it ready to play: on the chip, whole in RAM, or open for streaming.
+// Fills nb (not yet in a slot; InstallBank puts it in one). False if it cannot be used.
+bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
 {
-    if (wavName == NULL) return 0;
-    dc_load_breath();
-
-    // Callers build the path with the compile-time root; remap it to the
-    // configured one, as the other backends do.
-    char resolved[260], norm[260];
-    const char* actualPath = ResolveAssetRoot(wavName, resolved, sizeof(resolved));
-    plat_normalize_path(actualPath, norm, sizeof(norm));
-
-    const uint32_t hash = NameHash(norm);
-    Bank nb;
-
-    // parked by the room just left: take it back, no disc
-    mutex_lock(&s_lock);
-    int found = -1, slot = 0;
-    for (int i = 0; i < s_parkedCount; ++i) {
-        if (s_parked[i].hash == hash) { found = i; break; }
-    }
-    if (found >= 0) {
-        for (int i = 1; i < MAX_BANKS; ++i) {
-            if (!s_banks[i].active) { slot = i; break; }
-        }
-    }
-    if (found >= 0 && slot != 0) {
-        nb = s_parked[found].bank;
-        s_parkedBytes -= nb.pcmBytes;
-        s_parked[found] = s_parked[--s_parkedCount];
-        nb.active = true;
-        nb.playing = false;
-        nb.loop = false;
-        nb.status = 0;
-        nb.pos = 0;
-        nb.frac = 0;
-        nb.vol = 0;
-        nb.pan = 400;
-        nb.bgm = false;
-        nb.reap = false;
-        nb.chn = -1;
-        FadeReset(nb);
-        UpdateGain(nb);
-        s_banks[slot] = nb;
-        s_ramTotal += nb.pcmBytes;
-        s_parkHits++;
-    }
-    mutex_unlock(&s_lock);
-    if (found >= 0 && slot != 0) {
-#ifdef RE1_DC_TRACE
-        printf("[AUDIO] bank %d %s: taken back from the parked list (%lu taken, %lu read so far)\n", slot, norm,
-               (unsigned long)s_parkHits, (unsigned long)s_parkMisses);
-#endif
-        return slot;
-    }
-    s_parkMisses++;
-
     file_t fd = fs_open(norm, O_RDONLY);
     if (fd == FILEHND_INVALID) {
         printf("[AUDIO] no file: %s\n", norm);
-        return 0;
+        return false;
     }
 
     memset(&nb, 0, sizeof(nb));
@@ -1010,12 +1033,14 @@ int DirectSound::CreateSound(const char* wavName)
         if (strstr(norm, "/voice/") != NULL) nb.kind = 2;
         else if ((base[0] == 'B' || base[0] == 'b') && (base[1] == 'G' || base[1] == 'g') &&
                  (base[2] == 'M' || base[2] == 'm')) nb.kind = 1;
+        for (const Trim& t : kTrims)
+            if (strcasecmp(base, t.name) == 0) nb.trim = t.mb;
     }
     uint32_t dataBytes = 0;
     if (!ParseWav(fd, nb, &dataBytes)) {
         printf("[AUDIO] not a PCM WAV: %s\n", norm);
         fs_close(fd);
-        return 0;
+        return false;
     }
     const uint32_t frameBytes = (uint32_t)(nb.bytesPerSample * nb.channels);
     nb.totalFrames = dataBytes / frameBytes;
@@ -1077,24 +1102,8 @@ int DirectSound::CreateSound(const char* wavName)
         if (nb.sfx != SFXHND_INVALID) {
             fs_close(fd);
             UpdateGain(nb);
-            mutex_lock(&s_lock);
-            int bank = 0;
-            for (int i = 1; i < MAX_BANKS; ++i) {
-                if (!s_banks[i].active) { bank = i; break; }
-            }
-            if (bank != 0) {
-                nb.active = true;
-                s_banks[bank] = nb;
-                s_chipBytes += dataBytes;
-            }
-            mutex_unlock(&s_lock);
-            if (bank == 0) { snd_sfx_unload(nb.sfx); return 0; }
-#ifdef RE1_DC_TRACE
-            printf("[AUDIO] bank %d %s: %lu KB on the sound chip (%lu KB there, %lu KB of sound RAM free)\n", bank, norm,
-                   (unsigned long)(dataBytes / 1024), (unsigned long)(s_chipBytes / 1024),
-                   (unsigned long)(snd_mem_available() / 1024));
-#endif
-            return bank;
+            *dataBytesOut = dataBytes;
+            return true;
         }
     }
 
@@ -1135,11 +1144,32 @@ int DirectSound::CreateSound(const char* wavName)
             mutex_lock(&s_lock);
             if (wb > WINDOW_MIN) s_winLong -= 2 * wb;
             mutex_unlock(&s_lock);
-            free(nb.window); free(nb.next); fs_close(fd); return 0;
+            free(nb.window); free(nb.next); fs_close(fd); return false;
         }
         nb.fd = fd;
     }
+    *dataBytesOut = dataBytes;
+    return true;
+}
 
+// Free what LoadWav took for a bank that found no slot.
+void DiscardBank(Bank& nb)
+{
+    if (nb.sfx != SFXHND_INVALID) { snd_sfx_unload(nb.sfx); return; }
+    if (nb.window != NULL && nb.winBytes > WINDOW_MIN) {
+        mutex_lock(&s_lock);
+        s_winLong -= 2 * nb.winBytes;
+        mutex_unlock(&s_lock);
+    }
+    free(nb.pcm);
+    free(nb.window);
+    free(nb.next);
+    if (nb.fd != FILEHND_INVALID) fs_close(nb.fd);
+}
+
+// Put a loaded bank in a free slot. 0 when there is none (its memory is given back).
+int InstallBank(Bank& nb, uint32_t dataBytes)
+{
     mutex_lock(&s_lock);
     int bank = 0;
     for (int i = 1; i < MAX_BANKS; ++i) {
@@ -1148,29 +1178,121 @@ int DirectSound::CreateSound(const char* wavName)
     if (bank != 0) {
         nb.active = true;
         s_banks[bank] = nb;
-        s_ramTotal += nb.pcmBytes;
+        if (nb.sfx != SFXHND_INVALID) s_chipBytes += dataBytes;
+        else s_ramTotal += nb.pcmBytes;
     }
     mutex_unlock(&s_lock);
+    if (bank == 0) DiscardBank(nb);
+    return bank;
+}
 
-    if (bank == 0) {
-        if (nb.window != NULL && nb.winBytes > WINDOW_MIN) {
-            mutex_lock(&s_lock);
-            s_winLong -= 2 * nb.winBytes;
-            mutex_unlock(&s_lock);
-        }
-        free(nb.pcm);
-        free(nb.window);
-        free(nb.next);
-        if (nb.fd != FILEHND_INVALID) fs_close(nb.fd);
-        return 0;
-    }
+// What a bank was loaded as (trace).
+void TraceBank(int bank, const char* norm, const Bank& nb, uint32_t dataBytes)
+{
 #ifdef RE1_DC_TRACE
-    printf("[AUDIO] bank %d %s: %lu KB %s (RAM banks total %lu KB, window %lu KB = %lu ms, long windows %lu KB)\n", bank, norm,
+    if (nb.sfx != SFXHND_INVALID) {
+        printf("[AUDIO] bank %d %s: %lu KB on the sound chip (%lu KB there, %lu KB of sound RAM free)\n", bank, norm,
+               (unsigned long)(dataBytes / 1024), (unsigned long)(s_chipBytes / 1024),
+               (unsigned long)(snd_mem_available() / 1024));
+        return;
+    }
+    printf("[AUDIO] bank %d %s: %lu KB %s (RAM banks total %lu KB, window %lu KB = %lu ms, long windows %lu KB)%s\n", bank, norm,
            (unsigned long)(dataBytes / 1024), nb.pcm ? "in RAM" : "streamed",
            (unsigned long)(s_ramTotal / 1024), (unsigned long)(nb.winBytes / 1024),
            (unsigned long)(nb.winBytes ? (uint64_t)nb.winBytes * 1000 / ((uint32_t)nb.sampleRate * (uint32_t)(nb.bytesPerSample * nb.channels)) : 0),
-           (unsigned long)(s_winLong / 1024));
+           (unsigned long)(s_winLong / 1024), nb.trim != 0 ? " (played under the game's level: kTrims)" : "");
+#else
+    (void)bank; (void)norm; (void)nb; (void)dataBytes;
 #endif
+}
+
+}  // namespace
+
+int DirectSound::CreateSound(const char* wavName)
+{
+    if (wavName == NULL) return 0;
+    dc_load_breath();
+
+    // Callers build the path with the compile-time root; remap it to the
+    // configured one, as the other backends do.
+    char resolved[260], norm[260];
+    const char* actualPath = ResolveAssetRoot(wavName, resolved, sizeof(resolved));
+    plat_normalize_path(actualPath, norm, sizeof(norm));
+
+    const uint32_t hash = NameHash(norm);
+    Bank nb;
+
+    // parked by the room just left: take it back, no disc
+    mutex_lock(&s_lock);
+    int found = -1, slot = 0;
+    for (int i = 0; i < s_parkedCount; ++i) {
+        if (s_parked[i].hash == hash) { found = i; break; }
+    }
+    if (found >= 0) {
+        for (int i = 1; i < MAX_BANKS; ++i) {
+            if (!s_banks[i].active) { slot = i; break; }
+        }
+    }
+    if (found >= 0 && slot != 0) {
+        nb = s_parked[found].bank;
+        s_parkedBytes -= nb.pcmBytes;
+        s_parked[found] = s_parked[--s_parkedCount];
+        nb.active = true;
+        nb.playing = false;
+        nb.loop = false;
+        nb.status = 0;
+        nb.pos = 0;
+        nb.frac = 0;
+        nb.vol = 0;
+        nb.pan = 400;
+        nb.bgm = false;
+        nb.reap = false;
+        nb.chn = -1;
+        FadeReset(nb);
+        UpdateGain(nb);
+        s_banks[slot] = nb;
+        s_ramTotal += nb.pcmBytes;
+        s_parkHits++;
+    }
+    mutex_unlock(&s_lock);
+    if (found >= 0 && slot != 0) {
+#ifdef RE1_DC_TRACE
+        printf("[AUDIO] bank %d %s: taken back from the parked list (%lu taken, %lu read so far)\n", slot, norm,
+               (unsigned long)s_parkHits, (unsigned long)s_parkMisses);
+#endif
+        return slot;
+    }
+    s_parkMisses++;
+
+    // A line of dialogue: the bank now, the file read by the sound thread (LoadPending).
+    if (strstr(norm, "/voice/") != NULL && strlen(norm) < sizeof(s_pendingPath[0])) {
+        mutex_lock(&s_lock);
+        int bank = 0;
+        for (int i = 1; i < MAX_BANKS; ++i) {
+            if (!s_banks[i].active) { bank = i; break; }
+        }
+        if (bank != 0) {
+            Bank& b = s_banks[bank];
+            memset(&b, 0, sizeof(b));
+            b.fd = FILEHND_INVALID;
+            b.chn = -1;
+            b.active = true;
+            b.pending = true;
+            b.kind = 2;
+            b.nameHash = hash;
+            b.pan = 400;
+            FadeReset(b);
+            UpdateGain(b);
+            strcpy(s_pendingPath[bank], norm);
+        }
+        mutex_unlock(&s_lock);
+        return bank;
+    }
+
+    uint32_t dataBytes = 0;
+    if (!LoadWav(norm, hash, nb, &dataBytes)) return 0;
+    const int bank = InstallBank(nb, dataBytes);
+    if (bank != 0) TraceBank(bank, norm, s_banks[bank], dataBytes);
     return bank;
 }
 
@@ -1239,6 +1361,14 @@ void plat_audio_movie_reset(void)
 {
     mutex_lock(&s_lock);
     s_movieRead = s_movieWrite = 0;
+    s_movieHold = false;
+    mutex_unlock(&s_lock);
+}
+
+void plat_audio_movie_hold(int on)
+{
+    mutex_lock(&s_lock);
+    s_movieHold = on != 0;
     mutex_unlock(&s_lock);
 }
 

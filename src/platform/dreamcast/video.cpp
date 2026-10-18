@@ -28,6 +28,7 @@
 void plat_audio_movie_write(const int16_t* pcm, int frames, int channels);
 void plat_audio_movie_reset(void);
 void plat_audio_movie_fade_in(int ms);     // audio.cpp: the movie sound rises from silence
+void plat_audio_movie_hold(int on);        // audio.cpp: the movie sound waits (still taken in) while on
 
 #define MOVIE_W   320
 #define MOVIE_H   240
@@ -62,66 +63,27 @@ struct Movie {
     uint32_t      showUs = 0, showed = 0;      // colour conversion + texture upload
     uint32_t      doubles = 0;                 // pictures that came out more than one picture late
     uint32_t      dropped = 0;                 // pictures passed over to get back in step
+    uint32_t      ticks = 0, tickGapMax = 0, lastTick = 0, upLate = 0, idleUs = 0;   // trace
     bool          clockStarted = false;        // startMs is set once the first record is in (see the tick)
     DWORD         leadInUntil = 0;             // the boot logo: black and silent until then (see the tick)
 };
 
 Movie s_movie;
+// the decoder thread (see Worker)
+kthread_t* s_worker = NULL;
+volatile bool s_workerStop = false;
+volatile bool s_ready = false;         // a decoded picture waits in s_pixels (the tick takes it)
+volatile uint32_t s_due = 0;           // the picture due now, from the tick
+volatile uint32_t s_readyPic = 0;      // which picture s_pixels holds
+plm_frame_t* volatile s_held = NULL;   // decoded, not yet in s_pixels (the decoder's frame)
+uint32_t s_heldPic = 0;
+volatile bool s_decoding = false;      // the decoder thread is inside DecodeNext
+void WorkerStop(void);
 pvr_ptr_t s_texture = NULL;
 uint16_t* s_pixels = NULL;           // TEX_W x TEX_H, 32-byte aligned
 uint8_t*  s_record = NULL;           // one picture's MPEG-1 bytes
 uint32_t  s_recordCap = 0;
 int16_t   s_pcm[PCM_MAX / 2];
-
-// ---- YCbCr 4:2:0 (BT.601, video range) -> RGB565 by table (tool chest) ----
-int16_t t_y[256], t_rv[256], t_gu[256], t_gv[256], t_bu[256];
-uint16_t t_r[1024], t_g[1024], t_b[1024];   // index value + 384, clamped
-bool s_tablesReady = false;
-
-void Tables(void)
-{
-    if (s_tablesReady) return;
-    s_tablesReady = true;
-    for (int i = 0; i < 256; i++) {
-        t_y[i]  = (int16_t)(((i - 16) * 298 >> 8) + 384);
-        t_rv[i] = (int16_t)((i - 128) * 409 >> 8);
-        t_gu[i] = (int16_t)((i - 128) * 100 >> 8);
-        t_gv[i] = (int16_t)((i - 128) * 208 >> 8);
-        t_bu[i] = (int16_t)((i - 128) * 516 >> 8);
-    }
-    for (int i = 0; i < 1024; i++) {
-        int v = i - 384;
-        v = v < 0 ? 0 : v > 255 ? 255 : v;
-        t_r[i] = (uint16_t)((v >> 3) << 11);
-        t_g[i] = (uint16_t)((v >> 2) << 5);
-        t_b[i] = (uint16_t)(v >> 3);
-    }
-}
-
-void ToRgb565(plm_frame_t* f, uint16_t* out)
-{
-    int w = (int)f->width < MOVIE_W ? (int)f->width : MOVIE_W;
-    int h = (int)f->height < MOVIE_H ? (int)f->height : MOVIE_H;
-    for (int y = 0; y < h; y += 2) {
-        const uint8_t* y0 = f->y.data + y * f->y.width;
-        const uint8_t* y1 = y0 + f->y.width;
-        const uint8_t* cb = f->cb.data + (y >> 1) * f->cb.width;
-        const uint8_t* cr = f->cr.data + (y >> 1) * f->cr.width;
-        uint16_t* o0 = out + y * TEX_W;
-        uint16_t* o1 = o0 + TEX_W;
-        for (int x = 0; x < w; x += 2) {
-            int u = *cb++, v = *cr++;
-            const uint16_t* R = t_r + t_rv[v];
-            const uint16_t* G = t_g - (t_gu[u] + t_gv[v]);
-            const uint16_t* B = t_b + t_bu[u];
-            int a = t_y[y0[x]], c = t_y[y0[x + 1]], d = t_y[y1[x]], e = t_y[y1[x + 1]];
-            o0[x]     = (uint16_t)(R[a] | G[a] | B[a]);
-            o0[x + 1] = (uint16_t)(R[c] | G[c] | B[c]);
-            o1[x]     = (uint16_t)(R[d] | G[d] | B[d]);
-            o1[x + 1] = (uint16_t)(R[e] | G[e] | B[e]);
-        }
-    }
-}
 
 // The movie file is read in whole 32 KB pieces, one after another, and the records
 // are taken out of memory. Asking the file system for a record's 8-byte sizes, then
@@ -271,7 +233,7 @@ void Draw(void)
 {
     pvr_poly_cxt_t cxt;
     pvr_poly_hdr_t hdr;
-    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED,
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_YUV422 | PVR_TXRFMT_NONTWIDDLED,
                      TEX_W, TEX_H, s_texture, PVR_FILTER_BILINEAR);
     cxt.gen.culling = PVR_CULLING_NONE;
     pvr_poly_compile(&hdr, &cxt);
@@ -304,10 +266,14 @@ void Draw(void)
 
 void CloseMovie(void)
 {
+    WorkerStop();
     Movie& m = s_movie;
     if (m.decoded > 0) {
         const unsigned long each = (unsigned long)(m.decodeUs / m.decoded);
         const unsigned long show = (unsigned long)(m.showed ? m.showUs / m.showed : 0);
+#ifdef RE1_DC_TRACE
+        printf("[VIDEO] ticks %lu, longest gap %lu ms, put up a picture late %lu, decoder idle %lu ms\n", (unsigned long)m.ticks, (unsigned long)m.tickGapMax, (unsigned long)m.upLate, (unsigned long)(m.idleUs / 1000));
+#endif
         printf("[VIDEO] %lu pictures decoded, %lu us each; %lu shown, %lu us each to convert and upload; %lu late; %lu dropped; %u drive seeks so far\n",
                (unsigned long)m.decoded, each, (unsigned long)m.showed, show, (unsigned long)m.doubles, (unsigned long)m.dropped, dc_sim_seeks);
         // With the performance meter on, the same on screen: a console has no log.
@@ -351,12 +317,144 @@ void StartSegment(uint32_t from, uint32_t to)
         m.shown = m.nextRecord > 0 ? m.nextRecord - 1 : 0;
         plat_audio_movie_reset();
     }
+    s_ready = false;
+    s_held = NULL;
     m.startPicture = m.shown;
+    s_due = m.startPicture;
     m.endPicture = to < m.pictures ? to : m.pictures;
     m.startMs = plat_time_ms();
     m.clockStarted = false;
     m.active = true;
     m.endEvent = false;
+}
+
+// ---- YCbCr 4:2:0 -> the chip's own YUV422 texture format ----
+// The chip turns YUV into colour as it draws, so the processor only interleaves bytes:
+// U Y0 V Y1 for each pair of pixels, the pair's chroma shared by both rows of a 4:2:0
+// block. Two table look-ups a pixel instead of the RGB565 path's five, and no colour
+// sums (it was 6.8 ms a picture in the emulator, ~13 ms on a console, of the 66 ms one
+// picture is shown for). The tables stretch MPEG's video range (Y 16-235, C 16-240) to
+// the full range the chip expects.
+uint8_t t_yy[256], t_cc[256];
+bool s_yuvReady = false;
+
+void YuvTables(void)
+{
+    if (s_yuvReady) return;
+    s_yuvReady = true;
+    for (int i = 0; i < 256; i++) {
+        int y = (i - 16) * 255 / 219, c = (i - 128) * 255 / 224 + 128;
+        t_yy[i] = (uint8_t)(y < 0 ? 0 : y > 255 ? 255 : y);
+        t_cc[i] = (uint8_t)(c < 0 ? 0 : c > 255 ? 255 : c);
+    }
+}
+
+void ToYuv422(plm_frame_t* f, uint16_t* out)
+{
+    int w = (int)f->width < MOVIE_W ? (int)f->width : MOVIE_W;
+    int h = (int)f->height < MOVIE_H ? (int)f->height : MOVIE_H;
+    for (int y = 0; y < h; y += 2) {
+        const uint8_t* y0 = f->y.data + y * f->y.width;
+        const uint8_t* y1 = y0 + f->y.width;
+        const uint8_t* cb = f->cb.data + (y >> 1) * f->cb.width;
+        const uint8_t* cr = f->cr.data + (y >> 1) * f->cr.width;
+        uint32_t* o0 = (uint32_t*)(out + y * TEX_W);
+        uint32_t* o1 = (uint32_t*)(out + (y + 1) * TEX_W);
+        for (int x = 0; x < w; x += 2) {
+            const uint32_t uv = (uint32_t)t_cc[*cb++] | ((uint32_t)t_cc[*cr++] << 16);
+            *o0++ = uv | ((uint32_t)t_yy[y0[x]] << 8) | ((uint32_t)t_yy[y0[x + 1]] << 24);
+            *o1++ = uv | ((uint32_t)t_yy[y1[x]] << 8) | ((uint32_t)t_yy[y1[x + 1]] << 24);
+        }
+    }
+}
+
+// Black in YUV422 (Y 0, U and V at their middle), for the texture outside the picture:
+// the filtered edge of the picture reads one column and one row past it.
+void ClearYuv(uint16_t* out)
+{
+    for (int i = 0; i < TEX_W * TEX_H; i++) out[i] = 0x0080;
+}
+
+// ---- the decoder thread ----
+// Decoding a picture takes most of the time a picture is shown for on a console (about
+// 36 ms decoding + the conversion, of 66). Done between the frames the game thread draws,
+// it lost the time spent waiting for the screen each frame and fell behind - pictures late
+// and dropped in the logo with a console-speed decoder (SLOWMOVIE 25: 48 late of 114).
+// This thread reads the records and decodes the next picture whenever the last one has
+// gone up; the game thread only puts it up when it is due and draws.
+
+plm_frame_t* DecodeNext(uint32_t due);
+
+void* Worker(void*)
+{
+    Movie& m = s_movie;
+    while (!s_workerStop) {
+        const uint32_t due = s_due;
+        Pump(due);
+        bool busy = false;
+        // the next picture is decoded while the last one still waits to go up (the decoder's
+        // own frame holds it), and converted into s_pixels once that is free
+        if (s_held == NULL && m.shown < m.endPicture) {
+            s_decoding = true;
+            plm_frame_t* f = DecodeNext(due);
+            s_heldPic = m.shown - 1;
+            s_held = f;
+            s_decoding = false;
+            busy = true;
+        }
+        if (s_held != NULL && !s_ready) {
+            const uint64_t t1 = timer_us_gettime64();
+            ToYuv422(s_held, s_pixels);
+            m.showUs += (uint32_t)(timer_us_gettime64() - t1);
+            s_readyPic = s_heldPic;
+            s_held = NULL;
+            s_ready = true;
+            busy = true;
+        }
+        if (!busy) { const uint64_t t = timer_us_gettime64(); thd_sleep(2); m.idleUs += (uint32_t)(timer_us_gettime64() - t); }
+    }
+    return NULL;
+}
+
+void WorkerStart(void)
+{
+    s_workerStop = false;
+    s_worker = thd_create(0, Worker, NULL);
+}
+
+void WorkerStop(void)
+{
+    if (s_worker == NULL) return;
+    s_workerStop = true;
+    thd_join(s_worker, NULL);
+    s_worker = NULL;
+}
+
+// Decode the next picture, ahead of its time. NULL at the end of the segment.
+plm_frame_t* DecodeNext(uint32_t due)
+{
+    Movie& m = s_movie;
+    if (m.shown >= m.endPicture) return NULL;
+    // more than a third of a second behind: give up on catching up picture by picture
+    if (due > m.shown + m.fps1000 / 3000) s_skipToGroup = true;
+    const uint64_t t0 = timer_us_gettime64();
+    plm_frame_t* f = plm_video_decode(m.decoder);
+    if (f == NULL) { m.shown = m.endPicture; return NULL; }
+    if (dc_sim_slow_movie_ms > 0) {        // test: a decoder this much slower (input script SLOWMOVIE)
+        const uint64_t until = timer_us_gettime64() + (uint64_t)dc_sim_slow_movie_ms * 1000;
+        while (timer_us_gettime64() < until) {}
+    }
+    m.decodeUs += (uint32_t)(timer_us_gettime64() - t0);
+    m.decoded++;
+    m.shown++;
+    if (m.shown < due) {                   // more than a picture behind
+        m.doubles++;
+#ifdef RE1_DC_TRACE
+        if (m.doubles <= 12) printf("[VIDEO] late: picture %lu decoded at due %lu, %lu ms, %lu bytes in\n", (unsigned long)(m.shown - 1), (unsigned long)due,
+                                    (unsigned long)((timer_us_gettime64() - t0) / 1000), (unsigned long)m.nextRecord);
+#endif
+    }
+    return f;
 }
 
 }  // namespace
@@ -370,7 +468,7 @@ BOOL plat_video_init(void) { return TRUE; }
 BOOL plat_video_open_and_play(const char* path, int playToMs)
 {
     CloseMovie();
-    Tables();
+    YuvTables();
 
     // Dreamcast Options, Intro Movies off: no company logo, no title movie.
     if (!g_dcSet.intro) {
@@ -382,7 +480,8 @@ BOOL plat_video_open_and_play(const char* path, int playToMs)
     if (s_texture == NULL) s_texture = pvr_mem_malloc(TEX_W * TEX_H * 2);
     if (s_pixels == NULL) s_pixels = (uint16_t*)memalign(32, TEX_W * TEX_H * 2);
     if (s_texture == NULL || s_pixels == NULL) return FALSE;
-    memset(s_pixels, 0, TEX_W * TEX_H * 2);
+    ClearYuv(s_pixels);
+    pvr_txr_load(s_pixels, s_texture, TEX_W * TEX_H * 2);    // the edges the pictures do not cover
 
     Movie& m = s_movie;
     m.fd = fs_open(path, O_RDONLY);
@@ -417,6 +516,7 @@ BOOL plat_video_open_and_play(const char* path, int playToMs)
             plat_audio_movie_fade_in(600);
         }
     }
+    WorkerStart();
     dc_subs_start(path);    // SUBTITLES: the movie's lines, by its file name
     printf("[VIDEO] %s: %lu pictures at %lu.%03lu fps\n", path, (unsigned long)m.pictures,
            (unsigned long)(m.fps1000 / 1000), (unsigned long)(m.fps1000 % 1000));
@@ -427,7 +527,9 @@ void plat_video_play_from(int fromMs)
 {
     Movie& m = s_movie;
     if (m.fd == FILEHND_INVALID) return;
+    WorkerStop();
     StartSegment((uint32_t)((uint64_t)fromMs * m.fps1000 / 1000000), m.pictures);
+    WorkerStart();
     if (s_moviePath[0] != '\0') dc_subs_start_at(s_moviePath, fromMs);
 }
 
@@ -460,55 +562,46 @@ void plat_video_tick(void)
     if (m.fd == FILEHND_INVALID) return;
 
     if (m.active) {
-        // The segment's clock starts when its first record has been read, not when it was
-        // asked for: on a real drive the seek to the movie takes up to a second, and with
-        // the clock already running the player found itself a second behind before the
-        // first picture and threw that second away (16 pictures, in the slow-drive test).
+        // The segment's clock starts when its first record has been read and its first
+        // picture decoded, not when it was asked for: on a real drive the seek to the movie
+        // takes up to a second, and with the clock already running the player found itself
+        // a second behind before the first picture and threw that second away (16 pictures,
+        // in the slow-drive test). The sound waits for the clock too.
         if (!m.clockStarted) {
-            if (s_queueCount == 0) QueueRead();
+            plat_audio_movie_hold(1);
+            if (!s_ready && (s_held != NULL || s_decoding || m.shown < m.endPicture)) { Draw(); return; }     // the decoder thread is on it
             if (m.leadInUntil != 0) {
-                // the boot logo's lead-in: read ahead while the screen stays black
-                while (s_queueCount < QUEUE_MAX && QueueRead()) {}
+                // the boot logo's lead-in: black until then. (Disc 11 read a second of records
+                // here, more sound than the mixer holds, and played it under the black: the
+                // music came in, broke off and came back - Brian: "the audio still stuttered".)
                 if ((int32_t)(plat_time_ms() - m.leadInUntil) < 0) { Draw(); return; }
                 m.leadInUntil = 0;
             }
             m.startMs = plat_time_ms();
             m.clockStarted = true;
+            plat_audio_movie_hold(0);
         }
-        // The picture due now. One picture a tick at most, and every decoded picture is
-        // shown: ticks come two to four times as often as pictures, so a fast decoder
-        // catches up by itself. (Decoding two a tick to catch up, as this did, showed only
-        // every second picture exactly when the decoder was the slow part: 7 pictures a
-        // second in the slowed-decoder test where this shows 13.)
-        uint32_t due = m.startPicture +
+        // The picture due now goes up the moment it is due; the decoder thread has it ready
+        // and starts on the next one as soon as it has gone up. Decoding a picture only once
+        // it was due put the decoder's time between the clock and the screen, so on a
+        // console (about 50 ms a picture of the 66) every picture came up late by a
+        // different amount (Brian, disc 11: the logo's frame rate "still drops"). Every
+        // decoded picture is shown: ticks come two to four times as often as pictures, so
+        // a fast decoder catches up by itself.
+        const uint32_t due = m.startPicture +
                        (uint32_t)((uint64_t)(plat_time_ms() - m.startMs) * m.fps1000 / 1000000);
-        Pump(due);
-        plm_frame_t* frame = NULL;
-        for (int n = 0; n < 1 && m.shown <= due && m.shown < m.endPicture; n++) {
-            // more than a third of a second behind: give up on catching up picture by picture
-            if (due > m.shown + m.fps1000 / 3000) s_skipToGroup = true;
+        s_due = due;
+        { const uint32_t now = plat_time_ms(); if (m.ticks && now - m.lastTick > m.tickGapMax) m.tickGapMax = now - m.lastTick; m.lastTick = now; m.ticks++; }
+        if (!s_ready && m.shown <= due && m.shown < m.endPicture) m.upLate++;
+        if (s_ready && s_readyPic <= due) {
             const uint64_t t0 = timer_us_gettime64();
-            plm_frame_t* f = plm_video_decode(m.decoder);
-            if (f == NULL) { m.shown = m.endPicture; break; }
-            if (dc_sim_slow_movie_ms > 0) {        // test: a decoder this much slower (input script SLOWMOVIE)
-                const uint64_t until = timer_us_gettime64() + (uint64_t)dc_sim_slow_movie_ms * 1000;
-                while (timer_us_gettime64() < until) {}
-            }
-            m.decodeUs += (uint32_t)(timer_us_gettime64() - t0);
-            m.decoded++;
-            frame = f;
-            m.shown++;
-            if (m.shown + 1 < due) m.doubles++;     // still more than a picture behind after this one
-        }
-        if (frame != NULL) {
-            const uint64_t t0 = timer_us_gettime64();
-            ToRgb565(frame, s_pixels);
-            pvr_txr_load(s_pixels, s_texture, TEX_W * TEX_H * 2);
+            pvr_txr_load(s_pixels, s_texture, TEX_W * MOVIE_H * 2);
             m.showUs += (uint32_t)(timer_us_gettime64() - t0);
             m.showed++;
             m.havePicture = true;
+            s_ready = false;            // the decoder thread may write s_pixels again
         }
-        if (m.shown >= m.endPicture) {
+        if (!s_ready && s_held == NULL && !s_decoding && m.shown >= m.endPicture) {
             m.active = false;
             m.endEvent = true;
         }
