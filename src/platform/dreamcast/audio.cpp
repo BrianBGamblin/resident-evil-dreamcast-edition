@@ -40,7 +40,8 @@
 
 #define OUT_RATE        22050
 #define MAX_BANKS       81              // 1..80
-#define RAM_BANK_MAX    (128 * 1024)    // bytes of PCM
+#define RAM_BANK_MAX    (320 * 1024)    // bytes of PCM: whole in RAM up to this (RVpatA/B, 130-136 KB 3 s loops, were streamed
+                                        // beside four others and broke up on a console-speed drive); RAM_TOTAL_MAX still caps them all
 #define RAM_TOTAL_MAX   (1280 * 1024)   // the heap has little over 1 MB to spare in a busy room
 // A streamed sound's disc windows (two per bank) hold WINDOW_SECONDS of it each, at least
 // WINDOW_MIN bytes: the next window is read while the current one plays, so a read may wait on the
