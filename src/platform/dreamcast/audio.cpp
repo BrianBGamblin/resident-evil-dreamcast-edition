@@ -1152,6 +1152,13 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
             return true;
         }
     }
+    // ULTRA's storm (dc_storm.cpp) is only ever on the chip: with sound RAM full even of parked
+    // sounds that one is skipped, never kept in main RAM (sweep ultE: two thunders parked there
+    // held 240 KB of the heap through stage 4) nor streamed against the music.
+    if (strstr(norm, "/atmos/") != NULL) {
+        fs_close(fd);
+        return false;
+    }
 
     if (dataBytes <= RAM_BANK_MAX && s_ramTotal + dataBytes <= RAM_TOTAL_MAX) {
         mutex_lock(&s_lock);
