@@ -82,6 +82,7 @@ struct Bank {
     uint8_t  kind;             // 0 a sound effect, 1 music, 2 a voice (Dreamcast Options volumes)
     int      trim;             // millibels this file is played under the game's level (kTrims)
     bool     pending;          // a voice line the sound thread has still to read (LoadPending)
+    bool     dry;              // not in the room (the menus' own sounds): no echo (kDry)
 
     // A chip bank (see the top): its data in sound RAM, the channel it plays on.
     sfxhnd_t sfx;              // SFXHND_INVALID for a mixed bank
@@ -127,7 +128,8 @@ mutex_t s_lock = MUTEX_INITIALIZER;
 // then the loader's DestroySound of ANY bank waited out a seek (0.3 s of a door standing
 // still); now only the bank being read makes its destroyer wait.
 int s_ioBank = 0;
-snd_stream_hnd_t s_stream = SND_STREAM_INVALID;
+snd_stream_hnd_t s_stream = SND_STREAM_INVALID;      // the music and the movies: dry
+snd_stream_hnd_t s_streamWet = SND_STREAM_INVALID;   // the rest of the mix: through the room's echo (dc_reverb.cpp)
 int s_suspended = 0;
 
 // Movie sound: the video player (video.cpp) pushes the PCM that goes with each
@@ -139,7 +141,7 @@ uint32_t s_movieFade = 0, s_movieFadeLen = 0;   // movie sound rising from silen
 bool s_movieHold = false;                        // movie sound kept waiting until its first picture is up
 
 int16_t s_out[MIX_FRAMES_MAX * 2];
-int32_t s_acc[MIX_FRAMES_MAX * 2];
+int32_t s_acc[MIX_FRAMES_MAX * 2];      // both streams' callbacks run on the poll thread, one after the other
 
 // Music fades. The PC game ends a track by setting its volume to silence and stopping it,
 // all within a few frames: a hard cut, and what the first console players of this port
@@ -239,6 +241,7 @@ void ChipStart(Bank& b, int bank)
     d.pan = b.chipPan;
     d.loop = b.loop ? 1 : 0;
     d.freq = b.sampleRate;
+    for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) dc_reverb_channel(c + k, !b.dry);
     snd_sfx_play_ex(&d);
     if (IsStereo(b) && g_dcSet.mono) ChipLevels(b);
     b.endMs = (uint32_t)timer_ms_gettime64() + (uint32_t)((uint64_t)b.totalFrames * 1000 / (uint32_t)b.sampleRate) + 20;
@@ -374,12 +377,15 @@ void MixBank(Bank& b, int32_t* out, int frames)
     }
 }
 
-// The AICA stream asks for `bytes` of interleaved stereo S16.
+// The AICA stream asks for `bytes` of interleaved stereo S16. Two streams: the first carries the
+// music and the movie sound, the second every other mixed bank (the long dialogue, the long sound
+// effects), whose channels send into the room's echo; the music is not in the room.
 char s_traceLine[160];
 volatile bool s_traceReady = false;
 
-void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
+void* StreamCallback(snd_stream_hnd_t hnd, int bytes, int* received)
 {
+    const bool wet = hnd == s_streamWet;
     const uint64_t mixStart = timer_us_gettime64();
     int frames = bytes / 4;
     if (frames > MIX_FRAMES_MAX) frames = MIX_FRAMES_MAX;
@@ -387,7 +393,7 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     memset(s_acc, 0, (size_t)frames * 2 * sizeof(int32_t));
 
     mutex_lock(&s_lock);
-    for (int f = 0; f < frames && !s_movieHold && s_movieRead != s_movieWrite; ++f) {
+    for (int f = 0; f < frames && !wet && !s_movieHold && s_movieRead != s_movieWrite; ++f) {
         const int16_t* m = s_movie + (s_movieRead % MOVIE_FIFO_FRAMES) * 2;
         if (s_movieFade < s_movieFadeLen) {
             const int32_t g = (int32_t)((s_movieFade * 4096u) / s_movieFadeLen);
@@ -403,7 +409,8 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     if (!s_suspended) {
         for (int i = 1; i < MAX_BANKS; ++i) {
             Bank& b = s_banks[i];
-            if (b.active && b.playing && !b.held && b.totalFrames > 0 && b.sfx == SFXHND_INVALID) MixBank(b, s_acc, frames);
+            if (b.active && b.playing && !b.held && b.totalFrames > 0 && b.sfx == SFXHND_INVALID &&
+                (b.kind != 1) == (wet || s_streamWet == SND_STREAM_INVALID)) MixBank(b, s_acc, frames);
         }
     }
     mutex_unlock(&s_lock);
@@ -421,7 +428,8 @@ void* StreamCallback(snd_stream_hnd_t, int bytes, int* received)
     //     y = (1 + 2a) x[n-1] - a (x[n-2] + x[n]),  a = 0.16
     // flat at the bottom, +2.6 dB at 5 kHz, +4 dB at 8 kHz. One sample later, which no one hears.
     if (dc_audio_clear) {
-        static int32_t s_h[2][2];       // the last two samples of each side, from the previous call
+        static int32_t s_hist[2][2][2];     // per stream: the last two samples of each side, from its previous call
+        int32_t (*s_h)[2] = s_hist[wet ? 1 : 0];
         for (int f = 0; f < frames; ++f) {
             for (int c = 0; c < 2; ++c) {
                 const int32_t x = s_acc[f * 2 + c], x1 = s_h[c][0], x2 = s_h[c][1];
@@ -544,6 +552,7 @@ void* PollThread(void*)
 {
     for (;;) {
         snd_stream_poll(s_stream);
+        if (s_streamWet != SND_STREAM_INVALID) snd_stream_poll(s_streamWet);
         thd_sleep(10);
     }
     return NULL;
@@ -1011,6 +1020,12 @@ const Trim kTrims[] = {
     { "bgm_05.wav", -400 },
 };
 
+// The menus' own sounds are not in the room: no echo on them (dc_reverb.cpp).
+const char* const kDry[] = {
+    "cursor.wav", "cancel.wav", "decide.wav", "mapled.wav",
+    "select01.wav", "select02.wav", "select03.wav", "select04.wav", "select05.wav", "select06.wav",
+};
+
 namespace {
 
 // Open a WAV and make it ready to play: on the chip, whole in RAM, or open for streaming.
@@ -1035,6 +1050,8 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                  (base[2] == 'M' || base[2] == 'm')) nb.kind = 1;
         for (const Trim& t : kTrims)
             if (strcasecmp(base, t.name) == 0) nb.trim = t.mb;
+        for (const char* d : kDry)
+            if (strcasecmp(base, d) == 0) nb.dry = true;
     }
     uint32_t dataBytes = 0;
     if (!ParseWav(fd, nb, &dataBytes)) {
@@ -1264,8 +1281,10 @@ int DirectSound::CreateSound(const char* wavName)
     }
     s_parkMisses++;
 
-    // A line of dialogue: the bank now, the file read by the sound thread (LoadPending).
-    if (strstr(norm, "/voice/") != NULL && strlen(norm) < sizeof(s_pendingPath[0])) {
+    // A line of dialogue, or one of ULTRA's sounds of the house (dc_storm.cpp, Sound/atmos/): the bank
+    // now, the file read by the sound thread (LoadPending), so no frame waits on the drive for it.
+    const bool atmosSound = strstr(norm, "/atmos/") != NULL;
+    if ((atmosSound || strstr(norm, "/voice/") != NULL) && strlen(norm) < sizeof(s_pendingPath[0])) {
         mutex_lock(&s_lock);
         int bank = 0;
         for (int i = 1; i < MAX_BANKS; ++i) {
@@ -1278,7 +1297,7 @@ int DirectSound::CreateSound(const char* wavName)
             b.chn = -1;
             b.active = true;
             b.pending = true;
-            b.kind = 2;
+            b.kind = atmosSound ? 0 : 2;
             b.nameHash = hash;
             b.pan = 400;
             FadeReset(b);
@@ -1311,19 +1330,29 @@ void InitializeSoundSystem(void)
     for (int i = 0; i < MAX_BANKS; ++i) { s_banks[i].fd = FILEHND_INVALID; s_banks[i].chn = -1; }
 
     snd_stream_init();
+    // the channels the music stream will take: the two lowest free (snd_sfx_chn_alloc's order)
+    const int dry0 = snd_sfx_chn_alloc();
+    if (dry0 >= 0) snd_sfx_chn_free(dry0);
     s_stream = snd_stream_alloc(StreamCallback, STREAM_BUFFER);
     if (s_stream == SND_STREAM_INVALID) {
         printf("[AUDIO] no sound stream\n");
         return;
     }
+    s_streamWet = snd_stream_alloc(StreamCallback, STREAM_BUFFER);
     snd_stream_volume(s_stream, 255);
     snd_stream_start(s_stream, OUT_RATE, 1);
-    // channels for the chip banks, after the stream has taken its own
+    if (s_streamWet != SND_STREAM_INVALID) {
+        snd_stream_volume(s_streamWet, 255);
+        snd_stream_start(s_streamWet, OUT_RATE, 1);
+    }
+    // channels for the chip banks, after the streams have taken their own
     for (int i = 0; i < CHIP_CHANNELS; ++i) {
         const int c = snd_sfx_chn_alloc();
         if (c < 0 || c > 63) break;
         s_chipPool |= (uint64_t)1 << c;
     }
+
+    dc_reverb_init(dry0, dry0 + 1);
 
     kthread_attr_t attr = {};
     attr.prio = PRIO_DEFAULT - 1;   // ahead of the game thread

@@ -155,6 +155,10 @@ static DWORD ScriptMask(void)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 400000 + value, false };
                         continue;
                     }
+                    if (sscanf(line, "%f STORM %d", &at, &value) == 2) {        // ULTRA's house: that sound now (dc_storm.cpp)
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 500000 + value, false };
+                        continue;
+                    }
                     if (sscanf(line, "%f LOADDOORS %d", &at, &value) == 2) {    // the options switch, for A/B timing
                         g_dcSet.loadDoors = (int8_t)(value != 0);
                         continue;
@@ -233,6 +237,12 @@ static DWORD ScriptMask(void)
                 const uint32_t mask = 0x80000000u >> (bit & 31);
                 if (v & 1) words[bit >> 5] |= mask; else words[bit >> 5] &= ~mask;
                 printf("[SCRIPT] flag bank %d bit %d = %d\n", bank, bit, v & 1);
+                continue;
+            }
+            if (s_healths[i].value >= 500000) {
+                extern void dc_storm_test(int kind);    // dc_storm.cpp
+                dc_storm_test(s_healths[i].value - 500000);
+                printf("[SCRIPT] storm %d\n", s_healths[i].value - 500000);
                 continue;
             }
             if (s_healths[i].value >= 400000) {

@@ -27,7 +27,8 @@ struct DcSettings {
     int8_t edgeAA;      // SMOOTH EDGES: 1 = the PVR draws 1280 wide and blends down to 640; read once at start-up
     int8_t rumble;      // VIBRATION: 1 = the vibration pack kicks with a shot and a hit (rumble.cpp)
     int8_t atmos;       // ATMOSPHERE: 0 off, 1 LIGHT (lamp glow and flicker, the shot's flash, characters lit
-                        // by the picture), 2 FULL (and dust, mist, a tint and darker edges); dc_atmos.cpp.
+                        // by the picture), 2 FULL (and dust, mist, a tint and darker edges), 3 ULTRA (and the
+                        // room echo, the living house, the lightning storm); dc_atmos.cpp, dc_reverb.cpp.
                         // Was MUZZLE FLASH LIGHT (0/1): a card that had it on starts at LIGHT
     int8_t volMusic;    // MUSIC VOLUME, 0..15 tenths of the game's own level (10 = as the game sets it)
     int8_t volSfx;      // SOUND EFFECTS VOLUME, the same scale
@@ -77,6 +78,10 @@ int dc_atmos_shadow(float x, float y, float* ux, float* uy, float* amount);   //
 void dc_atmos_muzzle(float sx, float sy, float k);                  // a shot's flash on the picture
 void dc_atmos_draw(void);              // after the models, before the game's text and fades
 extern int dc_muzzle_long;             // a test script's second-long flash, to photograph
+// ROOM ECHO (dc_reverb.cpp): the sound chip's DSP
+void dc_reverb_init(int dry0, int dry1);   // after the streams; dry0/1 = the music stream's channels
+void dc_reverb_channel(int c, bool wet);   // a chip channel about to sound
+void dc_reverb_kind(int kind);             // the room's kind (DC_REVERB_* in dc_reverb_prog.h)
 
 // Camera zoom for the cameo scenes (MarniDX_PVR.cpp): the picture magnified `zoom`
 // times about (fx, fy) of the 640x480 picture; zoom 1 turns it off.

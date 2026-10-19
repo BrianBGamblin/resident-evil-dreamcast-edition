@@ -31,6 +31,7 @@
 #include "../../Globals.h"
 #include "../../marni/MarniDX.h"
 #include "dc_settings.h"
+#include "dc_reverb_prog.h"
 
 namespace {
 
@@ -87,6 +88,39 @@ int AreaOf(int stage, int room)
     default:
         if (room >= 0x0F && room <= 0x11) return POWER;
         return LAB;
+    }
+}
+
+// ROOM ECHO (dc_reverb.cpp): what the room sounds like - its area's material, then its size.
+int EchoOf(int stage, int room, int area)
+{
+    switch (stage) {
+    case 0:
+        if (room == 0x05 || room == 0x06 || room == 0x17) return DC_REVERB_HALL;      // dining room, main hall, large gallery
+        if ((room >= 0x11 && room <= 0x13) || room == 0x1B || room == 0x1C) return DC_REVERB_CLOSET;   // dressing room,
+        if (room == 0x1A) return DC_REVERB_OUTDOOR;                                   // wardrobe, bathroom, shed; roofed passage
+        break;
+    case 1:
+        if (room == 0x02 || room == 0x03 || room == 0x16) return DC_REVERB_HALL;      // the halls from above, the large library
+        if (room == 0x00 || room == 0x19) return DC_REVERB_CLOSET;                    // the B1 elevator, the shed
+        if (room == 0x1A || room == 0x1B) return DC_REVERB_STONE;                     // the B1 passages
+        if (room == 0x18) return DC_REVERB_OUTDOOR;                                   // the heliport lookout
+        break;
+    case 2:
+        if (room == 0x10) return DC_REVERB_METAL;                                     // the lift down to the lab
+        break;
+    case 3:
+        if (room == 0x02 || room == 0x07 || room == 0x0B || room == 0x09 || room == 0x10) return DC_REVERB_CLOSET;
+        break;                                                                        // bathrooms, storehouses
+    case 4:
+        if (room == 0x01) return DC_REVERB_STONE;                                     // the emergency tunnel
+        break;
+    }
+    switch (area) {
+    case OUTDOOR: return DC_REVERB_OUTDOOR;
+    case CAVE: case UNDER: return DC_REVERB_STONE;
+    case LAB: case POWER: return DC_REVERB_METAL;
+    default: return DC_REVERB_ROOM;
     }
 }
 
@@ -299,6 +333,30 @@ const Beam kBeams[] = {
 };
 int s_beam = -1;
 float s_beamCol[3];
+
+// ---- lightning (ULTRA, dc_storm.cpp): a strike's light through the windows, or the whole sky
+// outdoors. Two flashes and a faint third, as a real strike flickers along its channel.
+uint32_t s_boltMs = 0;          // when the strike began (0 = none)
+uint32_t s_boltHold = 0;        // a test script's held strike (to photograph): full until then
+
+float Bolt(uint32_t now)
+{
+    if (s_boltHold != 0) {
+        if ((int32_t)(now - s_boltHold) < 0) return 1.0f;
+        s_boltHold = 0;
+    }
+    if (s_boltMs == 0) return 0.0f;
+    const float t = (float)(now - s_boltMs) * 0.001f;
+    if (t > 0.9f) { s_boltMs = 0; return 0.0f; }
+    if (t < 0.04f) return t / 0.04f;
+    if (t < 0.13f) return 1.0f - (t - 0.04f) / 0.09f * 0.85f;
+    if (t < 0.19f) return 0.15f;
+    if (t < 0.23f) return 0.15f + (t - 0.19f) / 0.04f * 0.6f;
+    if (t < 0.50f) return 0.75f * (1.0f - (t - 0.23f) / 0.27f);
+    if (t < 0.58f) return 0.0f;
+    if (t < 0.62f) return 0.3f;
+    return 0.3f * (1.0f - (t - 0.62f) / 0.28f);
+}
 
 // ---- water: where it throws its light on the walls ----------------------------------------
 const struct { uint8_t stage, room; uint16_t cams; } kWater[] = {
@@ -658,6 +716,7 @@ void dc_atmos_capture(const uint16_t* ps1, int w, int h, int stage, int room, in
 
     s_area = AreaOf(stage, room);
     s_look = &kLooks[s_area];
+    dc_reverb_kind(EchoOf(stage, room, s_area));
     int mode = 0;
     for (size_t i = 0; i < sizeof(kSpotFix) / sizeof(kSpotFix[0]); i++)
         if (kSpotFix[i].stage == stage && kSpotFix[i].room == room && (kSpotFix[i].cams >> camera & 1)) mode = kSpotFix[i].mode;
@@ -729,11 +788,13 @@ int dc_atmos_object(const float view[3], float cx, float cy, float kx, float ky,
     if (haze < 0.0f) haze = 0.0f;
     if (haze > 1.0f) haze = 1.0f;
     const float light = k * (1.0f - 0.2f * haze) * s_dim * (1.0f + 0.35f * (s_lightAvg - 1.0f));
+    // a strike: the whole of them lit a moment, cold white (more outdoors than through a window)
+    const float bolt = Bolt((uint32_t)timer_ms_gettime64()) * (s_area == OUTDOOR ? 0.9f : s_beam >= 0 ? 0.5f : 0.0f);
     for (int i = 0; i < 3; i++) {
         float t = 1.0f + (c[i] * m - 1.0f) * 0.12f;
         if (t < 0.85f) t = 0.85f;
         if (t > 1.15f) t = 1.15f;
-        mul[i] = light * t;
+        mul[i] = light * t + bolt * (i == 2 ? 1.0f : 0.85f);
     }
     // the lamp: taken to hang at the model's own depth, where the picture shows it, so its
     // light comes from that side (and from above, for a lamp up a wall)
@@ -798,6 +859,22 @@ int dc_atmos_shadow(float x, float y, float* ux, float* uy, float* amount)
     return 1;
 }
 
+// For dc_storm.cpp: where the player is, as the storm hears it. 0 sealed (the labs: no weather),
+// 1 indoors (a window in this shot: 2), 3 outdoors, 4 below ground (only the deepest thunder).
+int dc_atmos_place(void)
+{
+    if (!s_roomPicture) return 0;
+    switch (s_area) {
+    case OUTDOOR: return 3;
+    case CAVE: case UNDER: return 4;
+    case LAB: case POWER: return 0;
+    default: return s_beam >= 0 ? 2 : 1;
+    }
+}
+
+void dc_atmos_lightning(void) { s_boltMs = (uint32_t)timer_ms_gettime64(); if (s_boltMs == 0) s_boltMs = 1; }
+void dc_atmos_lightning_hold(int ms) { s_boltHold = (uint32_t)timer_ms_gettime64() + (uint32_t)ms; }
+
 void dc_atmos_muzzle(float sx, float sy, float k)
 {
     const uint32_t now = (uint32_t)timer_ms_gettime64();
@@ -814,6 +891,7 @@ void dc_atmos_muzzle(float sx, float sy, float k)
 
 volatile uint32_t dc_atmos_us = 0;     // this frame's time in dc_atmos_draw (the PACE trace)
 static void AtmosDraw(void);
+void dc_storm_tick(uint32_t now);      // dc_storm.cpp: the living house (ULTRA)
 void dc_atmos_draw(void)
 {
     const uint64_t t0 = timer_us_gettime64();
@@ -829,6 +907,7 @@ static void AtmosDraw(void)
     const bool on = g_dcSet.atmos != 0 && s_bgThisFrame && Marni_DX() != NULL;
     s_bgThisFrame = false;
     if (!on) { s_flashK = 0.0f; return; }
+    dc_storm_tick(now);
     MakeTextures();
     Flicker(now);
     const float t = (float)now * 0.001f;
@@ -836,6 +915,25 @@ static void AtmosDraw(void)
 
     // moonlight through the big windows
     if (full && s_beam >= 0) DrawBeam(kBeams[s_beam], 0.42f + 0.04f * sinf(t * 0.3f));
+    // a lightning strike: the window's beam blazes white and the room lifts; outdoors the whole sky
+    const float bolt = g_dcSet.atmos >= 3 ? Bolt(now) : 0.0f;
+    if (bolt > 0.0f) {
+#ifdef RE1_DC_TRACE
+        static uint32_t s_boltTrace = 0;
+        if (now - s_boltTrace > 1000) { s_boltTrace = now; printf("[ATMOS] strike %.2f (area %d, window %d)\n", (double)bolt, s_area, s_beam); }
+#endif
+        if (s_beam >= 0) {
+            const float keep[3] = { s_beamCol[0], s_beamCol[1], s_beamCol[2] };
+            s_beamCol[0] = 0.85f; s_beamCol[1] = 0.90f; s_beamCol[2] = 1.0f;
+            DrawBeam(kBeams[s_beam], fminf(1.0f, 1.3f * bolt));
+            s_beamCol[0] = keep[0]; s_beamCol[1] = keep[1]; s_beamCol[2] = keep[2];
+        }
+        const float lift = s_area == OUTDOOR ? 0.42f : s_beam >= 0 ? 0.16f : 0.0f;
+        if (lift > 0.0f)
+            Marni_DX()->DrawSprite(0.0f, 0.0f, 640.0f, 480.0f, 0.0f, 0.0f, 1.0f, 1.0f,
+                                   Argb(1.0f, lift * bolt * 0.85f, lift * bolt * 0.9f, lift * bolt), s_whiteTex,
+                                   MARNI_SAMPLER_LINEAR, MARNI_BLEND_ADD);
+    }
     // water's light on the walls
     if (s_water) DrawWater(t);
     // the lamps and fires
