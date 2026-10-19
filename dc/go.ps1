@@ -12,16 +12,24 @@ param([int]$Secs = 40, [string]$Tag = "run", [int[]]$Shots = @(), [string[]]$Key
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $discOut = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'disc_out'
 # -Release builds without the debug trace (for discs that will be burned).
-if ($NoBuild) { $global:LASTEXITCODE = 0 }
+# -SlowDrive and -CdLog may be combined (a timed load with every file open listed).
+$bargs = @()
+if ($AlignCheck) { $bargs += '-AlignCheck' }
+if ($CdLog) { $bargs += '-CdLog' }
+if ($SlowDrive) { $bargs += '-SlowDrive' }
+if ($Release) { $bargs += '-Release' }
+if ($Prof) { $bargs += '-Prof' }
+# These are build flags: -NoBuild runs the tree as it was last built through here, so it must
+# have been built with the same ones (10/18: three -SlowDrive -NoBuild runs had no slow drive).
+$flagFile = "$here\..\build\dc\go_flags.txt"
+if ($NoBuild) {
+    $built = if (Test-Path $flagFile) { (Get-Content $flagFile -Raw).Trim() } else { '?' }
+    if ($built -ne ($bargs -join ' ')) { "-NoBuild: the tree was built with '$built', this run asks for '$($bargs -join ' ')'"; exit 1 }
+    $global:LASTEXITCODE = 0
+}
 else {
-    # -SlowDrive and -CdLog may be combined (a timed load with every file open listed).
-    $bargs = @()
-    if ($AlignCheck) { $bargs += '-AlignCheck' }
-    if ($CdLog) { $bargs += '-CdLog' }
-    if ($SlowDrive) { $bargs += '-SlowDrive' }
-    if ($Release) { $bargs += '-Release' }
-    if ($Prof) { $bargs += '-Prof' }
     powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" @bargs
+    if ($LASTEXITCODE -eq 0) { Set-Content $flagFile ($bargs -join ' ') -Encoding ascii }
 }
 if ($LASTEXITCODE -ne 0) {
     Get-Content "$here\..\build\dc\build.log" | Where-Object { $_ -match ': (fatal )?error:|undefined reference|multiple definition' } |
