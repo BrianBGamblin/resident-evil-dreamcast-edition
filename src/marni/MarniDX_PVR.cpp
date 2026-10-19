@@ -96,6 +96,9 @@ struct DrawList {
             if (buf != nullptr) { memcpy(grown, buf, (size_t)count * 32); free(buf); }
             buf = grown;
             cap = newCap;
+#ifdef RE1_DC_TRACE
+            printf("[MEM] a draw list grew to %d KB\n", newCap * 32 / 1024);
+#endif
         }
         pvr_vertex_t* out = buf + count;
         count += n;

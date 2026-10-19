@@ -9,7 +9,9 @@
 //
 // The sounds are CC0 recordings, cut and treated by tools/atmos_sfx.py (sources in
 // docs/atmos_sounds_sources.txt), in Sound/atmos/ on the disc; the groans are the game's own.
-// They load on the sound thread like the dialogue (audio.cpp: "/atmos/"), one at a time.
+// They load on the sound thread like the dialogue (audio.cpp: "/atmos/"), one at a time, each
+// read once whole onto the sound chip (the thunder at 4.41 kHz, the wind at 7.35 kHz: under its
+// 65534 frames), never streamed: nothing held in main RAM, no reads racing the music's.
 #include <kos.h>
 #include <stdio.h>
 #include <stdlib.h>

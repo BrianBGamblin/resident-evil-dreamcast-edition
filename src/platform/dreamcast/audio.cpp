@@ -1068,41 +1068,55 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
 
     // A short sound that is not music goes to the chip: read, made signed (8-bit WAVs
     // are unsigned) and split into left and right halves (stereo), each padded to 32
-    // bytes, and copied into sound RAM. Nothing stays in main RAM.
+    // bytes, and copied into sound RAM. Nothing stays in main RAM, and while it is made only the
+    // sound itself is (a mono one is read straight into place): a 130 KB storm sound once took
+    // four times that for a moment, at any time in a room.
     if (nb.kind != 1 && nb.totalFrames > 0 && nb.totalFrames <= CHIP_FRAMES_MAX && s_chipPool != 0) {
         const uint32_t chanBytes = nb.totalFrames * (uint32_t)nb.bytesPerSample;
         const uint32_t padded = (chanBytes + 31) & ~31u;
-        BYTE* raw = (BYTE*)malloc(dataBytes);
+        const bool mono = nb.channels == 1;
         BYTE* planar = (BYTE*)malloc(padded * (uint32_t)nb.channels);
+        BYTE* raw = mono ? planar : (BYTE*)malloc(dataBytes);
+        const uint32_t readBytes = mono ? chanBytes : dataBytes;
         if (raw != NULL && planar != NULL && fs_seek(fd, (off_t)nb.dataOffset, SEEK_SET) >= 0 &&
-            fs_read(fd, raw, dataBytes) == (ssize_t)dataBytes) {
-            memset(planar, 0, padded * (uint32_t)nb.channels);
+            fs_read(fd, raw, readBytes) == (ssize_t)readBytes) {
+            if (mono) memset(planar + chanBytes, 0, padded - chanBytes);
+            else memset(planar, 0, padded * (uint32_t)nb.channels);
             for (int c = 0; c < nb.channels; c++) {
                 BYTE* out = planar + padded * (uint32_t)c;
-                for (uint32_t f = 0; f < nb.totalFrames; f++) {
-                    const BYTE* in = raw + (f * (uint32_t)nb.channels + (uint32_t)c) * (uint32_t)nb.bytesPerSample;
-                    if (nb.bytesPerSample == 1) out[f] = (BYTE)(in[0] ^ 0x80);
-                    else { out[f * 2] = in[0]; out[f * 2 + 1] = in[1]; }
+                if (mono) {
+                    if (nb.bytesPerSample == 1) for (uint32_t f = 0; f < nb.totalFrames; f++) out[f] ^= 0x80;
+                } else {
+                    for (uint32_t f = 0; f < nb.totalFrames; f++) {
+                        const BYTE* in = raw + (f * (uint32_t)nb.channels + (uint32_t)c) * (uint32_t)nb.bytesPerSample;
+                        if (nb.bytesPerSample == 1) out[f] = (BYTE)(in[0] ^ 0x80);
+                        else { out[f * 2] = in[0]; out[f * 2 + 1] = in[1]; }
+                    }
                 }
                 // the chip plays it at its own rate the same way: the same lift (see StreamCallback),
-                // on 16-bit sounds below 44.1 kHz, scaled down as a whole if it would clip
+                // on 16-bit sounds below 44.1 kHz, scaled down as a whole if it would clip. Two passes
+                // in place: the peak, then each sample from the originals kept a step behind.
                 if (dc_audio_clear && nb.bytesPerSample == 2 && nb.sampleRate < 44100 && nb.totalFrames > 2) {
                     int16_t* smp = (int16_t*)out;
+                    const uint32_t n = nb.totalFrames;
                     int32_t x1 = smp[0], x2 = smp[0], peak = 1;
-                    int32_t* lift = (int32_t*)malloc(nb.totalFrames * 4);
-                    if (lift != NULL) {
-                        for (uint32_t f = 0; f < nb.totalFrames; f++) {
-                            const int32_t x = smp[f];
-                            const int32_t y = (1352 * x1 - 164 * (x2 + x)) >> 10;
-                            if (f > 0) lift[f - 1] = y;
-                            x2 = x1; x1 = x;
-                        }
-                        lift[nb.totalFrames - 1] = (1352 * x1 - 164 * x2) >> 10;
-                        for (uint32_t f = 0; f < nb.totalFrames; f++) { const int32_t a = lift[f] < 0 ? -lift[f] : lift[f]; if (a > peak) peak = a; }
-                        const int32_t k = peak > 32767 ? (int32_t)((32767ll << 12) / peak) : 4096;
-                        for (uint32_t f = 0; f < nb.totalFrames; f++) smp[f] = (int16_t)((lift[f] * k) >> 12);
-                        free(lift);
+                    for (uint32_t f = 0; f < n; f++) {
+                        const int32_t x = smp[f];
+                        int32_t y = (1352 * x1 - 164 * (x2 + x)) >> 10;
+                        if (y < 0) y = -y;
+                        if (f > 0 && y > peak) peak = y;
+                        x2 = x1; x1 = x;
                     }
+                    int32_t last = (1352 * x1 - 164 * x2) >> 10;
+                    if ((last < 0 ? -last : last) > peak) peak = last < 0 ? -last : last;
+                    const int32_t k = peak > 32767 ? (int32_t)((32767ll << 12) / peak) : 4096;
+                    x1 = smp[0]; x2 = smp[0];
+                    for (uint32_t f = 0; f < n; f++) {
+                        const int32_t x = smp[f];
+                        if (f > 0) smp[f - 1] = (int16_t)((((1352 * x1 - 164 * (x2 + x)) >> 10) * k) >> 12);
+                        x2 = x1; x1 = x;
+                    }
+                    smp[n - 1] = (int16_t)((((1352 * x1 - 164 * x2) >> 10) * k) >> 12);
                 }
             }
             for (;;) {
@@ -1114,7 +1128,7 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                 if (!more) break;
             }
         }
-        free(raw);
+        if (!mono) free(raw);
         free(planar);
         if (nb.sfx != SFXHND_INVALID) {
             fs_close(fd);

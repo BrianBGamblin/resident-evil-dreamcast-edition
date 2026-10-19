@@ -19,6 +19,12 @@ import numpy as np
 from scipy.signal import butter, sosfilt
 
 FS_OUT = 11025          # all of it is muffled (walls, glass, distance): 5.5 kHz is its whole range, at half the disc reads
+# Each sound must fit one sound-chip channel whole (65534 frames: audio.cpp CHIP_FRAMES_MAX), so it is
+# read once and played from the chip: streamed, thunder and wind held 130 KB of main RAM while they
+# played and fought the music for the drive (sweep ultA, slow drive: 55 late disc windows). The
+# thunder has nothing above 2 kHz (-49 dB and less: the walls and glass took it), the wind a little
+# hiss above 3.7 kHz (-24 dB) - so thunder at 4.41 kHz, 14 s, and the gusts at 7.35 kHz, 8.8 s.
+RATE = {"far": 4410, "near": 4410, "wind": 7350}
 
 # name, source, start, length, treatment, gain trim dB
 PICKS = [
@@ -32,15 +38,16 @@ PICKS = [
     ("thun_near3", "thunder_616987", 283.0, 14.0, "near",  0),
     ("thun_near4", "thunder_242735",  20.0,  8.0, "near",  0),
     ("thun_near5", "thunder_347562",   0.4, 14.0, "near",  0),
-    # wind at the windows: a gust swells and passes (whistles, howls, rattling gusts)
-    ("wind_wh1",   "wind_69512",        0.0, 12.0, "wind",  0),
-    ("wind_wh2",   "wind_728737",      14.0, 12.0, "wind",  0),
-    ("wind_how1",  "wind_546871",       0.0, 12.0, "wind",  0),
-    ("wind_how2",  "wind_746519",     131.0, 12.0, "wind",  0),
-    ("wind_how3",  "wind_815100",      52.0, 12.0, "wind",  0),
-    ("wind_gst1",  "wind_567356",      37.0, 12.0, "wind",  0),
-    ("wind_gst2",  "wind_627793",     110.0, 12.0, "wind",  0),
-    ("wind_gst3",  "wind_452530",      36.0, 12.0, "wind",  0),
+    # wind at the windows: a gust swells and passes (whistles, howls, rattling gusts); the shipped
+    # four start where their loudest 8.8 s does inside the 12 s first auditioned
+    ("wind_wh1",   "wind_69512",        2.6,  8.8, "wind",  0),
+    ("wind_wh2",   "wind_728737",      14.0,  8.8, "wind",  0),
+    ("wind_how1",  "wind_546871",       3.2,  8.8, "wind",  0),
+    ("wind_how2",  "wind_746519",     131.0,  8.8, "wind",  0),
+    ("wind_how3",  "wind_815100",      52.0,  8.8, "wind",  0),
+    ("wind_gst1",  "wind_567356",      39.4,  8.8, "wind",  0),
+    ("wind_gst2",  "wind_627793",     113.0,  8.8, "wind",  0),
+    ("wind_gst3",  "wind_452530",      36.0,  8.8, "wind",  0),
     # the old house settling: single creaks from another room or upstairs
     ("crk1",       "creak_218163",     12.2,  4.0, "creak", 0),
     ("crk2",       "creak_218163",      7.7,  4.0, "creak", 0),
@@ -135,7 +142,7 @@ def treat(a, fs, how):
     elif how == "wind":         # at the glass: rumble and hiss trimmed, the gust swells and dies
         a = hp(a, fs, 110)
         a = lp(a, fs, 5000, 4)
-        a = fades(a, fs, 3.0, 4.5)
+        a = fades(a, fs, 2.5, 3.5)
     elif how == "creak":        # another room / upstairs
         a = hp(a, fs, 140)
         a = lp(a, fs, 3200, 2)
@@ -177,8 +184,10 @@ def main(src, out):
         seg = a[int(start * fs):int((start + length) * fs)].copy()
         seg = treat(seg, fs, how)
         seg = level(seg, fs, rms_db=LEVELS[how]) * 10 ** (trim / 20.0)
-        seg = resample(seg, fs, FS_OUT)
-        save(os.path.join(out, name + ".wav"), seg, FS_OUT)
+        rate = RATE.get(how, FS_OUT)
+        seg = resample(seg, fs, rate)
+        assert len(seg) <= 65534, (name, len(seg))
+        save(os.path.join(out, name + ".wav"), seg, rate)
         sid = srcname.split("_")[-1]
         m = man.get(sid, {})
         lines.append("%-12s <- freesound %s \"%s\" by %s (%s), %.1f-%.1f s, %s" % (

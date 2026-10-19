@@ -10,14 +10,14 @@ thun_near2   <- freesound 616987 "210907 Thunder, various rolling cracking dista
 thun_near3   <- freesound 616987 "210907 Thunder, various rolling cracking distant, roof, TORONTO 11pm.mp3" by TRP (CC0), 283.0-297.0 s, near
 thun_near4   <- freesound 242735 "thunder" by hifijohn (CC0), 20.0-28.0 s, near
 thun_near5   <- freesound 347562 "Distant Thunder Clap_Gentle.wav" by mikala_oidua (CC0), 0.4-14.4 s, near
-wind_wh1     <- freesound 69512 "Winter wind whistling through window.mp3" by audible-edge (CC0), 0.0-12.0 s, wind
-wind_wh2     <- freesound 728737 "Wind howling, Wind whispering, Wind whistles through my door" by Borgory (CC0), 14.0-26.0 s, wind
-wind_how1    <- freesound 546871 "ATM INT Wind Howl Cold Winter 09 (stereo).wav" by Takkyi (CC0), 0.0-12.0 s, wind
-wind_how2    <- freesound 746519 "Wind_Whistle_Harmonic_indoor" by nicotep (CC0), 131.0-143.0 s, wind
-wind_how3    <- freesound 815100 "Low Wind Howling Indoor" by Kinoton (CC0), 52.0-64.0 s, wind
-wind_gst1    <- freesound 567356 "200509 Wind, window, cold gusts, moan, whistle, 1pm.wav" by TRP (CC0), 37.0-49.0 s, wind
-wind_gst2    <- freesound 627793 "Old window gusty wind.wav" by poots (CC0), 110.0-122.0 s, wind
-wind_gst3    <- freesound 452530 "wind whistle kitchen window whiny low2 different angle.flac" by kyles (CC0), 36.0-48.0 s, wind
+wind_wh1     <- freesound 69512 "Winter wind whistling through window.mp3" by audible-edge (CC0), 2.6-11.4 s, wind
+wind_wh2     <- freesound 728737 "Wind howling, Wind whispering, Wind whistles through my door" by Borgory (CC0), 14.0-22.8 s, wind
+wind_how1    <- freesound 546871 "ATM INT Wind Howl Cold Winter 09 (stereo).wav" by Takkyi (CC0), 3.2-12.0 s, wind
+wind_how2    <- freesound 746519 "Wind_Whistle_Harmonic_indoor" by nicotep (CC0), 131.0-139.8 s, wind
+wind_how3    <- freesound 815100 "Low Wind Howling Indoor" by Kinoton (CC0), 52.0-60.8 s, wind
+wind_gst1    <- freesound 567356 "200509 Wind, window, cold gusts, moan, whistle, 1pm.wav" by TRP (CC0), 39.4-48.2 s, wind
+wind_gst2    <- freesound 627793 "Old window gusty wind.wav" by poots (CC0), 113.0-121.8 s, wind
+wind_gst3    <- freesound 452530 "wind whistle kitchen window whiny low2 different angle.flac" by kyles (CC0), 36.0-44.8 s, wind
 crk1         <- freesound 218163 "Slow wooden creaks x5" by peridactyloptrix (CC0), 12.2-16.2 s, creak
 crk2         <- freesound 218163 "Slow wooden creaks x5" by peridactyloptrix (CC0), 7.7-11.7 s, creak
 crk3         <- freesound 218163 "Slow wooden creaks x5" by peridactyloptrix (CC0), 3.3-7.3 s, creak
