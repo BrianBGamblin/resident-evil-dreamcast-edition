@@ -38,6 +38,8 @@
 #include "system/AssetPath.h"
 #include "platform/dreamcast/dc_settings.h"
 
+extern "C" int dbglog_level;        // KOS dbglog.c (no header declares it)
+
 #define OUT_RATE        22050
 #define MAX_BANKS       81              // 1..80
 #define RAM_BANK_MAX    (160 * 1024)    // bytes of PCM: whole in RAM up to this (RVpatA/B, 130-136 KB 3 s loops, were streamed
@@ -1119,6 +1121,13 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                     smp[n - 1] = (int16_t)((((1352 * x1 - 164 * x2) >> 10) * k) >> 12);
                 }
             }
+            // Sound RAM full: the oldest parked sounds are freed until it fits. KOS reports each
+            // failed try on the serial line past stdout's lock, racing the game's own lines,
+            // and one lost race switches the serial line off for good (scif_write's timeout):
+            // sweeps ultB and ultD went silent mid-run on a burst of them. Hushed meanwhile.
+            const int level = dbglog_level;
+            int freed = 0;
+            dbglog_set_level(DBG_CRITICAL);
             for (;;) {
                 mutex_lock(&s_lock);
                 nb.sfx = snd_sfx_load_raw_buf((char*)planar, padded * (uint32_t)nb.channels, (uint32_t)nb.sampleRate,
@@ -1126,7 +1135,13 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                 const bool more = nb.sfx == SFXHND_INVALID && ParkFreeChip();
                 mutex_unlock(&s_lock);
                 if (!more) break;
+                freed++;
             }
+            dbglog_set_level(level);
+#ifdef RE1_DC_TRACE
+            if (freed > 0 || nb.sfx == SFXHND_INVALID)
+                printf("[AUDIO] sound RAM full: %d parked sounds freed, %s\n", freed, nb.sfx != SFXHND_INVALID ? "it fits" : "still no room");
+#endif
         }
         if (!mono) free(raw);
         free(planar);
