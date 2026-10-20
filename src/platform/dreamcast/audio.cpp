@@ -120,6 +120,7 @@ uint32_t s_ramTotal = 0;
 uint32_t s_lateWindows = 0;
 }  // namespace
 int dc_audio_clear = 1;         // clarity lift (StreamCallback); script "CLEAR <0|1>" for A/B
+unsigned dc_audio_late_windows(void) { return s_lateWindows; }
 namespace {
 int s_lateBank = 0;             // the bank of the last late window (trace)
 uint32_t s_winLong = 0;         // bytes held by windows longer than WINDOW_MIN (WINDOW_BUDGET)
@@ -1071,6 +1072,9 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
             if (strcasecmp(base, t.name) == 0) nb.trim = t.mb;
         for (const char* d : kDry)
             if (strcasecmp(base, d) == 0) nb.dry = true;
+        // ULTRA's wind is outside the glass, not in the room: through the main hall's 2.6 s echo the
+        // gusts turned to a dull drag (Brian, disc 13: "like someone is moving a shelf on carpet")
+        if (strstr(norm, "/atmos/wnd") != NULL) nb.dry = true;
     }
     uint32_t dataBytes = 0;
     if (!ParseWav(fd, nb, &dataBytes)) {
@@ -1115,7 +1119,10 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                 // the chip plays it at its own rate the same way: the same lift (see StreamCallback),
                 // on 16-bit sounds below 44.1 kHz, scaled down as a whole if it would clip. Two passes
                 // in place: the peak, then each sample from the originals kept a step behind.
-                if (dc_audio_clear && nb.bytesPerSample == 2 && nb.sampleRate < 44100 && nb.totalFrames > 2) {
+                // Not ULTRA's storm: made for the chip at its own low rates, where the lift lands on the top
+                // of a narrow band (the wind's 2.5-3.7 kHz at 7.35 kHz: a grit on the gusts).
+                if (dc_audio_clear && nb.bytesPerSample == 2 && nb.sampleRate < 44100 && nb.totalFrames > 2 &&
+                    strstr(norm, "/atmos/") == NULL) {
                     int16_t* smp = (int16_t*)out;
                     const uint32_t n = nb.totalFrames;
                     int32_t x1 = smp[0], x2 = smp[0], peak = 1;
@@ -1391,6 +1398,8 @@ void InitializeSoundSystem(void)
         printf("[AUDIO] no sound stream\n");
         return;
     }
+    const int wet0 = snd_sfx_chn_alloc();       // and the second stream's
+    if (wet0 >= 0) snd_sfx_chn_free(wet0);
     s_streamWet = snd_stream_alloc(StreamCallback, STREAM_BUFFER);
     snd_stream_volume(s_stream, 255);
     snd_stream_start(s_stream, OUT_RATE, 1);
@@ -1405,7 +1414,7 @@ void InitializeSoundSystem(void)
         s_chipPool |= (uint64_t)1 << c;
     }
 
-    dc_reverb_init(dry0, dry0 + 1);
+    dc_reverb_init(dry0, dry0 + 1, s_streamWet != SND_STREAM_INVALID ? wet0 : -1);
 
     kthread_attr_t attr = {};
     attr.prio = PRIO_DEFAULT - 1;   // ahead of the game thread

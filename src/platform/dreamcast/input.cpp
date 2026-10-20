@@ -156,6 +156,14 @@ static DWORD ScriptMask(void)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 400000 + value, false };
                         continue;
                     }
+                    {   // "<seconds> SE <bank> <id>": a game sound now, as play_sfx plays it (bank 2 = the room's 48)
+                        int bank = 0;
+                        if (sscanf(line, "%f SE %d %d", &at, &bank, &value) == 3) {
+                            if (s_healthCount < 48 && bank >= 0 && bank < 5 && value >= 0 && value < 100)
+                                s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 700000 + bank * 100 + value, false };
+                            continue;
+                        }
+                    }
                     if (sscanf(line, "%f STORM %d", &at, &value) == 2) {        // ULTRA's house: that sound now (dc_storm.cpp)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 500000 + value, false };
                         continue;
@@ -232,6 +240,14 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 700000) {
+                extern void play_sfx(int bank, int soundId);    // SoundSystem.cpp
+                extern unsigned dc_audio_late_windows(void);    // audio.cpp
+                const int v = s_healths[i].value - 700000;
+                play_sfx(v / 100, v % 100);
+                printf("[SCRIPT] sound bank %d id %d (%u late disc windows so far)\n", v / 100, v % 100, dc_audio_late_windows());
+                continue;
+            }
             if (s_healths[i].value >= 600000) {
                 const int v = s_healths[i].value - 600000, bank = v / 1024, bit = (v % 1024) / 2;
                 uint32_t* words = (uint32_t*)(bank == 0 ? (void*)g_ScenarioFlags : (void*)g_ScenarioFlags2);

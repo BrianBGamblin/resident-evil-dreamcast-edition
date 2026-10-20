@@ -33,6 +33,14 @@
 #define REG_MPRO(i)     (AICA_REG + 0x3400u + (uint32_t)(i) * 4u)
 
 #define SEND_LEVEL      14      // IMXL: -3 dB, as aica_reverb.py's SEND_DB
+// The second stream's two channels, 6 dB under that. Every send adds into the one DSP input
+// (MIXS, 20 bits), and a sound in the middle is at full level on both sides of the stream: at
+// SEND_LEVEL a loud one reached 1.4x the input's full scale. An emulator lets that through; the
+// chip (as MAME has it) wraps it to the other sign - full-scale cracks run through the echo. The
+// piano room's stone wall (mv_wall.wav, peaks at full scale, streamed) went over on 3% of its
+// samples (Brian, disc 13: "sounds very bad like something is wrong bad"). Two at -9 dB give a
+// sound in the middle the echo of one chip channel at -3 dB, as every other sound has.
+#define SEND_LEVEL_STREAM 12
 #define RING_ZERO       0x60006000u     // the DSP's 16-bit float zero, twice (0x0000 reads as +0.5)
 
 namespace {
@@ -41,6 +49,7 @@ bool s_ready = false;
 int s_kind = -1;
 uint32_t s_ring = 0;            // sound RAM offset of the ring (2 KB aligned)
 int s_dryCh[2] = { -1, -1 };    // the music stream's channels: no send
+int s_wetCh = -1;               // the second stream's first channel (two)
 int s_writes = 0;
 
 void Put(uint32_t addr, uint32_t v)
@@ -56,9 +65,11 @@ void Send(int c, int level)
 
 }  // namespace
 
-// After both sound streams are open. dry0/dry1: the music stream's channels.
-void dc_reverb_init(int dry0, int dry1)
+// After both sound streams are open. dry0/dry1: the music stream's channels; wet0, wet0 + 1 the
+// second stream's (-1: none).
+void dc_reverb_init(int dry0, int dry1, int wet0)
 {
+    s_wetCh = wet0;
     const uint32_t raw = snd_mem_malloc(DC_REVERB_RING_BYTES + 2048);
     if (raw == 0) {
         printf("[REVERB] no sound RAM for the ring: room echo off\n");
@@ -75,16 +86,19 @@ void dc_reverb_init(int dry0, int dry1)
     for (int i = 0; i < 64; i++) Put(REG_MADRS(i), kReverbKinds[DC_REVERB_OFF].madrs[i]);
     for (int i = 0; i < 128; i++) Put(REG_COEF(i), kReverbKinds[DC_REVERB_OFF].coef[i]);
     for (int i = 0; i < 128 * 4; i++) Put(REG_MPRO(i), kReverbMpro[i]);
-    for (int c = 0; c < 64; c++) Send(c, (c == dry0 || c == dry1) ? 0 : SEND_LEVEL);
+    for (int c = 0; c < 64; c++)
+        Send(c, (c == dry0 || c == dry1) ? 0 : (wet0 >= 0 && (c == wet0 || c == wet0 + 1)) ? SEND_LEVEL_STREAM : SEND_LEVEL);
     s_ready = true;
     s_kind = DC_REVERB_OFF;
-    printf("[REVERB] ring at %08lX, music on channels %d/%d\n", (unsigned long)s_ring, dry0, dry1);
+    printf("[REVERB] ring at %08lX, music on channels %d/%d, the second stream on %d/%d\n",
+           (unsigned long)s_ring, dry0, dry1, wet0, wet0 + 1);
 }
 
 // A chip channel about to sound: wet = it is in the room (a menu's sounds are not).
 void dc_reverb_channel(int c, bool wet)
 {
     if (!s_ready || c < 0 || c > 63 || c == s_dryCh[0] || c == s_dryCh[1]) return;
+    if (s_wetCh >= 0 && (c == s_wetCh || c == s_wetCh + 1)) return;
     Send(c, wet ? SEND_LEVEL : 0);
 }
 

@@ -18,7 +18,8 @@ N=${DISCNAME:-re1}
 sh-elf-objcopy -R .stack -O binary build/dc/re1.elf $D/$N.bin
 "$BD/scramble.exe" $D/$N.bin $R/1ST_READ.BIN
 # only copy a data tree when its source changed
-stamp() { echo "$1 $(du -s "$1" | cut -f1)"; }
+# (its size and its newest file: a sound re-cut to the same length changes no size - the disc 13 wind)
+stamp() { echo "$1 $(du -s "$1" | cut -f1) $(find "$1" -type f -printf '%T@\n' | sort -n | tail -1)"; }
 if [ "$(cat $R/.usa.stamp 2>/dev/null)" != "$(stamp "$A/USA")" ]; then
     rm -rf $R/USA && mkdir -p $R/USA
     for d in "$A"/USA/*; do

@@ -79,7 +79,7 @@ void dc_atmos_muzzle(float sx, float sy, float k);                  // a shot's 
 void dc_atmos_draw(void);              // after the models, before the game's text and fades
 extern int dc_muzzle_long;             // a test script's second-long flash, to photograph
 // ROOM ECHO (dc_reverb.cpp): the sound chip's DSP
-void dc_reverb_init(int dry0, int dry1);   // after the streams; dry0/1 = the music stream's channels
+void dc_reverb_init(int dry0, int dry1, int wet0);  // after the streams; dry0/1 = the music stream's channels, wet0/+1 the second's
 void dc_reverb_channel(int c, bool wet);   // a chip channel about to sound
 void dc_reverb_kind(int kind);             // the room's kind (DC_REVERB_* in dc_reverb_prog.h)
 

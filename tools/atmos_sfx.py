@@ -24,7 +24,13 @@ FS_OUT = 11025          # all of it is muffled (walls, glass, distance): 5.5 kHz
 # played and fought the music for the drive (sweep ultA, slow drive: 55 late disc windows). The
 # thunder has nothing above 2 kHz (-49 dB and less: the walls and glass took it), the wind a little
 # hiss above 3.7 kHz (-24 dB) - so thunder at 4.41 kHz, 14 s, and the gusts at 7.35 kHz, 8.8 s.
-RATE = {"far": 4410, "near": 4410, "wind": 7350}
+# 10/19, disc 13 on the TV: the gusts "like someone is moving a shelf on carpet". The chip draws a
+# straight line between samples, so a 7.35 kHz noise comes back with images of itself 3.7-11 kHz,
+# barely down (-11 dB): a scrape. At 14.7 kHz the images sit 2x higher and 8 dB further down. The
+# chip's 65534 frames then hold 4.4 s: each gust is the loudest 4.4 s of its 8.8 s pick, and
+# dc_storm.cpp overlaps them.
+RATE = {"far": 4410, "near": 4410, "wind": 14700}
+WIND_LEN = 4.4
 
 # name, source, start, length, treatment, gain trim dB
 PICKS = [
@@ -131,6 +137,16 @@ def hp(a, fs, f, order=2):
     return sosfilt(butter(order, f, btype="high", fs=fs, output="sos"), a)
 
 
+def tonal(a, fs):
+    """A whistle's measure: the spectrum's peak over its median, the worst second (Brian heard a
+    904 Hz whistle at ~100x as "some strange musical sound")."""
+    worst = 0.0
+    for i in range(0, len(a) - fs + 1, fs):
+        s = np.abs(np.fft.rfft(a[i:i + fs]))[50:]
+        worst = max(worst, s.max() / max(np.median(s), 1e-12))
+    return worst
+
+
 def fades(a, fs, fin, fout):
     n_in, n_out = int(fin * fs), int(fout * fs)
     if n_in:
@@ -151,8 +167,8 @@ def treat(a, fs, how):
         a = fades(a, fs, 0.05, 3.0)
     elif how == "wind":         # at the glass: rumble and hiss trimmed, the gust swells and dies
         a = hp(a, fs, 110)
-        a = lp(a, fs, 5000, 4)
-        a = fades(a, fs, 2.5, 3.5)
+        a = lp(a, fs, 6000, 4)
+        a = fades(a, fs, 1.2, 1.8)
     elif how == "creak":        # another room / upstairs
         a = hp(a, fs, 140)
         a = lp(a, fs, 3200, 2)
@@ -192,6 +208,13 @@ def main(src, out):
     for name, srcname, start, length, how, trim in PICKS:
         a, fs = load(os.path.join(src, srcname + ".wav"))
         seg = a[int(start * fs):int((start + length) * fs)].copy()
+        if how == "wind":           # WIND_LEN s of it: of the louder half (0.25 s steps), the least whistle
+            n, hop = int(WIND_LEN * fs), int(0.25 * fs)
+            starts = list(range(0, len(seg) - n + 1, hop))
+            power = [np.mean(seg[i:i + n] ** 2) for i in starts]
+            loud = [i for i, p in zip(starts, power) if p >= 0.5 * max(power)]
+            best = min(loud, key=lambda i: tonal(lp(hp(seg[i:i + n], fs, 110), fs, 6000, 4), fs))
+            seg, start, length = seg[best:best + n].copy(), start + best / fs, WIND_LEN
         seg = treat(seg, fs, how)
         seg = level(seg, fs, rms_db=LEVELS[how]) * 10 ** (trim / 20.0)
         rate = RATE.get(how, FS_OUT)

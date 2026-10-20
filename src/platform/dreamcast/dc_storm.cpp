@@ -19,8 +19,9 @@
 // The sounds are CC0 recordings, cut and treated by tools/atmos_sfx.py (sources in
 // docs/atmos_sounds_sources.txt), in Sound/atmos/ on the disc; the groans are the game's own.
 // They load on the sound thread like the dialogue (audio.cpp: "/atmos/"), one at a time, each
-// read once whole onto the sound chip (the thunder at 4.41 kHz, the wind at 7.35 kHz: under its
-// 65534 frames), never streamed: nothing held in main RAM, no reads racing the music's.
+// read once whole onto the sound chip (the thunder at 4.41 kHz, the wind at 14.7 kHz: under its
+// 65534 frames), never streamed: nothing held in main RAM, no reads racing the music's. The wind
+// is outside the glass: no room echo on it (audio.cpp).
 #include <kos.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,11 +59,13 @@ int s_last[KINDS];          // the one each kind played last (never twice runnin
 const int WIND_WINDOWS = -1300, WIND_OUTDOORS = -1050, WIND_UNDER_VOICE = -600, WIND_OFF = -10000;
 int s_windWant = WIND_OFF;  // where the room wants it (dc_storm_tick)
 uint32_t s_windSeen = 0;    // the last room frame that asked
-int s_gust = 0;             // the gust playing (0 = none)
-int s_gustTrim = 0;         // this gust a little up or down from the next
-int s_gustLevel = WIND_OFF; // where it is now
+// Each gust is 4.4 s (1.2 s up, 1.8 s down: tools/atmos_sfx.py); the next one swells in as the last
+// one dies away, so two can sound at once.
+const uint32_t GUST_MS = 4400;
+struct Gust { int bank; int trim; int level; uint32_t start; };
+Gust s_gusts[2];            // bank 0 = none; trim: this gust a little up or down from the next
 int s_lastGust = 0;
-uint32_t s_gustStart = 0, s_gustNext = 0, s_stepMs = 0;
+uint32_t s_gustNext = 0, s_stepMs = 0;
 int s_music = 0;            // dc_audio_music_audible, a few times a second
 uint32_t s_musicMs = 0;
 uint32_t s_quietSince = 0;  // when the game last became Quiet() (0 = it is not)
@@ -169,9 +172,12 @@ void dc_storm_tick(uint32_t now)
     // into such a room from a long wait set elsewhere: the storm does not keep it waiting
     if (open != 0 && !s_music && s_next != 0 && (int32_t)(s_next - now) > 30000) s_next = now + (uint32_t)Rand(6000, 15000);
 
+    // the thunder 3 dB up where the windows are (Brian, disc 13: "thunder needs to be a bit louder in
+    // the main hall"); a strike's then peaks near -8 dBFS
+    const int thunderUp = open == 1 ? 300 : 0;
     if (s_thunderAt != 0 && (int32_t)(now - s_thunderAt) >= 0) {
         s_thunderAt = 0;
-        if (s_bank == 0) Play(NEAR, kKinds[NEAR].vol + Rand(-200, 100));
+        if (s_bank == 0) Play(NEAR, kKinds[NEAR].vol + thunderUp + Rand(-200, 100));
     }
     if (s_next == 0) {
         s_next = now + (uint32_t)Rand(20000, 40000);       // the first a little while after ULTRA comes on
@@ -201,7 +207,7 @@ void dc_storm_tick(uint32_t now)
         return;
     }
     // below ground the thunder is far and faint
-    Play(kind, kKinds[kind].vol + Rand(-300, 150) - (place == 4 ? 900 : 0));
+    Play(kind, kKinds[kind].vol + Rand(-300, 150) - (place == 4 ? 900 : 0) + (kind == FAR ? thunderUp : 0));
 }
 
 // Every pass of the main loop (main.cpp): the wind outside, gust after gust, which also has to go
@@ -213,45 +219,53 @@ void dc_storm_frame(void)
     if (now - s_stepMs < 50) return;
     s_stepMs = now;
     const int want = g_dcSet.atmos < 3 || now - s_windSeen > 300 ? WIND_OFF : s_windWant;
-    if (s_gust != 0 && g_pDirectSound->GetStatus(s_gust) == 0) {
-        g_pDirectSound->DestroySound(s_gust);
-        s_gust = 0;
-        // over; or, gone at once, there was no room on the chip for it: not again for a while
-        s_gustNext = now + (now - s_gustStart < 1000 ? 20000u : (uint32_t)Rand(0, 2500));
-    }
-    if (s_gust != 0) {
-        // with the room: away within a second when it no longer wants the wind, slowly under a voice
-        const int target = want == WIND_OFF ? -4500 : want + s_gustTrim;
-        const int down = want == WIND_OFF ? 150 : 30;
-        const int was = s_gustLevel;
-        if (s_gustLevel < target) s_gustLevel = s_gustLevel + 30 < target ? s_gustLevel + 30 : target;
-        else if (s_gustLevel > target) s_gustLevel = s_gustLevel - down > target ? s_gustLevel - down : target;
-        if (s_gustLevel != was) g_pDirectSound->SetVol(s_gust, s_gustLevel);
-        if (want == WIND_OFF && s_gustLevel <= -4500) {
-            g_pDirectSound->DestroySound(s_gust);
-            s_gust = 0;
+    int slot = -1;
+    for (int i = 0; i < 2; i++) {
+        Gust& g = s_gusts[i];
+        if (g.bank != 0 && g_pDirectSound->GetStatus(g.bank) == 0) {
+            g_pDirectSound->DestroySound(g.bank);
+            g.bank = 0;
+            // gone at once: there was no room on the chip for it - not again for a while
+            if (now - g.start < 1000) s_gustNext = now + 20000;
         }
-        return;
+        if (g.bank == 0) {
+            slot = i;
+            continue;
+        }
+        // with the room: away within a second when it no longer wants the wind, slowly under a voice
+        const int target = want == WIND_OFF ? -4500 : want + g.trim;
+        const int down = want == WIND_OFF ? 150 : 30;
+        const int was = g.level;
+        if (g.level < target) g.level = g.level + 30 < target ? g.level + 30 : target;
+        else if (g.level > target) g.level = g.level - down > target ? g.level - down : target;
+        if (g.level != was) g_pDirectSound->SetVol(g.bank, g.level);
+        if (want == WIND_OFF && g.level <= -4500) {
+            g_pDirectSound->DestroySound(g.bank);
+            g.bank = 0;
+        }
     }
-    if (want == WIND_OFF || (int32_t)(now - s_gustNext) < 0) return;
+    if (want == WIND_OFF || slot < 0 || (int32_t)(now - s_gustNext) < 0) return;
     // the next gust: never the one just heard (each swells in and dies away on its own)
     int n = Rand(1, kKinds[WIND].count);
     if (n == s_lastGust) n = n % kKinds[WIND].count + 1;
     s_lastGust = n;
     char path[64];
     snprintf(path, sizeof(path), GAME_DATA_ROOT "sound\\atmos\\wnd%d.wav", n);
-    s_gust = g_pDirectSound->CreateSound(path);
-    if (s_gust == 0) {
+    Gust& g = s_gusts[slot];
+    g.bank = g_pDirectSound->CreateSound(path);
+    if (g.bank == 0) {
         s_gustNext = now + 20000;
         return;
     }
-    s_gustStart = now;
-    s_gustTrim = Rand(-250, 150);
-    s_gustLevel = want + s_gustTrim;
-    g_pDirectSound->SetVol(s_gust, s_gustLevel);
-    g_pDirectSound->SetPan(s_gust, Rand(-3000, 3000));
-    g_pDirectSound->PlaySound(s_gust, 0);
-    printf("[STORM] wind outside: wnd%d at %d mB\n", n, s_gustLevel);
+    g.start = now;
+    g.trim = Rand(-250, 150);
+    g.level = want + g.trim;
+    g_pDirectSound->SetVol(g.bank, g.level);
+    g_pDirectSound->SetPan(g.bank, Rand(-3000, 3000));
+    g_pDirectSound->PlaySound(g.bank, 0);
+    // the next one comes in as this one dies away (its last 1.8 s), now and then a moment after
+    s_gustNext = now + GUST_MS + (uint32_t)Rand(-2200, 600);
+    printf("[STORM] wind outside: wnd%d at %d mB\n", n, g.level);
 }
 
 // A test script's "STORM <kind>": that event now (0 far, 1 strike, 2 wind, 3 creak, 4 groan;
