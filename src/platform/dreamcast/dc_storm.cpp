@@ -50,7 +50,7 @@ struct Kind { const char* stem; int count; int vol; };      // vol: millibels un
 const Kind kKinds[KINDS] = {
     { "thf", 3,  -700 },    // thunder through the walls
     { "thn", 4,  -600 },    // a strike's thunder through the glass (peaks near -11 dBFS: under the dialogue)
-    { "wnd", 4, -1000 },    // a gust at the windows
+    { "wnd", 4,  -400 },    // a gust at the windows (disc 14: +6 dB, "i just dont hear the wind")
     { "crk", 3, -1200 },    // the house settling
     { "mon", 2, -1500 },    // a groan next door
 };
@@ -62,8 +62,9 @@ int s_thunderKind = 0, s_thunderVol = 0, s_thunderPan = 0;
 int s_last[KINDS];          // the one each kind played last (never twice running)
 
 // The wind outside, all the time (see the top): the gusts one after another, on a channel of their
-// own. Levels in millibels; -10000 is off. It only blows where no music plays: 3 dB up from disc 13.
-const int WIND_WINDOWS = -1000, WIND_OUTDOORS = -750, WIND_UNDER_VOICE = -600, WIND_OFF = -10000;
+// own. Levels in millibels; -10000 is off. It only blows where no music plays. Disc 14
+// (Brian: "i just dont hear the wind ... maybe its to low"): the gusts sat 12 dB under the thunder; 6 dB up.
+const int WIND_WINDOWS = -400, WIND_OUTDOORS = -150, WIND_UNDER_VOICE = -600, WIND_OFF = -10000;
 int s_windWant = WIND_OFF;  // where the room wants it (dc_storm_tick)
 uint32_t s_windSeen = 0;    // the last room frame that asked
 // Each gust is 4.4 s (1.2 s up, 1.8 s down: tools/atmos_sfx.py); the next one swells in as the last
