@@ -18,6 +18,8 @@ wind_how3    <- freesound 815100 "Low Wind Howling Indoor" by Kinoton (CC0), 52.
 wind_gst1    <- freesound 567356 "200509 Wind, window, cold gusts, moan, whistle, 1pm.wav" by TRP (CC0), 39.4-48.2 s, wind
 wind_gst2    <- freesound 627793 "Old window gusty wind.wav" by poots (CC0), 113.0-121.8 s, wind
 wind_gst3    <- freesound 452530 "wind whistle kitchen window whiny low2 different angle.flac" by kyles (CC0), 36.0-44.8 s, wind
+wind_gst4    <- freesound 627793 "Old window gusty wind.wav" by poots (CC0), 46.0-54.8 s, wind
+wind_gst5    <- freesound 567356 "200509 Wind, window, cold gusts, moan, whistle, 1pm.wav" by TRP (CC0), 2.0-10.8 s, wind
 crk1         <- freesound 218163 "Slow wooden creaks x5" by peridactyloptrix (CC0), 12.2-16.2 s, creak
 crk2         <- freesound 218163 "Slow wooden creaks x5" by peridactyloptrix (CC0), 7.7-11.7 s, creak
 crk3         <- freesound 218163 "Slow wooden creaks x5" by peridactyloptrix (CC0), 3.3-7.3 s, creak

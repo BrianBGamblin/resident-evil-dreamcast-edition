@@ -242,6 +242,9 @@ void ChipStart(Bank& b, int bank)
     d.vol = b.chipVol;
     d.pan = b.chipPan;
     d.loop = b.loop ? 1 : 0;
+    // a loop turns at its last sample, not after the zeros that pad it to 32 bytes (a tick on every
+    // turn, up to 15 samples of silence: ULTRA's wind, the game's own ambient loops)
+    d.loopend = b.loop ? b.totalFrames : 0;
     d.freq = b.sampleRate;
     for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) dc_reverb_channel(c + k, !b.dry);
     snd_sfx_play_ex(&d);
@@ -960,6 +963,20 @@ void dc_audio_mark_music(int bank)
     mutex_lock(&s_lock);
     if (s_banks[bank].active) s_banks[bank].bgm = true;
     mutex_unlock(&s_lock);
+}
+
+// For dc_storm.cpp: music can be heard - a music file playing, not paused, not on its way to
+// silence. The storm is heard best where there is none.
+int dc_audio_music_audible(void)
+{
+    int on = 0;
+    mutex_lock(&s_lock);
+    for (int i = 1; i < MAX_BANKS && !on; i++) {
+        const Bank& b = s_banks[i];
+        on = b.active && b.kind == 1 && b.playing && !b.held && !b.reap && b.fade > 0 && b.fadeStep >= 0 && b.vol > -4000;
+    }
+    mutex_unlock(&s_lock);
+    return on;
 }
 
 // Fade a music channel to silence and leave it playing: the track is about to be replaced.

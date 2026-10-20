@@ -48,6 +48,11 @@ PICKS = [
     ("wind_gst1",  "wind_567356",      39.4,  8.8, "wind",  0),
     ("wind_gst2",  "wind_627793",     113.0,  8.8, "wind",  0),
     ("wind_gst3",  "wind_452530",      36.0,  8.8, "wind",  0),
+    # 10/19: the plain rushing gusts only (Brian heard wind_how1's whistle, a steady 904 Hz tone, as "some
+    # strange musical sound in the bg" once they ran back to back); two more from the same recordings,
+    # their least tonal stretches (spectral peak under 60x the median in every second)
+    ("wind_gst4",  "wind_627793",      46.0,  8.8, "wind",  0),
+    ("wind_gst5",  "wind_567356",       2.0,  8.8, "wind",  0),
     # the old house settling: single creaks from another room or upstairs
     ("crk1",       "creak_218163",     12.2,  4.0, "creak", 0),
     ("crk2",       "creak_218163",      7.7,  4.0, "creak", 0),
@@ -73,8 +78,9 @@ GAME_PICKS = [
 SHIP = {
     "thun_far1": "thf1", "thun_far2": "thf2", "thun_far3": "thf3",
     "thun_near1": "thn1", "thun_near2": "thn2", "thun_near3": "thn3", "thun_near5": "thn4",
-    "wind_wh1": "wnd1", "wind_how1": "wnd2", "wind_gst1": "wnd3", "wind_gst2": "wnd4",
-    "crk1": "crk1", "crk3": "crk2", "crk4": "crk3", "crk9": "crk4", "crk10": "crk5",
+    "wind_gst1": "wnd1", "wind_gst2": "wnd2", "wind_gst4": "wnd3", "wind_gst5": "wnd4",
+    # 10/19, disc 12 test: Brian did not like crk1 or crk3 (shipped as crk1, crk2) - "lets get rid of it"
+    "crk4": "crk1", "crk9": "crk2", "crk10": "crk3",
     "moan1": "mon1", "moan2": "mon2",
 }
 
@@ -85,6 +91,10 @@ def install(out, dest):
     os.makedirs(dest, exist_ok=True)
     for src, name in SHIP.items():
         shutil.copyfile(os.path.join(out, src + ".wav"), os.path.join(dest, name + ".wav"))
+    for f in os.listdir(dest):          # one dropped from the set
+        if f.lower().endswith(".wav") and f[:-4] not in SHIP.values():
+            os.remove(os.path.join(dest, f))
+            print("removed", f)
     print("installed %d sounds in %s" % (len(SHIP), dest))
 
 

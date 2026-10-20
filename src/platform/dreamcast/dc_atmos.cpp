@@ -183,6 +183,7 @@ float s_meanLum = 0.2f;
 Spot s_spots[MAX_SPOTS];
 int s_spotCount = 0;
 int s_area = MANSION;
+int s_stage = -1, s_room = -1;  // the room shown (dc_atmos_open)
 const Look* s_look = &kLooks[MANSION];
 bool s_roomPicture = false;     // what is shown is a room's picture
 bool s_bgThisFrame = false;     // and it went down this frame
@@ -715,6 +716,8 @@ void dc_atmos_capture(const uint16_t* ps1, int w, int h, int stage, int room, in
     s_meanLum = total / (CW * CH);
 
     s_area = AreaOf(stage, room);
+    s_stage = stage;
+    s_room = room;
     s_look = &kLooks[s_area];
     dc_reverb_kind(EchoOf(stage, room, s_area));
     int mode = 0;
@@ -870,6 +873,27 @@ int dc_atmos_place(void)
     case LAB: case POWER: return 0;
     default: return s_beam >= 0 ? 2 : 1;
     }
+}
+
+// For dc_storm.cpp: a room open to the storm - out in it, or with big windows onto it - where the
+// wind is heard all the time while no music plays (Brian, disc 12: "upstairs in the main entrance
+// ... outside wind and thunder happening there all the time"; "areas where there is no music or if
+// there are windows to the outside is where the atmosphere sfx work best"). 2 outdoors, 1 windows.
+int dc_atmos_open(void)
+{
+    static const struct { uint8_t stage, room; } kOpen[] = {
+        { 0, 0x06 },    // the main hall: the fan window over the door
+        { 1, 0x03 },    // the main hall from the 2F landing: the stained glass over the stairs
+        { 0, 0x05 },    // the dining room: its stained glass
+        { 1, 0x02 },    // the dining room's gallery
+        { 0, 0x08 },    // the L passage: the windows the dogs come through
+        { 0, 0x0B },    // the east stairs' window
+    };
+    if (!s_roomPicture) return 0;
+    if (s_area == OUTDOOR) return 2;
+    for (size_t i = 0; i < sizeof(kOpen) / sizeof(kOpen[0]); i++)
+        if (kOpen[i].stage == s_stage && kOpen[i].room == s_room) return 1;
+    return 0;
 }
 
 void dc_atmos_lightning(void) { s_boltMs = (uint32_t)timer_ms_gettime64(); if (s_boltMs == 0) s_boltMs = 1; }
