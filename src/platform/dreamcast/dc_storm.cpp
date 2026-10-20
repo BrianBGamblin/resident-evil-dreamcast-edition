@@ -7,8 +7,13 @@
 // the wind and the strikes light the whole sky; below ground only the deepest thunder, faint.
 // The labs are sealed: nothing. Never during a cutscene, a line of dialogue, a menu or a door.
 //
+// A strike seen through a window lights it, and its thunder follows as a real one would: the nearer,
+// the brighter the flash, the sooner and louder the crack (each strike's file opens on its crack:
+// tools/atmos_sfx.py), from the window's side; far thunder where a window is in view comes after a
+// faint glow (Brian, disc 13: "lets have the lightning sound make sense with the flashing light").
+//
 // The storm is heard best where no music plays (Brian, disc 12): there the house speaks more
-// often, and in a room open to it (dc_atmos_open: out in it, or big windows onto it - the main
+// often, its thunder and wind 3 dB louder (disc 13), and in a room open to it (dc_atmos_open: out in it, or big windows onto it - the main
 // hall, upstairs and down) the wind outside is heard all the time - the window gusts one after
 // another, on a channel of their own - and the thunder comes every 12-30 s. Under music the house
 // keeps quiet, 50-100 s apart. The wind goes for a menu, a door, a movie or music, and comes back
@@ -34,7 +39,8 @@
 int dc_atmos_place(void);
 int dc_atmos_open(void);
 int dc_audio_music_audible(void);
-void dc_atmos_lightning(void);
+void dc_atmos_lightning(float k);
+int dc_atmos_window_pan(void);
 void dc_atmos_lightning_hold(int ms);
 
 namespace {
@@ -52,11 +58,12 @@ const Kind kKinds[KINDS] = {
 int s_bank = 0;             // the sound playing (0 = none)
 uint32_t s_next = 0;        // when the next one is due
 uint32_t s_thunderAt = 0;   // a strike's thunder, waiting for its sound to cross the distance
+int s_thunderKind = 0, s_thunderVol = 0, s_thunderPan = 0;
 int s_last[KINDS];          // the one each kind played last (never twice running)
 
 // The wind outside, all the time (see the top): the gusts one after another, on a channel of their
-// own. Levels in millibels; -10000 is off.
-const int WIND_WINDOWS = -1300, WIND_OUTDOORS = -1050, WIND_UNDER_VOICE = -600, WIND_OFF = -10000;
+// own. Levels in millibels; -10000 is off. It only blows where no music plays: 3 dB up from disc 13.
+const int WIND_WINDOWS = -1000, WIND_OUTDOORS = -750, WIND_UNDER_VOICE = -600, WIND_OFF = -10000;
 int s_windWant = WIND_OFF;  // where the room wants it (dc_storm_tick)
 uint32_t s_windSeen = 0;    // the last room frame that asked
 // Each gust is 4.4 s (1.2 s up, 1.8 s down: tools/atmos_sfx.py); the next one swells in as the last
@@ -73,7 +80,7 @@ uint32_t s_enterMs = 0;     // when the room frames came back after a gap
 
 int Rand(int lo, int hi) { return lo + rand() % (hi - lo + 1); }
 
-void Play(int kind, int vol)
+void Play(int kind, int vol, int pan)
 {
     const Kind& k = kKinds[kind];
     int n = Rand(1, k.count);
@@ -84,9 +91,29 @@ void Play(int kind, int vol)
     s_bank = g_pDirectSound->CreateSound(path);
     if (s_bank == 0) return;
     g_pDirectSound->SetVol(s_bank, vol);
-    g_pDirectSound->SetPan(s_bank, Rand(-2500, 2500));
+    g_pDirectSound->SetPan(s_bank, pan);
     g_pDirectSound->PlaySound(s_bank, 0);
-    printf("[STORM] %s%d at %d mB\n", k.stem, n, vol);
+    printf("[STORM] %s%d at %d mB, pan %d\n", k.stem, n, vol, pan);
+}
+
+// A strike seen (NEAR, or FAR where a window is in view): its light now, its thunder when the sound
+// has crossed. A near one overhead to 600 m off: the flash 1 down to 0.6, the crack 0.1-1.75 s on and
+// up to 4 dB down. A far one: a faint glow, its roll building a second or so on. From the window lit.
+void Strike(int kind, uint32_t now)
+{
+    if (kind == NEAR) {
+        const int d = Rand(0, 100);
+        dc_atmos_lightning(1.0f - 0.004f * (float)d);
+        s_thunderAt = now + 100 + (uint32_t)(d * 14 + Rand(0, 250));
+        s_thunderVol = kKinds[NEAR].vol - d * 4 + Rand(-100, 100);
+    } else {
+        dc_atmos_lightning(0.25f + 0.001f * (float)Rand(0, 150));
+        s_thunderAt = now + (uint32_t)Rand(600, 1800);
+        s_thunderVol = kKinds[FAR].vol + Rand(-300, 150);
+    }
+    s_thunderKind = kind;
+    s_thunderPan = dc_atmos_window_pan() + Rand(-800, 800);
+    printf("[STORM] lightning (%s), thunder in %u ms\n", kind == NEAR ? "near" : "far", (unsigned)(s_thunderAt - now));
 }
 
 // The game between doors: no scene, menu, door or death. MSF_GAMEPLAY_ACTIVE is not "playing":
@@ -155,6 +182,7 @@ void dc_storm_tick(uint32_t now)
     if (now - s_windSeen > 300) {
         s_enterMs = now;
         s_quietSince = 0;
+        s_thunderAt = 0;        // a strike's thunder is not heard in the next room
     }
     if (now - s_musicMs >= 250) {
         s_musicMs = now;
@@ -172,12 +200,14 @@ void dc_storm_tick(uint32_t now)
     // into such a room from a long wait set elsewhere: the storm does not keep it waiting
     if (open != 0 && !s_music && s_next != 0 && (int32_t)(s_next - now) > 30000) s_next = now + (uint32_t)Rand(6000, 15000);
 
-    // the thunder 3 dB up where the windows are (Brian, disc 13: "thunder needs to be a bit louder in
-    // the main hall"); a strike's then peaks near -8 dBFS
-    const int thunderUp = open == 1 ? 300 : 0;
+    // where no music plays, the thunder and the wind 3 dB up (Brian, disc 13: "in areas where there is
+    // no music ... thunder and wind sfx is louder"), and the thunder 3 dB more where the windows are
+    // ("thunder needs to be a bit louder in the main hall"): a close strike there peaks near -5 dBFS
+    const int quietUp = s_music ? 0 : 300;
+    const int thunderUp = quietUp + (open == 1 ? 300 : 0);
     if (s_thunderAt != 0 && (int32_t)(now - s_thunderAt) >= 0) {
         s_thunderAt = 0;
-        if (s_bank == 0) Play(NEAR, kKinds[NEAR].vol + thunderUp + Rand(-200, 100));
+        if (s_bank == 0) Play(s_thunderKind, s_thunderVol + thunderUp, s_thunderPan);
     }
     if (s_next == 0) {
         s_next = now + (uint32_t)Rand(20000, 40000);       // the first a little while after ULTRA comes on
@@ -200,14 +230,15 @@ void dc_storm_tick(uint32_t now)
     // heard best where no music plays: there more often, and all the time at the windows
     s_next = now + (s_music ? (uint32_t)Rand(50000, 100000) : open != 0 ? (uint32_t)Rand(12000, 30000) : (uint32_t)Rand(25000, 55000));
     if (kind < 0) return;
-    if (kind == NEAR) {
-        dc_atmos_lightning();
-        s_thunderAt = now + (uint32_t)Rand(700, 2200);      // a second or two away
-        printf("[STORM] lightning\n");
+    // a strike, or far thunder where its glow can be seen (a window in this shot, a room with big
+    // windows, outdoors)
+    if (kind == NEAR || (kind == FAR && (place == 2 || place == 3 || open != 0))) {
+        Strike(kind, now);
         return;
     }
     // below ground the thunder is far and faint
-    Play(kind, kKinds[kind].vol + Rand(-300, 150) - (place == 4 ? 900 : 0) + (kind == FAR ? thunderUp : 0));
+    Play(kind, kKinds[kind].vol + Rand(-300, 150) - (place == 4 ? 900 : 0) + (kind == FAR ? thunderUp : kind == WIND ? quietUp : 0),
+         Rand(-2500, 2500));
 }
 
 // Every pass of the main loop (main.cpp): the wind outside, gust after gust, which also has to go
@@ -265,20 +296,19 @@ void dc_storm_frame(void)
     g_pDirectSound->PlaySound(g.bank, 0);
     // the next one comes in as this one dies away (its last 1.8 s), now and then a moment after
     s_gustNext = now + GUST_MS + (uint32_t)Rand(-2200, 600);
-    printf("[STORM] wind outside: wnd%d at %d mB\n", n, g.level);
+    printf("[STORM] wind outside: wnd%d at %d mB (flags %08x)\n", n, g.level, (unsigned)g_main_state_flags);
 }
 
 // A test script's "STORM <kind>": that event now (0 far, 1 strike, 2 wind, 3 creak, 4 groan;
-// 9 a strike's light held for 30 s, to photograph).
+// 5 a far strike's glow and its roll; 9 a strike's light held for 30 s, to photograph).
 void dc_storm_test(int kind)
 {
     if (kind == 9) {
         dc_atmos_lightning_hold(30000);
-    } else if (kind == NEAR) {
-        dc_atmos_lightning();
-        s_thunderAt = (uint32_t)timer_ms_gettime64() + 1200;
+    } else if (kind == NEAR || kind == 5) {
+        Strike(kind == NEAR ? NEAR : FAR, (uint32_t)timer_ms_gettime64());
     } else if (kind >= 0 && kind < KINDS && g_pDirectSound != NULL && s_bank == 0) {
-        Play(kind, kKinds[kind].vol);
+        Play(kind, kKinds[kind].vol, Rand(-2500, 2500));
     }
 }
 

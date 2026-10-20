@@ -31,6 +31,21 @@ FS_OUT = 11025          # all of it is muffled (walls, glass, distance): 5.5 kHz
 # dc_storm.cpp overlaps them.
 RATE = {"far": 4410, "near": 4410, "wind": 14700}
 WIND_LEN = 4.4
+# 10/19, Brian: "lets have the lightning sound make sense with the flashing light". The strikes' cuts
+# began with a roll and reached their crack 2.3-4 s in: with dc_storm.cpp's 0.7-2.2 s for the sound to
+# cross, the crack came 3-6 s after the flash. Each now begins CRACK_AT s before its first crack (the
+# first moment within 6 dB of its loudest), and dc_storm.cpp times the flash to it.
+CRACK_AT = 0.06
+
+
+def first_crack(a, fs):
+    """Where the first crack's rise begins: the first point within 6 dB of the loudest, back to
+    where it was 18 dB under that."""
+    k = int(0.02 * fs)
+    e = np.sqrt(np.convolve(a ** 2, np.ones(k) / k, "same"))
+    hit = int(np.argmax(e >= 0.5 * e.max()))
+    pre = np.where(e[:hit] < e[hit] / 8)[0]
+    return int(pre[-1]) if len(pre) else 0
 
 # name, source, start, length, treatment, gain trim dB
 PICKS = [
@@ -215,6 +230,10 @@ def main(src, out):
             loud = [i for i, p in zip(starts, power) if p >= 0.5 * max(power)]
             best = min(loud, key=lambda i: tonal(lp(hp(seg[i:i + n], fs, 110), fs, 6000, 4), fs))
             seg, start, length = seg[best:best + n].copy(), start + best / fs, WIND_LEN
+        if how == "near":           # the crack CRACK_AT s in, the same length after it
+            c = first_crack(treat(seg.copy(), fs, how), fs)
+            start = max(0.0, start + c / fs - CRACK_AT)
+            seg = a[int(start * fs):int((start + length) * fs)].copy()
         seg = treat(seg, fs, how)
         seg = level(seg, fs, rms_db=LEVELS[how]) * 10 ** (trim / 20.0)
         rate = RATE.get(how, FS_OUT)

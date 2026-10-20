@@ -338,6 +338,7 @@ float s_beamCol[3];
 // ---- lightning (ULTRA, dc_storm.cpp): a strike's light through the windows, or the whole sky
 // outdoors. Two flashes and a faint third, as a real strike flickers along its channel.
 uint32_t s_boltMs = 0;          // when the strike began (0 = none)
+float s_boltK = 1.0f;           // how bright: a near strike 1, a far one's faint glow 0.3
 uint32_t s_boltHold = 0;        // a test script's held strike (to photograph): full until then
 
 float Bolt(uint32_t now)
@@ -349,14 +350,14 @@ float Bolt(uint32_t now)
     if (s_boltMs == 0) return 0.0f;
     const float t = (float)(now - s_boltMs) * 0.001f;
     if (t > 0.9f) { s_boltMs = 0; return 0.0f; }
-    if (t < 0.04f) return t / 0.04f;
-    if (t < 0.13f) return 1.0f - (t - 0.04f) / 0.09f * 0.85f;
-    if (t < 0.19f) return 0.15f;
-    if (t < 0.23f) return 0.15f + (t - 0.19f) / 0.04f * 0.6f;
-    if (t < 0.50f) return 0.75f * (1.0f - (t - 0.23f) / 0.27f);
+    if (t < 0.04f) return s_boltK * t / 0.04f;
+    if (t < 0.13f) return s_boltK * (1.0f - (t - 0.04f) / 0.09f * 0.85f);
+    if (t < 0.19f) return s_boltK * 0.15f;
+    if (t < 0.23f) return s_boltK * (0.15f + (t - 0.19f) / 0.04f * 0.6f);
+    if (t < 0.50f) return s_boltK * 0.75f * (1.0f - (t - 0.23f) / 0.27f);
     if (t < 0.58f) return 0.0f;
-    if (t < 0.62f) return 0.3f;
-    return 0.3f * (1.0f - (t - 0.62f) / 0.28f);
+    if (t < 0.62f) return s_boltK * 0.3f;
+    return s_boltK * 0.3f * (1.0f - (t - 0.62f) / 0.28f);
 }
 
 // ---- water: where it throws its light on the walls ----------------------------------------
@@ -896,8 +897,23 @@ int dc_atmos_open(void)
     return 0;
 }
 
-void dc_atmos_lightning(void) { s_boltMs = (uint32_t)timer_ms_gettime64(); if (s_boltMs == 0) s_boltMs = 1; }
-void dc_atmos_lightning_hold(int ms) { s_boltHold = (uint32_t)timer_ms_gettime64() + (uint32_t)ms; }
+// k: how bright, 1 a strike close by, down to 0.3 for a far one's glow on the clouds
+void dc_atmos_lightning(float k)
+{
+    s_boltK = k;
+    s_boltMs = (uint32_t)timer_ms_gettime64();
+    if (s_boltMs == 0) s_boltMs = 1;
+}
+void dc_atmos_lightning_hold(int ms) { s_boltK = 1.0f; s_boltHold = (uint32_t)timer_ms_gettime64() + (uint32_t)ms; }
+
+// For dc_storm.cpp: where a strike's thunder comes from - the window in this shot (pan, millibels),
+// or the middle when none is
+int dc_atmos_window_pan(void)
+{
+    if (s_beam < 0 || s_area == OUTDOOR) return 0;
+    const Beam& b = kBeams[s_beam];
+    return ((b.tx0 + b.tx1) / 2 - 320) * 3000 / 320;
+}
 
 void dc_atmos_muzzle(float sx, float sy, float k)
 {
@@ -952,7 +968,9 @@ static void AtmosDraw(void)
             DrawBeam(kBeams[s_beam], fminf(1.0f, 1.3f * bolt));
             s_beamCol[0] = keep[0]; s_beamCol[1] = keep[1]; s_beamCol[2] = keep[2];
         }
-        const float lift = s_area == OUTDOOR ? 0.42f : s_beam >= 0 ? 0.16f : 0.0f;
+        // a room with big windows whose window this shot does not show still lifts a little: the
+        // strike's light comes in somewhere (the thunder with it is close: dc_storm.cpp)
+        const float lift = s_area == OUTDOOR ? 0.42f : s_beam >= 0 ? 0.16f : dc_atmos_open() == 1 ? 0.07f : 0.0f;
         if (lift > 0.0f)
             Marni_DX()->DrawSprite(0.0f, 0.0f, 640.0f, 480.0f, 0.0f, 0.0f, 1.0f, 1.0f,
                                    Argb(1.0f, lift * bolt * 0.85f, lift * bolt * 0.9f, lift * bolt), s_whiteTex,
