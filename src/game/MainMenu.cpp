@@ -25,6 +25,10 @@
 #include "dc/ItemModels.h"    // DC item-view file names (item_model_file_name)
 #include "dc/Items.h"       // lockpick/ammo item ids the DC moved
 #include "dc/Cameo.h"       // the CARETAKER'S NOTE (item, view, file)
+#ifdef RE1_DREAMCAST
+void dcopt_request(void);                   // platform/dreamcast/dcopt.cpp
+int dc_status_options_pressed(void);
+#endif
 #include <math.h>
 #include <cstdio>
 #include <cstring>
@@ -2080,6 +2084,10 @@ static void menu_handle_input(void)
     } else if (DAT_00ae9f20 != 1) {
         return;
     }
+#ifdef RE1_DREAMCAST
+    // X: Dreamcast Options over the status screen (the game waits while it is up)
+    if (dc_status_options_pressed()) dcopt_request();
+#endif
 
     if ((dpad_pressed_byte1() & 0x40) == 0) {
         // Navigation with the D-pad (held for repeat)
@@ -2133,6 +2141,11 @@ static void menu_handle_input(void)
 input_draw:
     menu_draw_cursor();
     FUN_00454fd0(g_bItemMenuSelectedItemId, 0, item_name_left() - g_ScreenOffsetX, 0xba - g_ScreenOffsetY);
+#ifdef RE1_DREAMCAST
+    // under the item's name, right of it, in the game's own text (the bar below draws over it)
+    sprintf(PRINT_TEXT_BUFFER, "X  DREAMCAST OPTIONS");
+    PrintText8x14(0x98, 0xca, 0x80, 1);
+#endif
     return;
 
 input_blink:

@@ -54,6 +54,7 @@ int dc_muzzle_light_enabled(void) { return g_dcSet.atmos == 0 ? 0 : dc_muzzle_lo
 
 DcSettings g_dcSet = kDefaults;
 int dc_fsaa = 0;
+int dc_input_hold = 0;      // input.cpp: the game sees no buttons until the one that closed the options is let go
 volatile uint32_t dc_meter_loop_us, dc_meter_wait_us, dc_meter_mix_us;
 struct kthread* dc_game_thread;
 
@@ -203,6 +204,7 @@ uint32_t Buttons(void)
 void Close(void)
 {
     s_open = false;
+    dc_input_hold = 1;
     if (memcmp(&g_dcSet, &s_saved, sizeof(g_dcSet)) != 0) {
         int written = plat_card_write(SET_FILE, "Dreamcast Options", &g_dcSet, (int)sizeof(g_dcSet));
         if (written > 0) s_saved = g_dcSet;
@@ -381,6 +383,18 @@ void dcopt_load(void)
 }
 
 void dcopt_request(void) { s_requested = true; }
+
+// The status screen (MainMenu.cpp): X, newly pressed, opens Dreamcast Options from there (Brian:
+// "in game when we press start maybe it can be there too"). Y and START already open and close
+// the status screen and A and B work it; X is aim, which does nothing in a menu.
+int dc_status_options_pressed(void)
+{
+    static uint32_t s_prevX = CONT_X;     // held as the screen opened: not a press
+    const uint32_t x = Buttons() & CONT_X;
+    const int pressed = (x & ~s_prevX) != 0;
+    s_prevX = x;
+    return pressed;
+}
 
 bool dcopt_active(void)
 {

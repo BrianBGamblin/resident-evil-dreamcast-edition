@@ -59,6 +59,7 @@ void DebugScript_RequestEnding(int survivors);
 void DebugScript_Typewriter(void);      // "<seconds> TYPEWRITER": the save flow of a typewriter
 extern "C" unsigned dc_sim_seeks;   // kos_fs_iso9660.c: seeks counted by the slow-drive test
 extern int dc_sim_slow_movie_ms;    // video.cpp: "<any> SLOWMOVIE <ms>" slows the movie decoder
+extern int dc_input_hold;           // dcopt.cpp: Dreamcast Options just closed
 static DWORD s_endingAtMs = 0;
 // "<seconds> STICK <y> <hold>": the analog stick held forward/back at y (-128..127) for hold
 // seconds, as the controller would report it (tests ANALOG RUN).
@@ -313,6 +314,8 @@ uint32_t plat_script_cont_buttons(void)
     if (mask & MARNI_XI_BTN_A) b |= CONT_A;
     if (mask & MARNI_XI_BTN_B) b |= CONT_B;
     if (mask & MARNI_XI_BTN_START) b |= CONT_START;
+    if (mask & MARNI_XI_BTN_X) b |= CONT_X;
+    if (mask & MARNI_XI_BTN_Y) b |= CONT_Y;
     return b;
 }
 
@@ -348,6 +351,17 @@ static DWORD BuildPadMask(void)
 
     // Chords for the console itself, never seen by the game.
     const bool l = st->ltrig > 64, r = st->rtrig > 64;
+    // Dreamcast Options has just closed: the press that closed it (B, START) is not the game's -
+    // the status screen took that B as its own and closed too. Nothing until everything is let go.
+    if (dc_input_hold) {
+        const uint32_t held = st->buttons | plat_script_cont_buttons();
+        if ((held & (CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START | CONT_DPAD_UP | CONT_DPAD_DOWN |
+                     CONT_DPAD_LEFT | CONT_DPAD_RIGHT)) != 0 || l || r) {
+            ScriptMask();
+            return 0;
+        }
+        dc_input_hold = 0;
+    }
     const uint32_t face = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START;
     if ((st->buttons & face) == face) arch_exit();          // A + B + X + Y + START: back to the console's menu
     if (l && r && (st->buttons & CONT_START)) {              // L + R + START: Dreamcast Options

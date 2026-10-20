@@ -183,6 +183,116 @@ static unsigned int dc_title_build_page(const unsigned char* file,
 }
 
 // ============================================================================
+// DREAMCAST OPTIONS on the title menu (Brian: "on the main page we should have a
+// dreamcast options tab where we see new game load game"; "like the original devs
+// made it"). A third line under NEW GAME / LOAD GAME, made of the title art's own
+// letters: each one is cut from a bright line of the same file (positions measured
+// on the Director's Cut disc's bt367oab.tim) and set 2 pixels apart, words 14 apart,
+// centred like the others. A line not chosen is the same letters one colour darker
+// (1 -> 2, 2 -> 3), which is exactly how the art draws its dim lines. Three cells -
+// NEW GAME, LOAD GAME or DREAMCAST OPTIONS bright - go on page C (slot 14).
+// ============================================================================
+#define DC_MENU_LINE_ROWS   11
+#define DC_MENU_OPT_TOP     47      // NEW GAME is at row 11, LOAD GAME at 29: 18 apart
+#define DC_MENU_SLOT        14
+#define DC_MENU_TEXPAGE     10
+#define DC_TITLE_OPTIONS    7       // g_titleSelectionId of the third line
+
+struct DcGlyph { unsigned char cell, top, x0, x1; };
+static const DcGlyph kDcGlyphD = { 2, 29, 110, 119 };   // LOAD
+static const DcGlyph kDcGlyphR = { 0, 23,  52,  61 };   // PRESS
+static const DcGlyph kDcGlyphE = { 0, 23,  64,  72 };
+static const DcGlyph kDcGlyphA = { 0, 23, 104, 114 };   // ANY
+static const DcGlyph kDcGlyphM = { 1, 11, 157, 169 };   // GAME
+static const DcGlyph kDcGlyphC = { 5, 40, 142, 152 };   // ADVANCED
+static const DcGlyph kDcGlyphS = { 0, 23,  75,  84 };
+static const DcGlyph kDcGlyphT = { 0, 23, 171, 179 };   // BUTTON
+static const DcGlyph kDcGlyphO = { 0, 23, 192, 202 };
+static const DcGlyph kDcGlyphP = { 0, 23,  41,  50 };
+static const DcGlyph kDcGlyphI = { 4, 24, 123, 125 };   // TRAINING
+static const DcGlyph kDcGlyphN = { 0, 23, 117, 126 };
+static const DcGlyph* const kDcOptionsText[] = {
+    &kDcGlyphD, &kDcGlyphR, &kDcGlyphE, &kDcGlyphA, &kDcGlyphM, &kDcGlyphC, &kDcGlyphA, &kDcGlyphS, &kDcGlyphT, NULL,
+    &kDcGlyphO, &kDcGlyphP, &kDcGlyphT, &kDcGlyphI, &kDcGlyphO, &kDcGlyphN, &kDcGlyphS,
+};
+
+static inline int dc_nib(const unsigned char* pix, int x, int y)
+{
+    return (pix[y * DC_TITLE_ROW_BYTES + x / 2] >> ((x & 1) * 4)) & 15;
+}
+
+static inline void dc_set_nib(unsigned char* pix, int x, int y, int v)
+{
+    unsigned char& b = pix[y * DC_TITLE_ROW_BYTES + x / 2];
+    b = (unsigned char)((x & 1) ? ((b & 0x0F) | (v << 4)) : ((b & 0xF0) | v));
+}
+
+// Page C: three 256x80 cells, the chosen line bright in each. `file` is the whole
+// bt367oab.tim; `out` gets a TIM like dc_title_build_page's.
+static unsigned int dc_title_build_menu_page(const unsigned char* file, unsigned char* out)
+{
+    // NEW GAME / LOAD GAME as the art has them: cell 1 has NEW GAME bright, cell 2 LOAD GAME
+    static const int kBase[3] = { 1, 2, 1 };
+    unsigned char* p = out;
+    const unsigned int cellBytes = DC_TITLE_CELL_H * DC_TITLE_ROW_BYTES;
+    *(unsigned int*)p = 0x10;      p += 4;
+    *(unsigned int*)p = 8;         p += 4;
+    *(unsigned int*)p = 12 + 32;   p += 4;
+    *(short*)p = 0;                p += 2;
+    *(short*)p = 0x1E0;            p += 2;
+    *(unsigned short*)p = 16;      p += 2;
+    *(unsigned short*)p = 1;       p += 2;
+    memcpy(p, file + 1 * DC_TITLE_CHUNK + DC_TITLE_CLUT_OFF, 32);
+    p += 32;
+    *(unsigned int*)p = 12 + 3 * cellBytes;                        p += 4;
+    *(short*)p = 0;                                                p += 2;
+    *(short*)p = 0;                                                p += 2;
+    *(unsigned short*)p = (unsigned short)(DC_TITLE_CELL_W / 4);   p += 2;
+    *(unsigned short*)p = (unsigned short)(3 * DC_TITLE_CELL_H);   p += 2;
+
+    // the third line's width, to centre it as the art centres its lines (on x 128)
+    int width = 0;
+    const int count = (int)(sizeof(kDcOptionsText) / sizeof(kDcOptionsText[0]));
+    for (int i = 0; i < count; i++) {
+        const DcGlyph* g = kDcOptionsText[i];
+        width += g ? g->x1 - g->x0 + 1 : 14;
+        if (g && i + 1 < count && kDcOptionsText[i + 1]) width += 2;
+    }
+
+    for (int sel = 0; sel < 3; sel++) {
+        unsigned char* cell = p + sel * cellBytes;
+        memcpy(cell, file + kBase[sel] * DC_TITLE_CHUNK + DC_TITLE_PIX_OFF, cellBytes);
+        if (sel == 2) {
+            // NEW GAME dim: cell 2's top line
+            const unsigned char* dim = file + 2 * DC_TITLE_CHUNK + DC_TITLE_PIX_OFF;
+            memcpy(cell + 11 * DC_TITLE_ROW_BYTES, dim + 11 * DC_TITLE_ROW_BYTES, DC_MENU_LINE_ROWS * DC_TITLE_ROW_BYTES);
+        }
+        int x = 128 - width / 2;
+        for (int i = 0; i < count; i++) {
+            const DcGlyph* g = kDcOptionsText[i];
+            if (g == NULL) { x += 14; continue; }
+            const unsigned char* src = file + g->cell * DC_TITLE_CHUNK + DC_TITLE_PIX_OFF;
+            for (int y = 0; y < DC_MENU_LINE_ROWS; y++) {
+                for (int sx = g->x0; sx <= g->x1; sx++) {
+                    int v = dc_nib(src, sx, g->top + y);
+                    if (v != 0 && sel != 2) v = v + 1 > 3 ? 3 : v + 1;
+                    if (v != 0) dc_set_nib(cell, x + sx - g->x0, DC_MENU_OPT_TOP + y, v);
+                }
+            }
+            x += g->x1 - g->x0 + 1;
+            if (i + 1 < count && kDcOptionsText[i + 1]) x += 2;
+        }
+    }
+    p += 3 * cellBytes;
+    return (unsigned int)(p - out);
+}
+
+#ifdef RE1_DREAMCAST
+void dcopt_request(void);           // platform/dreamcast/dcopt.cpp
+static int s_dcOptionsGuard = 0;    // frames the title takes no press after the options closed
+#endif
+
+// ============================================================================
 void init_title_screen(void)
 {
     g_bGameActive = 0;
@@ -237,6 +347,14 @@ void init_title_screen(void)
         g_titleTexturePageData[4] = 9;
         g_titleTexturePageData[5] = 9;
         g_titleTexturePageData[6] = 9;
+#ifdef RE1_DREAMCAST
+        // page C: the menu with DREAMCAST OPTIONS under LOAD GAME (rows 1, 2 and 7)
+        dc_title_build_menu_page(g_bgPakLoadBuffer, g_TimImageBuffer__bitmap);
+        LoadTexturePage(g_TimImageBuffer__bitmap, DC_MENU_TEXPAGE, 0, DC_MENU_SLOT, 0, 0, 0, 0);
+        g_titleTexturePageData[1] = DC_MENU_TEXPAGE;
+        g_titleTexturePageData[2] = DC_MENU_TEXPAGE;
+        g_titleTexturePageData[DC_TITLE_OPTIONS] = DC_MENU_TEXPAGE;
+#endif
     }
 
     {
@@ -321,14 +439,22 @@ static const TitleTextPosData g_titleTextPosTableUsa[3] = {
 // cells keep their internal offsets. Rows 0-2 are the main menu (t_dc.tim);
 // 3-6 are the STANDARD/TRAINING/ADVANCED submenu (t_dc2.tim, cropped to 64 rows
 // per cell) - row 6 is ADVANCED held, drawn with the green palette entry.
-static const TitleTextPosData g_titleTextPosTableDc[7] = {
+// On the Dreamcast rows 1 and 2 come from page C, with DREAMCAST OPTIONS as a third
+// line, and row 7 is that line chosen (dc_title_build_menu_page).
+static const TitleTextPosData g_titleTextPosTableDc[8] = {
     {   0, 80, 0, 12 },  // 0: PRESS ANY BUTTON
+#ifdef RE1_DREAMCAST
+    {   0, 80, 0, DC_MENU_SLOT },  // 1: NEW GAME
+    {  80, 80, 0, DC_MENU_SLOT },  // 2: LOAD GAME
+#else
     {  80, 80, 0, 12 },  // 1: NEW GAME
     { 160, 80, 0, 12 },  // 2: LOAD GAME
+#endif
     {   0, 64, 0, 13 },  // 3: STANDARD
     {  64, 64, 0, 13 },  // 4: TRAINING
     { 128, 64, 0, 13 },  // 5: ADVANCED
     { 192, 64, 0, 13 },  // 6: ADVANCED, confirm held
+    { 160, 80, 0, DC_MENU_SLOT },  // 7: DREAMCAST OPTIONS (Dreamcast only)
 };
 
 // ============================================================================
@@ -345,7 +471,7 @@ void UpdateTitleTextSprite(unsigned char brightness, unsigned char selectionId)
 
     const TitleTextPosData* entry;
     if (g_bDcMode) {
-        if (selectionId > 6) selectionId = 0;
+        if (selectionId > 7) selectionId = 0;
         entry = &g_titleTextPosTableDc[selectionId];
     } else {
         if (selectionId > 2) selectionId = 0;
@@ -470,6 +596,31 @@ void update_title_options(void)
 
 	case 2:
 		UpdateTitleTextSprite(128, g_titleSelectionId);
+
+#ifdef RE1_DREAMCAST
+		// DREAMCAST OPTIONS, the third line: up and down go round all three; confirming
+		// it opens the options screen over the title (the game waits while it is up).
+		// The button that closes it reaches this screen as a new press when the title
+		// runs again, so a press is not taken for a few frames after.
+		if (s_dcOptionsGuard > 0) s_dcOptionsGuard--;
+		if (g_bDcMode && s_dcOptionsGuard == 0) {
+			if (((g_PlayerPadPressed & 0xeff) || sidewinderPress) && g_titleSelectionId == DC_TITLE_OPTIONS) {
+				dcopt_request();
+				s_dcOptionsGuard = 20;
+				g_titleDemoTime = 0x708;
+				return;
+			}
+			if (g_PlayerPadPressed & 0x5100) {
+				static const unsigned char kNext[8] = { 1, 2, DC_TITLE_OPTIONS, 1, 1, 1, 1, 1 };
+				static const unsigned char kPrev[8] = { 1, DC_TITLE_OPTIONS, 1, 1, 1, 1, 1, 2 };
+				g_titleSelectionId = (g_PlayerPadPressed & 0x1100) ? kPrev[g_titleSelectionId & 7]
+				                                                   : kNext[g_titleSelectionId & 7];
+				g_titleDemoTime = 0x708;
+				goto demo_reset;
+			}
+		}
+		if (s_dcOptionsGuard > 0) goto demo_reset;
+#endif
 
 		// DC: confirming NEW GAME opens the STANDARD/TRAINING/ADVANCED submenu
 		// (state 10 below) instead of starting the game. The PS1 is silent here:
