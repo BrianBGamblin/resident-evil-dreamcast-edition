@@ -659,7 +659,11 @@ void room_set(void)
 
     // Sega Saturn: the room init frees the Tick animator's slots (GAME2
     // 0x0603D36C -> 0x060705A8).
-    if (g_bSaturnMode) saturn_tick_room_reset();
+#ifdef RE1_DREAMCAST
+    dc_saturn_enemies_on = dc_saturn_enemies_wanted();   // SATURN ENEMIES, from this room on
+    if (dc_saturn_enemies_on) dbg_printf("[saturn] enemies on: stage %d room %02x\n", g_stageId, g_roomId);
+#endif
+    if (g_bSaturnEnemies) saturn_tick_room_reset();
 
     // 0x00477ca0: Reset enemy model cache and set up entity loop
     g_LastEnemyModelId = 0xff;

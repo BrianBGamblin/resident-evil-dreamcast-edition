@@ -336,7 +336,7 @@ LAB_00480e89:
                 }
 
                 // Sega Saturn additions (capsule collision, Battle Game run).
-                if (g_bSaturnMode && saturn_game_loop_update()) {
+                if (g_bSaturnEnemies && saturn_game_loop_update()) {
                     return 1;
                 }
 

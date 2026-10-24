@@ -1639,7 +1639,7 @@ void update_entities(void)
         // Saturn: the lab's second capsule pushes every enemy slot out of its
         // cylinder before the slot's own handler runs - GAME4 0x06063256 calls
         // 0x0605CB38 ahead of the active test, as here.
-        if (g_bSaturnMode) {
+        if (g_bSaturnEnemies) {
             saturn_capsule_collision(ENTITY->scaMatrixData.localMatrix.t);
         }
 

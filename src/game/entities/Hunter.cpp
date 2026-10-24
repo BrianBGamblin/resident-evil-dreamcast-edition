@@ -504,7 +504,7 @@ static void hunter_state_init(void) // 0x00416020
     }
 
     // Sega Saturn, stage byte 2: the Hunter is a Tick (GAME2 0x0606C824).
-    if (g_bSaturnMode && saturn_tick_active()) saturn_tick_state_init();
+    if (g_bSaturnEnemies && saturn_tick_active()) saturn_tick_state_init();
 }
 
 // ============================================================================
@@ -645,7 +645,7 @@ static void hunter_variant_dispatch(void) // 0x004167f0
         return;
     }
     // Sega Saturn, Tick: a player flag of 0x55 parks it (GAME2 0x0606D074).
-    if (g_bSaturnMode && saturn_tick_active() && saturn_tick_variant_hold()) {
+    if (g_bSaturnEnemies && saturn_tick_active() && saturn_tick_variant_hold()) {
         return;
     }
     hunter_variant_table[ENTITY->behavior_flags & 0xF]();
@@ -732,7 +732,7 @@ static void hunter_variant_0_ai(void) // 0x00416840
         g_playerDisplacement = (dz < 0 ? -dz : dz) + (dx < 0 ? -dx : dx);
         // Sega Saturn, Tick (GAME2 0x0606D10C): aims within 0x20 rather than
         // 0x100 and starts the stab instead of rolling a leap.
-        const bool tick = g_bSaturnMode && saturn_tick_active();
+        const bool tick = g_bSaturnEnemies && saturn_tick_active();
         if (g_playerDisplacement < 2000 &&
             (short)turn_toward_target(PLAYER_T, tick ? 0x20 : 0x100) == 0 &&
             H_POUNCE_LATCH != 0) {
@@ -791,7 +791,7 @@ static void hunter_variant_1_ai(void) // 0x00416c30
 static void hunter_variant_2_ai(void) // 0x00416ca0
 {
     // Sega Saturn, Tick: GAME2 carries its own variant 2 (0x0606D484).
-    if (g_bSaturnMode && saturn_tick_active()) {
+    if (g_bSaturnEnemies && saturn_tick_active()) {
         saturn_tick_variant_2_ai();
         return;
     }
@@ -1060,7 +1060,7 @@ static void hunter_idle_walk(void) // 0x00417210
 static void hunter_behavior_chase(void) // 0x00417290
 {
     // Sega Saturn, Tick: its own walk (GAME2 0x0606D998).
-    if (g_bSaturnMode && saturn_tick_active()) {
+    if (g_bSaturnEnemies && saturn_tick_active()) {
         saturn_tick_behavior_chase();
         return;
     }
@@ -1134,7 +1134,7 @@ void (*const hunter_attack_sub_table[6])(void) = {
 static void hunter_behavior_pounce(void) // 0x00417760
 {
     // Sega Saturn, Tick: behaviour 5 is the stab (GAME2 0x0606DE98).
-    if (g_bSaturnMode && saturn_tick_active()) {
+    if (g_bSaturnEnemies && saturn_tick_active()) {
         saturn_tick_behavior_pounce();
         return;
     }
@@ -1540,7 +1540,7 @@ static void hunter_behavior_grabhold(void) // 0x00417ee0
 {
     // Sega Saturn, Tick: it carries the player on its arm and decapitates them
     // (GAME2 0x0606E78C); the Hunter's hold would index a Tick animation id.
-    if (g_bSaturnMode && saturn_tick_active()) {
+    if (g_bSaturnEnemies && saturn_tick_active()) {
         saturn_tick_behavior_grabhold();
         return;
     }

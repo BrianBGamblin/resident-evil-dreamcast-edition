@@ -113,7 +113,7 @@ static TickState* tick_state(void)
 
 int saturn_tick_active(void)
 {
-    return g_bSaturnMode && g_stageId == SATURN_TICK_STAGE &&
+    return g_bSaturnEnemies && g_stageId == SATURN_TICK_STAGE &&
            ENTITY != NULL && ENTITY->id == SATURN_TICK_ENTITY_ID;
 }
 
@@ -773,7 +773,7 @@ void saturn_tick_behavior_grabhold(void)
 // health = -1 in its first state); 6 and 7 are its states 2 and 3.
 int saturn_tick_player_bitten(void)
 {
-    if (!g_bSaturnMode || g_stageId != SATURN_TICK_STAGE) return 0;
+    if (!g_bSaturnEnemies || g_stageId != SATURN_TICK_STAGE) return 0;
 
     PlayerEntity& pl = g_playerEntity;
     JointStruct* joints = pl.jointsStructs;

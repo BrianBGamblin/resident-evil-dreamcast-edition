@@ -37,6 +37,9 @@ extern DWORD g_animSlotIndex;                  // 0x008f8c78
 extern DWORD g_textureBankRedirect[32];        // 0x00aae2b0
 extern DWORD g_bCostumeVariant;                     // 0x004d6444
 extern unsigned int Flg_ck(int baseAddr, unsigned int bitIndex);   // CmdFunctions.cpp
+#ifdef RE1_DREAMCAST
+void dc_saturn_tick_tint(unsigned char* tim);                      // platform/dreamcast/dc_saturn.cpp
+#endif
 
 // Player/weapon angle globals
 extern int g_weaponAngle_Special;              // 0x004c2028
@@ -810,6 +813,14 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
             hdKey[0] = '\0';        // an HD skin would undo the gold
         }
     }
+#ifdef RE1_DREAMCAST
+    // SATURN ENEMIES with no Saturn data: the Tick is the game's own Hunter model, its skin
+    // turned red so it reads as the other creature it is (dc_saturn.cpp).
+    if (g_bSaturnEnemies && !g_bSaturnMode && g_stageId == SATURN_TICK_STAGE &&
+        entity_id == SATURN_EMD_INDEX_HUNTER) {
+        dc_saturn_tick_tint((unsigned char*)g_loadDataDestPointer);
+    }
+#endif
 
     TmdAsync_SetHdSource(g_loadDataDestPointer, hdKey);
     ProcessTmdAsync((unsigned int)g_loadDataDestPointer);

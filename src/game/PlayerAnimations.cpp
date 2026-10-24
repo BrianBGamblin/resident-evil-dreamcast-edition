@@ -2066,7 +2066,7 @@ static void player_dispatch_anim_fn(unsigned int index)
 {
     // Sega Saturn, the Tick's stage: entry 44 (the bitten machine) is GAME2's own
     // (0x0606FF78) - hurt first, decapitated when the Tick says so.
-    if (index == 44 && g_bSaturnMode && saturn_tick_player_bitten()) {
+    if (index == 44 && g_bSaturnEnemies && saturn_tick_player_bitten()) {
         return;
     }
     if (index >= 52 || g_playerAnimFunctions[index] == NULL) {

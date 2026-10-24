@@ -521,6 +521,18 @@ extern bool          g_bSaturnBattleGame;       // [Game] BattleGame
 // most code never tests this - it is off in the entire DC/OG path.
 #define g_bSaturnMode                (g_GameMode == GAME_MODE_SATURN)
 
+// The Saturn's campaign enemies that are code alone - the Ticks (its own Hunter AI) and the
+// lab's second Tyrant. Saturn mode, or on the Dreamcast the SATURN ENEMIES option, which needs
+// no Saturn data: the Tick runs on the game's own Hunter model (dc_saturn.cpp). Taken from the
+// option at each room's start, so a change made mid-room waits for the next door.
+#ifdef RE1_DREAMCAST
+extern int dc_saturn_enemies_on;
+int dc_saturn_enemies_wanted(void);   // the option itself; RoomInit.cpp copies it at a room's start
+#define g_bSaturnEnemies             (g_bSaturnMode || dc_saturn_enemies_on)
+#else
+#define g_bSaturnEnemies             g_bSaturnMode
+#endif
+
 // g_DcDifficulty is the DC title screen's choice (PS1 g_abDcGameMode
 // 0x800c8693); it is also stored in the save block, so a DC save reloads as its
 // own mode.

@@ -908,7 +908,7 @@ void rotate_entity(MATRIX* parentMtx, void* animData, unsigned char jointIdx)
     // compose from a copy of the local transform whose offset is scaled, and
     // the matrix the mesh is drawn with is scaled afterwards while the children
     // keep composing from the unscaled one.
-    const bool tickArm = g_bSaturnMode && saturn_tick_joint_scaled(ent, jointIdx);
+    const bool tickArm = g_bSaturnEnemies && saturn_tick_joint_scaled(ent, jointIdx);
     MATRIX tickLocal;
     const MATRIX* local = &joint->transform;
     if (tickArm) {

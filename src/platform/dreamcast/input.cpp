@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #include "Globals.h"
 #include "platform/platform.h"
@@ -192,6 +193,25 @@ static DWORD ScriptMask(void)
                         dc_script_mortal = value;
                         continue;
                     }
+                    {   // "<seconds> NEAR <slot> <distance>": the player stands that far in front of enemy slot n
+                        // (z less); "<seconds> HURT <slot> <health>": that enemy's health, to bring a death on
+                        int slot = 0;
+                        if (sscanf(line, "%f NEAR %d %d", &at, &slot, &value) == 3) {
+                            if (s_healthCount < 48 && slot >= 0 && slot < 30)
+                                s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 800000 + slot * 1000 + value / 16, false };
+                            continue;
+                        }
+                        if (sscanf(line, "%f BRING %d %d", &at, &slot, &value) == 3) {   // the enemy to the player instead
+                            if (s_healthCount < 48 && slot >= 0 && slot < 30)
+                                s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1000000 + slot * 1000 + value / 16, false };
+                            continue;
+                        }
+                        if (sscanf(line, "%f HURT %d %d", &at, &slot, &value) == 3) {
+                            if (s_healthCount < 48 && slot >= 0 && slot < 30 && value >= 0 && value < 1000)
+                                s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 900000 + slot * 1000 + value, false };
+                            continue;
+                        }
+                    }
                     if (sscanf(line, "%f HEALTH %d", &at, &value) == 2) {
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), value, false };
                         continue;
@@ -240,6 +260,35 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 1000000) {
+                const int v = s_healths[i].value - 1000000;
+                Entity& e = g_EnemiesList[v / 1000];
+                const int* pt = g_playerEntity.scaMatrixData.localMatrix.t;
+                const int a = g_playerEntity.directionAngle & 0xFFF, d = (v % 1000) * 16;
+                // the player's facing: angle 0 looks along +x, 0x400 along -z (the PS1's convention)
+                const float r = (float)a * (6.2831853f / 4096.0f);
+                int* et = e.scaMatrixData.localMatrix.t;
+                et[0] = pt[0] + (int)(cosf(r) * d); et[1] = pt[1]; et[2] = pt[2] - (int)(sinf(r) * d);
+                e.behavior_flags &= ~0xC0;      // awake: no longer parked for a room event or held by the script
+                printf("[SCRIPT] enemy %d (type %d) brought to %d,%d,%d\n", v / 1000, (int)e.id, et[0], et[1], et[2]);
+                continue;
+            }
+            if (s_healths[i].value >= 800000) {
+                const bool near = s_healths[i].value < 900000;
+                const int v = s_healths[i].value - (near ? 800000 : 900000);
+                Entity& e = g_EnemiesList[v / 1000];
+                int* et = e.scaMatrixData.localMatrix.t;
+                if (near) {
+                    int* pt = g_playerEntity.scaMatrixData.localMatrix.t;
+                    pt[0] = et[0]; pt[1] = et[1]; pt[2] = et[2] - (v % 1000) * 16;
+                    printf("[SCRIPT] near enemy %d (type %d, status %d) at %d,%d,%d\n", v / 1000, (int)e.id,
+                           (int)e.status_flags, et[0], et[1], et[2]);
+                } else {
+                    e.health = (short)(v % 1000);
+                    printf("[SCRIPT] enemy %d (type %d) health %d\n", v / 1000, (int)e.id, (int)e.health);
+                }
+                continue;
+            }
             if (s_healths[i].value >= 700000) {
                 extern void play_sfx(int bank, int soundId);    // SoundSystem.cpp
                 extern unsigned dc_audio_late_windows(void);    // audio.cpp

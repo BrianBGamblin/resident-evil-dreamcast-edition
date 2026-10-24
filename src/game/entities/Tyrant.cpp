@@ -870,7 +870,7 @@ void tyrant_draw_heart(void)
     // Saturn: the heart is drawn through the generic entity draw (GAME4
     // 0x06039250), which skips an entity whose status byte is 0 - that is how
     // the dissolve puts the heart out (saturn/SaturnTyrant.cpp).
-    if (g_bSaturnMode && heart->status_flags == 0) return;
+    if (g_bSaturnEnemies && heart->status_flags == 0) return;
 
     update_entity_lighting(reinterpret_cast<VECTOR*>(&owner->scaMatrixData.localMatrix.t[0]));
 
@@ -1985,7 +1985,7 @@ static void tyrant_init(void)
 
     // Saturn (GAME4 0x060745E4 / 0x060746A2): clear the second-Tyrant bytes and
     // mark Jill's Tyrant to die the PC way.
-    if (g_bSaturnMode) saturn_tyrant_init();
+    if (g_bSaturnEnemies) saturn_tyrant_init();
     if (g_bSaturnMode) saturn_tyrant_battle_init();
 
     if (ENTITY->id == 12) return;
@@ -2108,10 +2108,10 @@ static void tyrant_state_forced(void)
         if (ENTITY->id == 0x10) ENTITY->action_behavior = 1;
         // Saturn (GAME4 0x06074C8C): the lab Tyrant takes behaviour 2, the
         // dissolve, unless it is Jill's or already the second one.
-        else if (g_bSaturnMode) saturn_tyrant_forced_select();
+        else if (g_bSaturnEnemies) saturn_tyrant_forced_select();
     }
     // The Saturn's table has the dissolve at [2] where the PC's has `pause`.
-    if (g_bSaturnMode && saturn_tyrant_forced_run()) return;
+    if (g_bSaturnEnemies && saturn_tyrant_forced_run()) return;
     tyrant_run_behavior((int)ENTITY->action_behavior);
 }
 
@@ -3062,7 +3062,7 @@ void tyrant_update(void)
 
     // Saturn (GAME4 0x06074B50): the second lab Tyrant's release, run while
     // +0x186 bit 0x04 is armed by the dissolve.
-    if (g_bSaturnMode) saturn_tyrant_update_tail();
+    if (g_bSaturnEnemies) saturn_tyrant_update_tail();
 }
 
 // ===========================================================================
