@@ -16,7 +16,7 @@
 // and Zombie Wesker from the naked zombie and Wesker (tools/make_zombie_wesker.py). Its music
 // falls back to the campaign's (saturn_battle_bgm_name) and its results to the game's own font.
 //
-// A part the disc does not carry shows NO DATA on the page and stays off.
+// A part the disc does not carry is left off the page and stays off.
 #include "dc_settings.h"
 #include "../../game/Bonus.h"
 #include "../../game/saturn/SaturnBattle.h"

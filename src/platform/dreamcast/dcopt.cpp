@@ -498,10 +498,15 @@ void dcopt_frame(void)
 
     // L or R turns the page (the cursor goes to its top)
     if (pressed & (DC_TRIG_L | DC_TRIG_R)) { s_page ^= 1; s_cursor = 0; }
+    // the Saturn page lists only the parts this disc carries, so it never looks unfinished
+    int shown[kOptionCount > kSaturnCount ? kOptionCount : kSaturnCount];
+    int count = 0;
+    for (int i = 0; i < (s_page ? kSaturnCount : kOptionCount); i++)
+        if (!s_page || Available(kSaturnOptions[i])) shown[count++] = i;
     const Option* const rows = s_page ? kSaturnOptions : kOptions;
-    const int count = s_page ? kSaturnCount : kOptionCount;
+    if (s_cursor >= count) s_cursor = 0;
 
-    const Option& o = rows[s_cursor];
+    const Option& o = rows[shown[s_cursor]];
     if (pressed & CONT_DPAD_UP)   s_cursor = (s_cursor + count - 1) % count;
     if (pressed & CONT_DPAD_DOWN) s_cursor = (s_cursor + 1) % count;
     if (pressed & CONT_DPAD_LEFT)  Change(o, -1);
@@ -538,12 +543,13 @@ void dcopt_frame(void)
     const int pitch = s_page ? 26 : 15;      // the Saturn page's five rows spread out
     for (int i = 0; i < count; i++) {
         const int y = (s_page ? 60 : 40) + i * pitch;     // 26 rows above the help lines at 438
-        const bool can = Available(rows[i]);
+        const Option& r = rows[shown[i]];
+        const bool can = Available(r);
         const uint32_t color = (i == s_cursor) ? (can ? COL_SELECT : COL_TEXT) : (can ? COL_TEXT : COL_DIM);
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
-        Text(64, y, color, rows[i].label);
+        Text(64, y, color, r.label);
         char value[24];
-        ValueText(rows[i], value, sizeof(value));
+        ValueText(r, value, sizeof(value));
         Text(480, y, color, value);
     }
     if (s_page) {
@@ -560,7 +566,7 @@ void dcopt_frame(void)
         } else if (o.kind == K_SAT_BATTLE && !dc_title_menu) {
             l1 = "IT STARTS FROM THE TITLE MENU:"; l2 = "OPEN THIS PAGE THERE";
         } else {
-            l1 = kSaturnHelp[s_cursor][0]; l2 = kSaturnHelp[s_cursor][1];
+            l1 = kSaturnHelp[shown[s_cursor]][0]; l2 = kSaturnHelp[shown[s_cursor]][1];
         }
         Text(64, 340, COL_TEXT, l1);
         Text(64, 360, COL_TEXT, l2);
