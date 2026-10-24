@@ -137,6 +137,10 @@ static DWORD ScriptMask(void)
                         g_dcSet.meter = (int8_t)(value != 0);
                         continue;
                     }
+                    if (sscanf(line, "%f SATBATTLE %d", &at, &value) == 2) {    // the Battle Game open, from the start
+                        g_dcSet.satBattle = (int8_t)(value != 0);
+                        continue;
+                    }
                     if (sscanf(line, "%f MUZZLE %d", &at, &value) == 2) {       // the shot's flash, from the start
                         if (g_dcSet.atmos == 0) g_dcSet.atmos = 1;
                         dc_muzzle_long = value > 1;            // 2: a second-long flash, to photograph
@@ -213,6 +217,14 @@ static DWORD ScriptMask(void)
                                 s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1000000 + slot * 1000 + value / 16, false };
                             continue;
                         }
+                        if (sscanf(line, "%f ARENA %d", &at, &value) == 2) {     // a Battle Game run: to that arena
+                            if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1100000 + value, false };
+                            continue;
+                        }
+                        if (sscanf(line, "%f KILLAL%c", &at, name) == 2) {       // every enemy in the room dead now
+                            if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1200000, false };
+                            continue;
+                        }
                         if (sscanf(line, "%f HURT %d %d", &at, &slot, &value) == 3) {
                             if (s_healthCount < 48 && slot >= 0 && slot < 30 && value >= 0 && value < 1000)
                                 s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 900000 + slot * 1000 + value, false };
@@ -281,6 +293,21 @@ static DWORD ScriptMask(void)
     for (int i = 0; i < s_healthCount; i++) {
         if (!s_healths[i].done && now >= s_healths[i].atMs) {
             s_healths[i].done = true;
+            if (s_healths[i].value >= 1200000) {
+                for (int n = 0; n < 30; n++) {
+                    Entity& e = g_EnemiesList[n];
+                    if ((e.status_flags & 1) == 0 || e.id >= 0x20 || e.health < 0) continue;
+                    e.health = -1; e.state = 3; e.ignore_player_flag = 0; e.action_behavior = 0; e.action_state = 0;
+                    printf("[SCRIPT] enemy %d (type %d) killed\n", n, (int)e.id);
+                }
+                continue;
+            }
+            if (s_healths[i].value >= 1100000) {
+                extern int saturn_battle_debug_warp(int arena);     // saturn/SaturnBattle.cpp
+                const int arena = s_healths[i].value - 1100000;
+                printf("[SCRIPT] arena %d: %s\n", arena, saturn_battle_debug_warp(arena) ? "warp" : "refused");
+                continue;
+            }
             if (s_healths[i].value >= 1000000) {
                 const int v = s_healths[i].value - 1000000;
                 Entity& e = g_EnemiesList[v / 1000];

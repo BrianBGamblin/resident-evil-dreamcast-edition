@@ -271,16 +271,26 @@ const char* saturn_battle_bgm_name(unsigned char group, int ch, signed char* loo
     // Not gated on the run: saturn_ranking_state plays it after
     // saturn_battle_close_run() has cleared battle mode, as RANKING runs after
     // GAME5 is gone. The group id is port-only, so nothing else asks for it.
+    // Without the Saturn's own songs (no Saturn disc behind the overlay - the Dreamcast
+    // Edition builds its arenas from the campaign rooms, tools/make_battle_arenas.py), the
+    // campaign's own music stands in: the save rooms' theme for the results, and the fights
+    // take turns with the two boss themes the Saturn itself gives arenas 5, 8 and 10.
+    static int s_saturnSongs = -1;
+    if (s_saturnSongs < 0) s_saturnSongs = AssetOverlayHasFile("SATURN", "Sound/Bgm_58.wav") ? 1 : 0;
     if (group == SATURN_BGM_GROUP_RANKING) {
         if (ch != 0) return NULL;
         if (loop != NULL) *loop = 1;
-        return "Bgm_5a";
+        return s_saturnSongs ? "Bgm_5a" : "Bgm_31";
     }
     if (!g_saturnBattleActive) return NULL;
     if (group == SATURN_BGM_GROUP_BATTLE) {
         static const char* const kNames[3] = { "Bgm_58", "Bgm_59", NULL };
         static const signed char kLoops[3] = { 1, 0, 0 };
         if (loop != NULL) *loop = kLoops[ch];
+        if (!s_saturnSongs) {
+            if (ch != 0) return NULL;       // the end-of-run song has no stand-in
+            return (saturn_battle_arena_index() & 1) ? "Bgm_08" : "Bgm_23";
+        }
         return kNames[ch];
     }
     // Arena 15's group 0x34 is the campaign's own: channel 2 is the PC's Bgm_24,

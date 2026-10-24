@@ -35,6 +35,13 @@ if [ -n "$DC" ]; then
 else
     rm -rf $R/DC $R/.dc.stamp
 fi
+# The Battle Game's 15 arena rooms, built from the campaign's own rooms (tools/make_battle_arenas.py):
+# the SATURN overlay a Saturn disc would otherwise supply
+rm -rf $R/SATURN
+if [ -n "$DC" ]; then
+    mkdir -p $R/SATURN/Stage8
+    /mingw64/bin/python tools/make_battle_arenas.py $A $R/SATURN/Stage8 > /dev/null
+fi
 # The Dreamcast Edition title picture (dc/make_title.py; ../title_out), over the game's own
 T=../title_out/title.pix
 if [ -f $T ]; then
