@@ -36,7 +36,31 @@ struct DcSettings {
     int8_t brothers;    // LOST BROTHERS SCENARIO: 1 = Brian and Kyle are in the game (dc/Cameo.cpp); off by default
     int8_t analogRun;   // ANALOG RUN (FULL TILT): 1 = the stick pushed nearly all the way forward runs (GameLoop.cpp)
     int8_t subtitles;   // SUBTITLES: 1 = spoken lines shown at the foot of the picture (dc_subtitles.cpp); off by default
+    // The SEGA SATURN CONTENT page (dcopt.cpp, game/saturn/). Off by default; each needs the
+    // disc's SATURN/ folder, built from a Saturn disc by tools/asset_migrator.
+    int8_t satEnemies;  // SATURN ENEMIES: 1 = the Ticks in the underground, the lab's second Tyrant (Chris)
+    int8_t satMusic;    // SATURN MUSIC: 1 = the Saturn's own score where it has one
+    int8_t satChris;    // CHRIS'S OUTFIT: 0 the game's own, 1 the Saturn's
+    int8_t satJill;     // JILL'S OUTFIT: the same
+    int8_t satBattle;   // the Battle Game is open: 1 after any ending, as on the Saturn
 };
+// The triggers as button bits (KOS reports them as 0-255 values): Dreamcast Options turns its
+// pages with them, and the input script's L and R press them (input.cpp).
+#define DC_TRIG_L (1u << 16)
+#define DC_TRIG_R (1u << 17)
+// The Dreamcast's view of the page: 1 while the disc carries that part of the Saturn content.
+int dc_saturn_have_enemies(void);
+int dc_saturn_have_music(void);
+int dc_saturn_have_outfit(int character);
+int dc_saturn_have_battle(void);
+// The page's choices into the game (the outfits); dc_saturn.cpp.
+void dc_saturn_apply(void);
+// EndingScreen.cpp: an ending has been seen - the Battle Game opens (saved on the memory card).
+void dc_saturn_battle_open(void);
+// TitleScreen.cpp: BATTLE GAME was chosen on the page; 1 once, then 0.
+int dc_saturn_battle_take(void);
+// TitleScreen.cpp: 1 while the title's menu (NEW GAME / LOAD GAME / DREAMCAST OPTIONS) is up.
+extern int dc_title_menu;
 
 extern DcSettings g_dcSet;
 // The analog stick's forward/back reading this poll, -128 (pushed up) .. 127; 0 with no pad (input.cpp).

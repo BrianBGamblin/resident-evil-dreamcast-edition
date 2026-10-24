@@ -40,10 +40,26 @@ static void bonus_path(char* out, size_t size)
     snprintf(out, size, "%s%s", GetSaveRoot(), BONUS_FILE_NAME);
 }
 
+#ifdef RE1_DREAMCAST
+// The Dreamcast keeps no bonus.dat: its outfits are chosen on DREAMCAST OPTIONS' SEGA SATURN
+// page (saved with those settings) and set here, and the bonus weapons stay the PC's - the
+// Director's Cut hands out its own through the next-cycle save.
+void bonus_dc_outfits(int chrisSaturn, int jillSaturn)
+{
+    s_loaded = 1;
+    s_outfitUnlocked |= 1 << BONUS_OUTFIT_SATURN;
+    s_outfitSelected[BONUS_CHAR_CHRIS] = chrisSaturn ? BONUS_OUTFIT_SATURN : BONUS_OUTFIT_DEFAULT;
+    s_outfitSelected[BONUS_CHAR_JILL]  = jillSaturn ? BONUS_OUTFIT_SATURN : BONUS_OUTFIT_DEFAULT;
+}
+#endif
+
 void bonus_load(void)
 {
     if (s_loaded) return;
     s_loaded = 1;
+#ifdef RE1_DREAMCAST
+    return;
+#endif
 
     char path[300];
     bonus_path(path, sizeof(path));
@@ -67,6 +83,9 @@ void bonus_load(void)
 void bonus_save(void)
 {
     bonus_load();
+#ifdef RE1_DREAMCAST
+    return;
+#endif
 
     char path[300];
     bonus_path(path, sizeof(path));
@@ -303,6 +322,10 @@ int bonus_weapon_unlocked(int weapon)
 
 int bonus_weapon_enabled(int weapon)
 {
+#ifdef RE1_DREAMCAST
+    (void)weapon;
+    return 0;
+#endif
     return bonus_weapon_unlocked(weapon) && (s_weaponEnabled & (1 << weapon)) != 0;
 }
 

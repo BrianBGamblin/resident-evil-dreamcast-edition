@@ -13,6 +13,9 @@
 #include "TitleMenuFont.h"
 #include "GameOptions.h"
 #include "../system/AssetPath.h"
+#ifdef RE1_DREAMCAST
+#include "../platform/dreamcast/dc_settings.h"   // the SEGA SATURN page's BATTLE GAME
+#endif
 
 extern void logos_state(void);
 
@@ -786,6 +789,10 @@ void update_title_options(void)
 		sidewinderPress = sidewinderState & 0x10000 & ~g_PlayerPadHeldPrev;
 	}
 	g_PlayerPadHeldPrev = sidewinderState;
+#ifdef RE1_DREAMCAST
+    // DREAMCAST OPTIONS' SEGA SATURN page starts the Battle Game only from the menu
+    dc_title_menu = g_titleMode == 1 && g_titleOptionsFading == 2;
+#endif
 
     if (g_titleMode != 0) {
         if (g_titleMode != 1) return;
@@ -936,6 +943,19 @@ void update_title_options(void)
 		// The button that closes it reaches this screen as a new press when the title
 		// runs again, so a press is not taken for a few frames after.
 		if (s_dcOptionsGuard > 0) s_dcOptionsGuard--;
+		// BATTLE GAME, chosen on the options' SEGA SATURN page: the same way out as a
+		// confirmed menu line, with the Battle Game's selection (title_state, saturn_battle_load_state)
+		if (dc_saturn_battle_take()) {
+			play_sfx(SFX_BANKS, SFX_TITLE_EVIL01);
+			play_sfx(SFX_BANKS, 1); // null sfx
+			g_titleSelectionId = DC_TITLE_EXTRAS_FIRST;
+			g_titleOptionsFading = 6;
+			g_fade_type_id = 1;
+			g_fading_counter = 0x7F00;
+			fade_update();
+			g_bGameActive = 2;
+			return;
+		}
 		if (g_bDcMode && s_dcOptionsGuard == 0) {
 			if (((g_PlayerPadPressed & 0xeff) || sidewinderPress) && g_titleSelectionId == DC_TITLE_OPTIONS) {
 				dcopt_request();

@@ -73,6 +73,8 @@ struct BonusModel {
 
 // Reads bonus.dat. Idempotent; every other call below does it on first use.
 void bonus_load(void);
+// Dreamcast: the SEGA SATURN page's outfit choices (1 = the Saturn's), in place of bonus.dat.
+void bonus_dc_outfits(int chrisSaturn, int jillSaturn);
 void bonus_save(void);
 
 // Forget which model files were found (the answer is cached). Call after the

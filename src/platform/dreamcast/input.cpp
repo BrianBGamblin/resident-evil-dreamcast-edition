@@ -332,6 +332,8 @@ uint32_t plat_script_cont_buttons(void)
     if (mask & MARNI_XI_BTN_START) b |= CONT_START;
     if (mask & MARNI_XI_BTN_X) b |= CONT_X;
     if (mask & MARNI_XI_BTN_Y) b |= CONT_Y;
+    if (mask & MARNI_XI_BTN_LB) b |= DC_TRIG_L;
+    if (mask & MARNI_XI_BTN_RB) b |= DC_TRIG_R;
     return b;
 }
 

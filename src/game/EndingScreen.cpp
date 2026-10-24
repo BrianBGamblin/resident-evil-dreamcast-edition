@@ -32,6 +32,9 @@
 #include "saturn/SaturnBattle.h"
 #include "Bonus.h"
 #include "../system/AssetPath.h"
+#ifdef RE1_DREAMCAST
+#include "../platform/dreamcast/dc_settings.h"
+#endif
 #include <cstdio>
 #include <cstring>
 
@@ -1146,6 +1149,9 @@ void ending_state(void)
     // the byte to disk; the bio_card reload at the top of this function is what
     // cleared it, so raising it any earlier would be undone.
     saturn_battle_unlock();
+#ifdef RE1_DREAMCAST
+    dc_saturn_battle_open();    // and on the Dreamcast, its SEGA SATURN page (dcopt.cpp)
+#endif
 
     setSomeColor(128, 128, 128);
     g_SpecialRoomLightState = (short)0xFFFF;

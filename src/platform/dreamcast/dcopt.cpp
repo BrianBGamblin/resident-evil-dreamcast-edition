@@ -35,7 +35,9 @@ int plat_card_write(const char* name, const char* description, const void* data,
 int plat_card_read(const char* name, void* data, int size);
 uint32_t plat_script_cont_buttons(void);
 
-#define SET_MAGIC 0x37434452   // 'RDC7'
+#define SET_MAGIC 0x38434452   // 'RDC8'
+#define SET_MAGIC_RDC7 0x37434452
+#define SET_SIZE_RDC7 32       // RDC6 and RDC7: everything before the SEGA SATURN page
 #define SET_MAGIC_RDC6 0x36434452
 #define SET_MAGIC_RDC5 0x35434452
 #define SET_SIZE_RDC5 24       // the settings as discs 1 to 5 saved them: no volumes
@@ -43,8 +45,9 @@ uint32_t plat_script_cont_buttons(void);
 
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
 // RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off; RDC5: VIBRATION, on;
-// RDC6: the three volumes, 10; RDC7: ANALOG RUN, on).
-static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 10, 10, 10, 0, 1, 0 };
+// RDC6: the three volumes, 10; RDC7: ANALOG RUN, on; RDC8: the SEGA SATURN page, all off).
+static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 10, 10, 10, 0, 1, 0,
+                                      0, 0, 0, 0, 0 };
 
 // DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
@@ -140,7 +143,8 @@ void Text(int x, int y, uint32_t color, const char* s)
 }
 
 // ---- the options -------------------------------------------------------------
-enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_ATMOS, K_REPORT, K_DEFAULTS };
+enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_ATMOS, K_REPORT, K_DEFAULTS,
+       K_SAT_ENEMIES, K_SAT_MUSIC, K_SAT_CHRIS, K_SAT_JILL, K_SAT_BATTLE };
 struct Option { const char* label; int8_t* value; int lo, hi, kind; };
 const Option kOptions[] = {
     { "PICTURE POSITION ACROSS", &g_dcSet.posX,   -16, 16,  K_VALUE },
@@ -172,8 +176,51 @@ const Option kOptions[] = {
 };
 const int kOptionCount = (int)(sizeof(kOptions) / sizeof(kOptions[0]));
 
+// The second page (L / R): what the Sega Saturn release added, over the Director's Cut.
+const Option kSaturnOptions[] = {
+    { "SATURN ENEMIES",          &g_dcSet.satEnemies, 0, 1, K_SAT_ENEMIES },
+    { "SATURN MUSIC",            &g_dcSet.satMusic,   0, 1, K_SAT_MUSIC },
+    { "CHRIS OUTFIT",            &g_dcSet.satChris,   0, 1, K_SAT_CHRIS },
+    { "JILL OUTFIT",             &g_dcSet.satJill,    0, 1, K_SAT_JILL },
+    { "BATTLE GAME",             NULL,                0, 0, K_SAT_BATTLE },
+};
+const int kSaturnCount = (int)(sizeof(kSaturnOptions) / sizeof(kSaturnOptions[0]));
+
+// What each row says under the list, two lines of at most 34 letters.
+const char* const kSaturnHelp[][2] = {
+    { "TICKS IN THE UNDERGROUND, AND A", "SECOND TYRANT IN THE LAB (CHRIS)" },
+    { "THE MUSIC OF THE SATURN RELEASE,", "PLAYED BY ITS OWN SOUND CHIP" },
+    { "THE OUTFIT ONLY THE SATURN HAD", "FROM THE NEXT ROOM ON" },
+    { "THE OUTFIT ONLY THE SATURN HAD", "FROM THE NEXT ROOM ON" },
+    { "15 ROOMS, A SET LOADOUT, ZOMBIE", "WESKER AND A GOLDEN TYRANT" },
+};
+
+int s_page = 0;     // 0 DREAMCAST OPTIONS, 1 SEGA SATURN CONTENT
+bool s_battleGo = false;    // BATTLE GAME was started from the page; the title takes it
+
+// A Saturn row the disc has no data for cannot be changed, and says so.
+bool Available(const Option& o)
+{
+    switch (o.kind) {
+    case K_SAT_ENEMIES: return dc_saturn_have_enemies() != 0;
+    case K_SAT_MUSIC:   return dc_saturn_have_music() != 0;
+    case K_SAT_CHRIS:   return dc_saturn_have_outfit(0) != 0;
+    case K_SAT_JILL:    return dc_saturn_have_outfit(1) != 0;
+    case K_SAT_BATTLE:  return dc_saturn_have_battle() != 0;
+    default:            return true;
+    }
+}
+
 void ValueText(const Option& o, char* out, size_t size)
 {
+    if (!Available(o)) { snprintf(out, size, "NO DATA"); return; }
+    switch (o.kind) {
+    case K_SAT_ENEMIES:
+    case K_SAT_MUSIC:  snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); return;
+    case K_SAT_CHRIS:
+    case K_SAT_JILL:   snprintf(out, size, "%s", *o.value ? "SATURN" : "STANDARD"); return;
+    case K_SAT_BATTLE: snprintf(out, size, "%s", !g_dcSet.satBattle ? "LOCKED" : dc_title_menu ? "PRESS A" : "AT TITLE"); return;
+    }
     switch (o.kind) {
     case K_VALUE:    snprintf(out, size, "%+d", (int)*o.value); break;
     case K_PERCENT:  snprintf(out, size, "%d", (int)*o.value); break;   // the font has no percent sign
@@ -194,6 +241,8 @@ uint32_t Buttons(void)
     cont_state_t* st = dev ? (cont_state_t*)maple_dev_status(dev) : NULL;
     if (st == NULL) return plat_script_cont_buttons();
     uint32_t b = st->buttons | plat_script_cont_buttons();
+    if (st->ltrig > 64) b |= DC_TRIG_L;
+    if (st->rtrig > 64) b |= DC_TRIG_R;
     if (st->joyy < -40) b |= CONT_DPAD_UP;
     if (st->joyy > 40)  b |= CONT_DPAD_DOWN;
     if (st->joyx < -40) b |= CONT_DPAD_LEFT;
@@ -215,10 +264,10 @@ void Close(void)
 
 void Change(const Option& o, int dir)
 {
-    if (o.value == NULL) return;
+    if (o.value == NULL || !Available(o)) return;
     if (o.kind == K_TVMODE && vid_check_cable() == CT_VGA) return;   // nothing to choose on VGA
     int v = *o.value + dir;
-    if (o.kind == K_OFFON || o.kind == K_SOUND || o.kind == K_TVMODE) {
+    if (o.kind == K_OFFON || o.kind == K_SOUND || o.kind == K_TVMODE || o.kind >= K_SAT_ENEMIES) {
         v = *o.value ? 0 : 1;
     } else {
         if (v < o.lo) v = o.lo;
@@ -254,6 +303,7 @@ void ReportScreen(void)
 void dcopt_apply(void)
 {
     audio_apply_levels();
+    dc_saturn_apply();
     // A VGA picture is 480p and uses none of this.
     if (vid_check_cable() == CT_VGA) { PVR_SET(PVR_SCALER_CFG, 0x400 | (dc_fsaa ? 0x10000 : 0)); return; }
 
@@ -356,10 +406,12 @@ void dcopt_load(void)
 {
     DcSettings s = kDefaults;
     int got = plat_card_read(SET_FILE, &s, (int)sizeof(s));
-    if (got == (int)sizeof(s) && s.magic == SET_MAGIC_RDC6) {
-        // settings saved before ANALOG RUN: keep them, it starts on
+    if (got == SET_SIZE_RDC7 && (s.magic == SET_MAGIC_RDC7 || s.magic == SET_MAGIC_RDC6)) {
+        // settings saved before the SEGA SATURN page (and RDC6: before ANALOG RUN, which starts on)
+        if (s.magic == SET_MAGIC_RDC6) s.analogRun = 1;
         s.magic = SET_MAGIC;
-        s.analogRun = 1;
+        s.satEnemies = s.satMusic = s.satChris = s.satJill = s.satBattle = 0;
+        got = (int)sizeof(s);
     }
     if (got == SET_SIZE_RDC5 && s.magic == SET_MAGIC_RDC5) {
         // settings saved by discs 1 to 5: keep them, the volumes start at the game's level
@@ -375,7 +427,8 @@ void dcopt_load(void)
         s.width >= 80 && s.width <= 100 && s.height >= 80 && s.height <= 100 &&
         s.posX >= -16 && s.posX <= 16 && s.posY >= -16 && s.posY <= 16 &&
         s.brothers >= 0 && s.brothers <= 1 && s.analogRun >= 0 && s.analogRun <= 1 && s.subtitles >= 0 && s.subtitles <= 1 &&
-        s.atmos >= 0 && s.atmos <= 3) {
+        s.atmos >= 0 && s.atmos <= 3 && (s.satEnemies | s.satMusic | s.satChris | s.satJill | s.satBattle) >= 0 &&
+        (s.satEnemies | s.satMusic | s.satChris | s.satJill | s.satBattle) <= 1) {
         g_dcSet = s;
         s_saved = s;
         printf("[DCOPT] settings loaded from the memory card\n");
@@ -383,6 +436,25 @@ void dcopt_load(void)
 }
 
 void dcopt_request(void) { s_requested = true; }
+
+int dc_title_menu = 0;
+
+int dc_saturn_battle_take(void)
+{
+    const bool go = s_battleGo;
+    s_battleGo = false;
+    return go ? 1 : 0;
+}
+
+// Any ending opens the Battle Game for good, as the Saturn's save byte 0xBF does.
+void dc_saturn_battle_open(void)
+{
+    if (g_dcSet.satBattle) return;
+    g_dcSet.satBattle = 1;
+    int written = plat_card_write(SET_FILE, "Dreamcast Options", &g_dcSet, (int)sizeof(g_dcSet));
+    if (written > 0) s_saved = g_dcSet;
+    printf("[DCOPT] Battle Game opened (saved: %d)\n", written);
+}
 
 // The status screen (MainMenu.cpp): X, newly pressed, opens Dreamcast Options from there (Brian:
 // "in game when we press start maybe it can be there too"). Y and START already open and close
@@ -424,14 +496,29 @@ void dcopt_frame(void)
     if (pressed) printf("[DCOPT] pressed 0x%lx at row %d\n", (unsigned long)pressed, s_cursor);
 #endif
 
-    const Option& o = kOptions[s_cursor];
-    if (pressed & CONT_DPAD_UP)   s_cursor = (s_cursor + kOptionCount - 1) % kOptionCount;
-    if (pressed & CONT_DPAD_DOWN) s_cursor = (s_cursor + 1) % kOptionCount;
+    // L or R turns the page (the cursor goes to its top)
+    if (pressed & (DC_TRIG_L | DC_TRIG_R)) { s_page ^= 1; s_cursor = 0; }
+    const Option* const rows = s_page ? kSaturnOptions : kOptions;
+    const int count = s_page ? kSaturnCount : kOptionCount;
+
+    const Option& o = rows[s_cursor];
+    if (pressed & CONT_DPAD_UP)   s_cursor = (s_cursor + count - 1) % count;
+    if (pressed & CONT_DPAD_DOWN) s_cursor = (s_cursor + 1) % count;
     if (pressed & CONT_DPAD_LEFT)  Change(o, -1);
     if (pressed & CONT_DPAD_RIGHT) Change(o, +1);
     if (pressed & CONT_A) {
         if (o.kind == K_REPORT) { Close(); StartReport(); return; }
-        else if (o.kind == K_DEFAULTS) { g_dcSet = kDefaults; dcopt_apply(); }
+        else if (o.kind == K_DEFAULTS) {
+            // the Saturn page and the Battle Game's opening are not "settings" to undo
+            const DcSettings keep = g_dcSet;
+            g_dcSet = kDefaults;
+            g_dcSet.satEnemies = keep.satEnemies; g_dcSet.satMusic = keep.satMusic;
+            g_dcSet.satChris = keep.satChris; g_dcSet.satJill = keep.satJill; g_dcSet.satBattle = keep.satBattle;
+            dcopt_apply();
+        }
+        else if (o.kind == K_SAT_BATTLE) {
+            if (Available(o) && g_dcSet.satBattle && dc_title_menu) { s_battleGo = true; Close(); return; }
+        }
         else Change(o, +1);
     }
     if (pressed & (CONT_B | CONT_START)) { Close(); return; }
@@ -444,17 +531,41 @@ void dcopt_frame(void)
     dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
     dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
 
-    Text(176, 18, COL_TITLE, "DREAMCAST OPTIONS");
-    for (int i = 0; i < kOptionCount; i++) {
-        const int y = 40 + i * 15;     // 26 rows above the help lines at 438
-        const uint32_t color = (i == s_cursor) ? COL_SELECT : COL_TEXT;
+    // the two pages as tabs: the open one in red, the other dim
+    Text(24, 14, s_page == 0 ? COL_TITLE : COL_DIM, "DREAMCAST OPTIONS");
+    Text(312, 14, s_page == 1 ? COL_TITLE : COL_DIM, "SEGA SATURN CONTENT");
+    dx->DrawRect(s_page == 0 ? 24 : 312, 32, s_page == 0 ? 272 : 304, 2, 0xFFE04040u);
+    const int pitch = s_page ? 26 : 15;      // the Saturn page's five rows spread out
+    for (int i = 0; i < count; i++) {
+        const int y = (s_page ? 60 : 40) + i * pitch;     // 26 rows above the help lines at 438
+        const bool can = Available(rows[i]);
+        const uint32_t color = (i == s_cursor) ? (can ? COL_SELECT : COL_TEXT) : (can ? COL_TEXT : COL_DIM);
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
-        Text(64, y, color, kOptions[i].label);
+        Text(64, y, color, rows[i].label);
         char value[24];
-        ValueText(kOptions[i], value, sizeof(value));
+        ValueText(rows[i], value, sizeof(value));
         Text(480, y, color, value);
     }
+    if (s_page) {
+        // what the row is, or why it cannot be had
+        const char* l1;
+        const char* l2;
+        if (!dc_saturn_have_battle() && !dc_saturn_have_enemies() && !dc_saturn_have_music() &&
+            !dc_saturn_have_outfit(0) && !dc_saturn_have_outfit(1)) {
+            l1 = "THIS DISC HAS NO SATURN DATA:"; l2 = "IT IS BUILT FROM A SATURN DISC";
+        } else if (!Available(o)) {
+            l1 = "THE SATURN DATA ON THIS DISC"; l2 = "DOES NOT HAVE THIS PART";
+        } else if (o.kind == K_SAT_BATTLE && !g_dcSet.satBattle) {
+            l1 = "FINISH THE GAME ONCE TO OPEN IT"; l2 = "(ANY ENDING), AS ON THE SATURN";
+        } else if (o.kind == K_SAT_BATTLE && !dc_title_menu) {
+            l1 = "IT STARTS FROM THE TITLE MENU:"; l2 = "OPEN THIS PAGE THERE";
+        } else {
+            l1 = kSaturnHelp[s_cursor][0]; l2 = kSaturnHelp[s_cursor][1];
+        }
+        Text(64, 340, COL_TEXT, l1);
+        Text(64, 360, COL_TEXT, l2);
+    }
     Text(64, 438, COL_DIM, "LEFT / RIGHT CHANGE    B CLOSE");
-    Text(64, 456, COL_DIM, "OPEN ANYWHERE: L + R + START");
+    Text(64, 456, COL_DIM, "L + R + START OPENS   L / R PAGE");
     dx->Present();
 }
