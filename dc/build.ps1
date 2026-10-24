@@ -16,6 +16,11 @@ $out = 'build/dc'
 $cm = Get-Content "$port\CMakeLists.txt" -Raw
 $block = [regex]::Match($cm, 'set\(RE1_SOURCES(.*?)\n\)', 'Singleline').Groups[1].Value
 $srcs = @($block -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^src/.*\.cpp$' })
+# The PC's own features - HD textures, .webp backgrounds, TrueType fonts, the PC OPTIONS menu -
+# stay out; src/platform/dreamcast/pc_only.cpp answers their calls with "not here".
+$pcOnly = @('src/system/HdTextures.cpp', 'src/system/WebpImage.cpp', 'src/game/HdText.cpp',
+    'src/game/TitleMenuFont.cpp', 'src/game/GameOptions.cpp', 'src/game/RoomBackgroundWebp.cpp')
+$srcs = @($srcs | Where-Object { $pcOnly -notcontains $_ })
 $srcs += @(Get-ChildItem "$port\src\platform\dreamcast" -Include *.cpp, *.c, *.S -Recurse -File |
     ForEach-Object { 'src/platform/dreamcast/' + $_.Name })
 $srcs += @('src/marni/MarniDX_PVR.cpp')

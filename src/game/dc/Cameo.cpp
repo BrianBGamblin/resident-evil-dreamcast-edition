@@ -235,7 +235,7 @@ void cameo_room_spawn(void)
     const CameoSpot* spot = NULL;
     for (unsigned int i = 0; i < sizeof(s_spots) / sizeof(s_spots[0]); i++) {
         if (s_spots[i].stage == get_stage_id() && s_spots[i].room == g_roomId &&
-            (g_BioCard.cameoProgress & s_spots[i].skipIf) == 0) {
+            (g_CameoProgress & s_spots[i].skipIf) == 0) {
             spot = &s_spots[i];
             break;
         }
@@ -287,7 +287,7 @@ void cameo_room_spawn(void)
         kyle_spawned();
         if (player_has_note()) music_preload();     // his scene will want it: open it behind the door
         // his scene will cut between the cameras (not when he only sits: shooed, no note)
-        s_bgKeepOn = player_has_note() || (g_BioCard.cameoProgress & CAMEO_KYLE_SHOOED) == 0;
+        s_bgKeepOn = player_has_note() || (g_CameoProgress & CAMEO_KYLE_SHOOED) == 0;
     }
     dbg_printf("[cameo] stage %u room %02X: %s in slot %d\n",
                (unsigned int)get_stage_id(), (unsigned int)g_roomId, spot->emd, slot);
@@ -472,7 +472,7 @@ static void scene_end(Entity* b)
         b->position.x = 11000;
         b->position.z = BRIAN_EXIT_Z;
     }
-    g_BioCard.cameoProgress |= CAMEO_BRIAN_MET;
+    g_CameoProgress |= CAMEO_BRIAN_MET;
     s_sceneStep = -1;
     dbg_printf("[cameo] Brian's scene over\n");
 }
@@ -989,7 +989,7 @@ static void kyle_release(void)
 
 static void kyle_end(Entity* k, int progress)
 {
-    g_BioCard.cameoProgress |= (unsigned char)progress;
+    g_CameoProgress |= (unsigned char)progress;
     if (progress & CAMEO_KYLE_MET) {
         // gone through the door: hidden in place, as Brian is after his scene
         k->state = 1;
@@ -1008,7 +1008,7 @@ static void kyle_end(Entity* k, int progress)
     }
     kyle_release();
     s_kState = (progress & CAMEO_KYLE_MET) ? KS_NONE : KS_IDLE;
-    dbg_printf("[cameo] Kyle's scene over (progress %02X)\n", (unsigned int)g_BioCard.cameoProgress);
+    dbg_printf("[cameo] Kyle's scene over (progress %02X)\n", (unsigned int)g_CameoProgress);
 }
 
 static void kyle_section(int sec)
@@ -1058,7 +1058,7 @@ static void kyle_update(void)
         if ((g_main_state_flags & (MSF_DOOR_TRANSITION | MSF_ROOM_TRANSITION | MSF_FADE_ACTIVE |
                                    MSF_MENU_PENDING | MSF_MENU_ACTIVE)) != 0) return;
         const bool hasNote = player_has_note();
-        const bool shooed = (g_BioCard.cameoProgress & CAMEO_KYLE_SHOOED) != 0;
+        const bool shooed = (g_CameoProgress & CAMEO_KYLE_SHOOED) != 0;
         if (!hasNote && shooed) {
             s_kState = KS_IDLE;           // he has had his say; he sits
             return;
@@ -1300,11 +1300,11 @@ void cameo_after_player(void)
 // Brian's note goes into a pocket as if his scene had played.
 void cameo_script(int v)
 {
-    g_BioCard.cameoProgress = (unsigned char)(v & 0xFF);
+    g_CameoProgress = (unsigned char)(v & 0xFF);
 #ifdef RE1_DREAMCAST
     g_dcSet.brothers = 1;               // a test of the scenes wants the scenario on
 #endif
     if ((v & 0x100) != 0 && !player_has_note()) cameo_give_note();
-    dbg_printf("[cameo] script: progress %02X, note %d\n", (unsigned int)g_BioCard.cameoProgress,
+    dbg_printf("[cameo] script: progress %02X, note %d\n", (unsigned int)g_CameoProgress,
                player_has_note() ? 1 : 0);
 }

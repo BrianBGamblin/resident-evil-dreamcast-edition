@@ -22,6 +22,9 @@
 #include <arch/irq.h>
 
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <assert.h>
 
 #include "dc_settings.h"
 
@@ -72,10 +75,31 @@ void OnException(irq_t code, irq_context_t* ctx, void*)
     ctx->pc = (uint32_t)&Park;
 }
 
+#ifdef RE1_DC_TRACE
+// A failed kernel assertion (a corrupt mutex, a bad free) aborts without saying who
+// called: print the code addresses lying on the stack, as Park does for an exception.
+void OnAssert(const char* file, int line, const char* expr, const char* msg, const char* func)
+{
+    uint32_t here;
+    printf("[CRASH] assert %s:%d %s: %s %s\n[CRASH] stack:", file, line, func ? func : "", expr ? expr : "",
+           msg ? msg : "");
+    const uint32_t* sp = &here;
+    for (int i = 0, shown = 0; i < 600 && shown < 32; i++) {
+        const uint32_t v = sp[i];
+        if (v >= 0x8c010000u && v < 0x8c200000u && (v & 1) == 0) { printf(" %08lx", (unsigned long)v); shown++; }
+    }
+    printf("\n");
+    abort();
+}
+#endif
+
 }  // namespace
 
 void dc_crash_install(void)
 {
+#ifdef RE1_DC_TRACE
+    assert_set_handler(OnAssert);
+#endif
     static const irq_t kCodes[] = {
         EXC_DATA_ADDRESS_READ, EXC_DATA_ADDRESS_WRITE, EXC_ILLEGAL_INSTR, EXC_SLOT_ILLEGAL_INSTR,
         EXC_DTLB_MISS_READ, EXC_DTLB_MISS_WRITE, EXC_DTLB_PV_READ, EXC_DTLB_PV_WRITE,

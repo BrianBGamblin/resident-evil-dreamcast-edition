@@ -25,7 +25,7 @@ void cameo_after_player(void);
 bool cameo_bg_cached(int cam, void* dst);
 void cameo_bg_keep(int cam, const void* src, int size);
 
-// g_BioCard.cameoProgress bits (saved with the game).
+// g_CameoProgress bits (saved with the game).
 #define CAMEO_BRIAN_MET   0x01   // Brian's scene in the tool shed has played; the player has his note
 #define CAMEO_KYLE_SHOOED 0x02   // Kyle has told the player to find her own hiding spot (no note yet)
 #define CAMEO_KYLE_MET    0x04   // Kyle has his brother's note and has gone to find him

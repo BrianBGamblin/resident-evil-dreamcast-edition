@@ -1630,6 +1630,9 @@ void MarniDX::DrawTriangles3D(const float* verts, int triCount, MarniHandle tex,
 
 BOOL MarniDX::CaptureBackbufferToRGBA(void**, DWORD*, DWORD*) { return FALSE; }
 BOOL MarniDX::ReadTextureRGBA(MarniHandle, void**, int*, int*) { return FALSE; }
+// HD textures (PC only): never configured on the Dreamcast.
+BOOL MarniDX::ReplaceTexture(MarniHandle, int, int, const void*) { return FALSE; }
+unsigned int MarniDX::TextureSerial(MarniHandle) const { return 0; }
 
 // ---------------------------------------------------------------------------
 // Font texture
