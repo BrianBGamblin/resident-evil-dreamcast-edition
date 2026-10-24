@@ -52,6 +52,8 @@ void DebugQuick_SaveSlot(int slot);
 // test what follows from his condition, like the memory card's heartbeat.
 static struct { DWORD atMs; int value; bool done; } s_healths[48];
 static int s_healthCount = 0;
+static struct { DWORD atMs; int x, z; bool done; } s_pos[8];
+static int s_posCount = 0;
 static volatile uint32_t s_crashSink = 0;
 int dc_script_mortal = 0;
 // "<seconds> ENDING <n>" ends the game as completed (n: 1 = partner lived, 2 = second
@@ -201,6 +203,11 @@ static DWORD ScriptMask(void)
                                 s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 800000 + slot * 1000 + value / 16, false };
                             continue;
                         }
+                        int px = 0, pz = 0;     // "<seconds> POS <x> <z>": the player stands there
+                        if (sscanf(line, "%f POS %d %d", &at, &px, &pz) == 3) {
+                            if (s_posCount < 8) s_pos[s_posCount++] = { (DWORD)(at * 1000.0f), px, pz, false };
+                            continue;
+                        }
                         if (sscanf(line, "%f BRING %d %d", &at, &slot, &value) == 3) {   // the enemy to the player instead
                             if (s_healthCount < 48 && slot >= 0 && slot < 30)
                                 s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1000000 + slot * 1000 + value / 16, false };
@@ -253,6 +260,20 @@ static DWORD ScriptMask(void)
             DebugScript_RequestRoom(s_rooms[i].stage, s_rooms[i].room);
         }
     }
+    for (int i = 0; i < s_posCount; i++) {
+        if (!s_pos[i].done && now >= s_pos[i].atMs) {
+            s_pos[i].done = true;
+            g_playerEntity.scaMatrixData.localMatrix.t[0] = s_pos[i].x;
+            g_playerEntity.scaMatrixData.localMatrix.t[2] = s_pos[i].z;
+            printf("[SCRIPT] player at %d,%d\n", s_pos[i].x, s_pos[i].z);
+            for (int n = 0; n < 30; n++) {      // and who is in the room
+                const Entity& e = g_EnemiesList[n];
+                if (e.status_flags != 0)
+                    printf("[SCRIPT]   enemy %d type %d health %d state %d at %d,%d\n", n, (int)e.id, (int)e.health,
+                           (int)e.state, e.scaMatrixData.localMatrix.t[0], e.scaMatrixData.localMatrix.t[2]);
+            }
+        }
+    }
     if (s_endingAtMs != 0 && now >= s_endingAtMs) {
         s_endingAtMs = 0;
         DebugScript_RequestEnding(s_endingSurvivors);
@@ -285,6 +306,9 @@ static DWORD ScriptMask(void)
                            (int)e.status_flags, et[0], et[1], et[2]);
                 } else {
                     e.health = (short)(v % 1000);
+                    if (v % 1000 == 999) {      // 999: dead now - the death state, as a last hit sets it
+                        e.health = -1; e.state = 3; e.ignore_player_flag = 0; e.action_behavior = 0; e.action_state = 0;
+                    }
                     printf("[SCRIPT] enemy %d (type %d) health %d\n", v / 1000, (int)e.id, (int)e.health);
                 }
                 continue;
