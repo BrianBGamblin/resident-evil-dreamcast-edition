@@ -11,6 +11,11 @@
 //   OUTFITS         the outfit only the Saturn had               Enemy/EM1061.EMD, EM1161.EMD
 //   BATTLE GAME     its 15-room mode, opened by any ending       SATURN/Stage8/ROOM80?0.RDT
 //
+// The Dreamcast Edition's disc build writes the Battle Game's part of that folder itself, from
+// the PC game's own files: the 15 arenas from the campaign rooms (tools/make_battle_arenas.py)
+// and Zombie Wesker from the naked zombie and Wesker (tools/make_zombie_wesker.py). Its music
+// falls back to the campaign's (saturn_battle_bgm_name) and its results to the game's own font.
+//
 // A part the disc does not carry shows NO DATA on the page and stays off.
 #include "dc_settings.h"
 #include "../../game/Bonus.h"

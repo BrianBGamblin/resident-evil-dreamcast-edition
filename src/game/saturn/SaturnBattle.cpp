@@ -1653,9 +1653,19 @@ static void sat_draw(int labels, int u, int v, int w, int h, int x, int y,
     display_texture(&td, 2, labels ? SAT_PAGE_LABELS_SLOT : SAT_PAGE_FONTS_SLOT, 1);
 }
 
+// Without the Saturn's art (no Saturn disc behind the overlay): the game's own 8x14 font at the
+// same map cells, so the results, the ranking and the prompts still read. One colour.
+static void sat_plain_text(const char* s, int cx, int cy)
+{
+    snprintf(PRINT_TEXT_BUFFER, sizeof(PRINT_TEXT_BUFFER), "%s", s);
+    // this screen's origin is its centre, as battle_solid's
+    PrintText8x14((short)(cx * 8 - 160 + g_ScreenOffsetX), (short)(cy * 8 - 120 + g_ScreenOffsetY), 0, 0);
+}
+
 // 0x0602B910: font B at map cell (cx, cy).
 static void sat_text_b(const char* s, int cx, int cy, int pal)
 {
+    if (!s_resultsArt) { sat_plain_text(s, cx, cy); return; }
     for (int i = 0; s[i] != '\0'; i++) {
         const int k = sat_glyph_index(s[i], 0);
         if (k >= 0 && k != 36) {
@@ -1668,6 +1678,16 @@ static void sat_text_b(const char* s, int cx, int cy, int pal)
 static void sat_glyph_a(int k, int cx, int cy, int pal)
 {
     if (k < 0 || k == 36) return;
+    if (!s_resultsArt) {
+        // the inverse of sat_glyph_index for font A: A-Z, 0-9, space, ':', and "pts"
+        char buf[4] = { 0, 0, 0, 0 };
+        if (k < 26) buf[0] = (char)('A' + k);
+        else if (k < 36) buf[0] = (char)('0' + k - 26);
+        else if (k == 37) buf[0] = ':';
+        else if (k == SAT_GLYPH_PTS) memcpy(buf, "PT", 2);     // the glyph's two cells
+        sat_plain_text(buf, cx, cy);
+        return;
+    }
     sat_draw(0, (k % 16) * 16, 32 + (k / 16) * 16, 16, 16, cx * 8, cy * 8, kSatPalTint[pal]);
 }
 
@@ -1776,8 +1796,15 @@ static void battle_draw_score(const BattleResult& r, int jill)
     static const unsigned char kDim[3]    = {  90,  90,  90 };
     for (int L = 0; L < 7; L++) {
         const int dim = !jill && L > 3;
-        sat_draw(1, (L % 2) * 112, (L / 2) * 16, 112, 16,
-                 kLabelXY[L][0] * 8, kLabelXY[L][1] * 8, dim ? kDim : kNormal);
+        if (s_resultsArt) {
+            sat_draw(1, (L % 2) * 112, (L / 2) * 16, 112, 16,
+                     kLabelXY[L][0] * 8, kLabelXY[L][1] * 8, dim ? kDim : kNormal);
+        } else {
+            static const char* const kPlainLabel[7] = {
+                "HANDGUN", "SHOTGUN", "MAGNUM", "SPRAYS", "EXPLOSIVE", "ACID", "FLAME"
+            };
+            sat_plain_text(kPlainLabel[L], kLabelXY[L][0], kLabelXY[L][1]);
+        }
         sat_count(values[L], kLabelXY[L][0] + 15, kLabelXY[L][1], SAT_PAL_WHITE);
     }
 
@@ -1838,7 +1865,8 @@ static void battle_draw_ranking(int character, int place, int cursor)
                 const int pal = cursor < 0 ? SAT_PAL_YELLOW
                               : k < cursor ? SAT_PAL_YELLOW
                               : k == cursor ? sat_flicker() : SAT_PAL_CYAN;
-                sat_text_b(buf, 24 + k, cy, pal);
+                // one colour in the plain font: the letter being chosen blinks instead
+                if (s_resultsArt || k != cursor || (s_resultsFrame & 8) == 0) sat_text_b(buf, 24 + k, cy, pal);
             }
             sat_time(rec.frames, 29, cy, SAT_PAL_YELLOW);
         } else if (place >= 0) {
@@ -1875,6 +1903,8 @@ static void battle_results_begin(void)
         // Without the migrated BATTLE.BIN / WAPON3.BIN there is nothing to draw
         // the Saturn's screens with; the run still records its result.
         dbg_printf("[battle] results art missing - re-run the asset migrator's Saturn tab\n");
+        // and no backdrop either: the plain screens stay on black, not the last room's picture
+        g_main_state_flags = (g_main_state_flags & ~MSF_SCREEN_MODE_MASK) | MSF_SCREEN_STANDALONE;
     }
     // State 0 of 0x0602D398: the logo starts square to the camera.
     battle_results_load_logo();
@@ -1916,12 +1946,12 @@ static int battle_yes_no(int character, int place, const char* question, int whi
     int yes = 1;
     const int qx = (40 - (int)strlen(question)) / 2;
     for (;;) {
-        if (s_resultsArt) {
+        {   // the plain font stands in without the art (sat_plain_text)
             battle_draw_ranking(character, place, -1);
             battle_solid(48, 200, 224, 40, 0, 0, 60, 120);
             const int yesPal = yes ? sat_flicker() : SAT_PAL_GREY;
             const int noPal = yes ? SAT_PAL_GREY : sat_flicker();
-            if (s_resultsJpn) {
+            if (s_resultsJpn && s_resultsArt) {
                 sat_draw(0, 0, SAT_PROMPT_V + 16 * which, 128, 16, 96, 203,
                          kSatPalTint[SAT_PAL_WHITE]);
                 sat_draw(0, 38, SAT_PROMPT_V + 32, 44, 16, 110, 221, kSatPalTint[yesPal]);
@@ -1930,6 +1960,8 @@ static int battle_yes_no(int character, int place, const char* question, int whi
                 sat_text_b(question, qx, 26, SAT_PAL_WHITE);
                 sat_text_b("YES", 15, 28, yesPal);
                 sat_text_b("NO", 22, 28, noPal);
+                // one colour in the plain font: the game's own arrow (font cell 2) marks the answer
+                if (!s_resultsArt) sat_plain_text("\x02", yes ? 14 : 21, 28);
             }
         }
         const unsigned int pad = battle_results_frame();
@@ -1946,7 +1978,7 @@ static int battle_results_epilogue(int character, int place)
     if (place < 0) {
         // State 3: the table, until a button is pressed.
         for (;;) {
-            if (s_resultsArt) battle_draw_ranking(character, -1, -1);
+            battle_draw_ranking(character, -1, -1);
             if (battle_results_frame() & (BATTLE_PAD_CONFIRM | BATTLE_PAD_CANCEL)) break;
         }
     }
@@ -1989,7 +2021,7 @@ static int battle_results_finished(const BattleResult& r, int jill)
 
     // The score screen, until a button is pressed.
     for (;;) {
-        if (s_resultsArt) {
+        {   // the plain font stands in without the art (sat_plain_text)
             battle_draw_score(r, jill);
             if (unranked) sat_text_b("DEBUG MODE - NOT RANKED", 8, 27, SAT_PAL_ORANGE);
         }
@@ -2009,7 +2041,7 @@ static int battle_results_finished(const BattleResult& r, int jill)
     int cursor = 0;
     int letter[3] = { 0, 0, 0 };
     while (cursor < 3) {
-        if (s_resultsArt) battle_draw_ranking(jill, place, cursor);
+        battle_draw_ranking(jill, place, cursor);
         const unsigned int pad = battle_results_frame();
         const int n = (int)sizeof(kNameAlphabet) - 1;
         if (pad & BATTLE_PAD_UP)   letter[cursor] = (letter[cursor] + 1) % n;

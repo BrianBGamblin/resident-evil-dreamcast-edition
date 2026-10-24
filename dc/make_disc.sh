@@ -41,6 +41,8 @@ rm -rf $R/SATURN
 if [ -n "$DC" ]; then
     mkdir -p $R/SATURN/Stage8
     /mingw64/bin/python tools/make_battle_arenas.py $A $R/SATURN/Stage8 > /dev/null
+    # arena 12's Zombie Wesker: the naked zombie's skeleton under Wesker's mesh (tools/make_zombie_wesker.py)
+    /mingw64/bin/python tools/make_zombie_wesker.py $A $R/SATURN/Enemy > /dev/null
 fi
 # The Dreamcast Edition title picture (dc/make_title.py; ../title_out), over the game's own
 T=../title_out/title.pix
