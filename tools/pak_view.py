@@ -101,7 +101,7 @@ class PakDecoder:
 # TIM parsing (same layout as dump_tim.py, plus 24bpp and multi-TIM streams)
 # ---------------------------------------------------------------------------
 def rgb555(v):
-    r = (v >> 10) & 0x1F; g = (v >> 5) & 0x1F; b = v & 0x1F
+    r = v & 0x1F; g = (v >> 5) & 0x1F; b = (v >> 10) & 0x1F   # PSX order, as display_image reads it
     stp = bool(v & 0x8000)
     return (r * 255 // 31, g * 255 // 31, b * 255 // 31, stp)
 
