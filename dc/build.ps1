@@ -71,7 +71,7 @@ $n += '  depfile = $out.d'
 $n += '  deps = gcc'
 $n += '  description = CC $in'
 $n += 'rule link'
-$n += '  command = $cxx $cflags $ldflags $in -o $out -Wl,--start-group -lkallisti -lc -lgcc -lm -lstdc++ -Wl,--end-group'
+$n += '  command = $cxx $cflags $ldflags $in -o $out -Wl,--start-group -lkallisti -lz -lc -lgcc -lm -lstdc++ -Wl,--end-group'
 $n += '  description = LINK $out'
 $objs = @()
 foreach ($s in $srcs) {

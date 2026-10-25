@@ -819,6 +819,7 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
     if (g_bSaturnEnemies && !g_bSaturnMode && g_stageId == SATURN_TICK_STAGE &&
         entity_id == SATURN_EMD_INDEX_HUNTER) {
         dc_saturn_tick_tint((unsigned char*)g_loadDataDestPointer);
+        hdKey[0] = '\0';           // a sharp skin (SHARP PICTURES) would undo the red
     }
 #endif
 

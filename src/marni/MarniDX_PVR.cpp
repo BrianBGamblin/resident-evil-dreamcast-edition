@@ -32,6 +32,7 @@
 // DisplayModeInfo / D3DRendererInfo live with the rest of the shared types.
 #include "../game/Types.h"
 #include "../platform/dreamcast/dc_settings.h"
+#include "../platform/dreamcast/dc_sharp.h"
 
 #define MARNI_MAX_TEXTURES 2048
 
@@ -126,6 +127,8 @@ struct MarniDX::Impl {
         int shift = 0;             // stored at 1/2 (1) or 1/4 (2) of its size: video memory was short
         int fmt = 0;               // PVR_TXRFMT_*
         bool twiddled = false;     // stored in the chip's own (twiddled) order: see Twiddle
+        bool vq = false;           // the chip's compressed form (SHARP PICTURES, dc_sharp.cpp)
+        int up = 0;                // stored at 2 (1) times its size: a sharp picture
         bool drawn = false;        // a draw has used it since it was made
         void* from = nullptr;      // the code that made it (trace)
 #ifdef RE1_DC_TRACE
@@ -244,7 +247,8 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     pvr_poly_cxt_t cxt;
     static const pvr_list_t kPvrList[LIST_COUNT] = { PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY };
     pvr_poly_cxt_txr(&cxt, kPvrList[list],
-                     s.fmt | (s.twiddled ? 0 : PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0)),
+                     s.fmt | (s.vq ? PVR_TXRFMT_VQ_ENABLE : 0) |
+                         (s.twiddled ? 0 : PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0)),
                      s.potW, s.potH, s.ptr, filter);
 
     cxt.gen.culling = PVR_CULLING_NONE;
@@ -332,8 +336,8 @@ static void DrawBatch(MarniDX::Impl* p, const float* verts, int vertexCount,
     }
     if (tex == MARNI_NULL_HANDLE) return;
     const MarniDX::Impl::TexSlot& s = p->slots[tex];
-    const float su = (float)s.w / (float)(s.potW << s.shift);
-    const float sv = (float)s.h / (float)(s.potH << s.shift);
+    const float su = (float)(s.w << s.up) / (float)(s.potW << s.shift);
+    const float sv = (float)(s.h << s.up) / (float)(s.potH << s.shift);
 
     // Which band this draw belongs to (-1: a 2D draw, one depth for all of it).
     // Depth-tested draws in a row share a band. A perspective draw with no
@@ -455,7 +459,7 @@ bool MarniDX::DrawIndexedTris3D(const float* sx, const float* sy, const float* v
     if (out == nullptr) return true;
     p->AddSegment(list, dl->count - triCount * 3, triCount * 3, band);
 
-    const float su = (float)s.w / (float)(s.potW << s.shift), sv = (float)s.h / (float)(s.potH << s.shift);
+    const float su = (float)(s.w << s.up) / (float)(s.potW << s.shift), sv = (float)(s.h << s.up) / (float)(s.potH << s.shift);
     float zk, zox, zoy;
     ZoomTerms(&zk, &zox, &zoy);
     const float xfMul = dc_fsaa ? 2.0f : 1.0f;
@@ -1187,6 +1191,64 @@ static void Twiddle(const uint16_t* in, uint16_t* out, int w, int h)
 void dc_load_breath(void);      // platform/dreamcast/platform.cpp
 void* dc_tex_maker = nullptr;   // trace: MarniCreateTexture's caller, for the texture being made
 
+// Video memory for `bytes`, letting parked frees go first when short (see CreateTexture).
+static pvr_ptr_t AllocVram(MarniDX::Impl* p, size_t bytes)
+{
+    pvr_ptr_t vram = pvr_mem_malloc(bytes);
+    if (vram == nullptr && p->freeNowCount + p->freeNextCount > 0) {
+        pvr_wait_ready();
+        for (int i = 0; i < p->freeNowCount; ++i) pvr_mem_free(p->freeNow[i]);
+        p->freeNowCount = 0;
+        vram = pvr_mem_malloc(bytes);
+        if (vram == nullptr && p->freeNextCount > 0) {
+            for (int i = 0; i < p->freeNextCount; ++i) pvr_mem_free(p->freeNext[i]);
+            p->freeNextCount = 0;
+            vram = pvr_mem_malloc(bytes);
+        }
+    }
+    return vram;
+}
+
+// SHARP PICTURES: the armed VQ texture goes up for this w x h picture as it is (dc_sharp.cpp). The
+// slot keeps the game's size, so every draw's coordinates stay the game's; `up` scales them to
+// the texture. No video memory: the game's own picture is made instead.
+static MarniHandle CreateSharp(MarniDX::Impl* p, int width, int height)
+{
+    const DcSharpTexture& t = dc_sharp_next;
+    MarniHandle handle = MARNI_NULL_HANDLE;
+    for (MarniHandle h = 1; h < MARNI_MAX_TEXTURES; ++h) {
+        if (p->slots[h].ptr == nullptr) { handle = h; break; }
+    }
+    if (handle == MARNI_NULL_HANDLE) return MARNI_NULL_HANDLE;
+    pvr_ptr_t vram = AllocVram(p, (size_t)t.size);
+    if (vram == nullptr) {
+        printf("[PVR] no video memory for a sharp %dx%d picture (%lu free): the game's own instead\n",
+               t.texW, t.texH, (unsigned long)pvr_mem_available());
+        return MARNI_NULL_HANDLE;
+    }
+    { const unsigned long left = pvr_mem_available(); if (left < s_vmLow) s_vmLow = left; }
+    pvr_txr_load(t.data, vram, (uint32_t)t.size);
+    MarniDX::Impl::TexSlot& s = p->slots[handle];
+    s = MarniDX::Impl::TexSlot();
+    s.ptr = vram;
+    s.w = width;
+    s.h = height;
+    s.potW = t.texW;
+    s.potH = t.texH;
+    s.pitch = t.texW;
+    s.rows = t.size / (2 * t.texW);    // what it holds, for the memory lists (pitch x rows x 2 bytes)
+    s.fmt = t.alpha ? PVR_TXRFMT_ARGB1555 : PVR_TXRFMT_RGB565;
+    s.vq = true;
+    s.twiddled = true;
+    s.up = t.scale;
+    s.from = __builtin_return_address(0);
+    dc_tex_maker = nullptr;
+#ifdef RE1_DC_TRACE
+    printf("[TEX] + %u %dx%d sharp %dx%d (%d bytes)\n", (unsigned)handle, width, height, t.texW, t.texH, t.size);
+#endif
+    return handle;
+}
+
 MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
                                    const void* pixelData,
                                    int* outWidth, int* outHeight)
@@ -1195,6 +1257,17 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     dc_load_breath();
     if (p == nullptr || width <= 0 || height <= 0 || pixelData == nullptr) {
         return MARNI_NULL_HANDLE;
+    }
+    if (dc_sharp_next.data != nullptr && width == dc_sharp_next.w && height == dc_sharp_next.h) {
+        const MarniHandle sharp = CreateSharp(p, width, height);
+        dc_sharp_disarm();
+        if (sharp != MARNI_NULL_HANDLE) {
+            dc_tex_twiddle_next = 0;
+            s_nextPalette = nullptr;
+            if (outWidth)  *outWidth  = width;
+            if (outHeight) *outHeight = height;
+            return sharp;
+        }
     }
     if (bpp != 32 && bpp != 24 && bpp != 16 && bpp != 8) return MARNI_NULL_HANDLE;
 
@@ -1361,7 +1434,7 @@ MarniHandle dc_texture_knock_twin(MarniHandle src, const unsigned char* mask)
 {
     MarniDX::Impl* p = s_statsImpl;
     if (p == nullptr || mask == nullptr || src == MARNI_NULL_HANDLE || src >= MARNI_MAX_TEXTURES) return MARNI_NULL_HANDLE;
-    if (p->slots[src].ptr == nullptr) return MARNI_NULL_HANDLE;
+    if (p->slots[src].ptr == nullptr || p->slots[src].vq) return MARNI_NULL_HANDLE;
     const MarniDX::Impl::TexSlot from = p->slots[src];
 
     MarniHandle handle = MARNI_NULL_HANDLE;
@@ -1434,7 +1507,8 @@ bool dc_raw_begin(MarniHandle tex)
     pvr_poly_cxt_t cxt;
     pvr_poly_hdr_t hdr;
     pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY,
-                     s.fmt | (s.twiddled ? 0 : PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0)),
+                     s.fmt | (s.vq ? PVR_TXRFMT_VQ_ENABLE : 0) |
+                         (s.twiddled ? 0 : PVR_TXRFMT_NONTWIDDLED | (s.pitch != s.potW ? PVR_TXRFMT_X32_STRIDE : 0)),
                      s.potW, s.potH, s.ptr, PVR_FILTER_NEAREST);
     cxt.gen.culling = PVR_CULLING_NONE;
     cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
@@ -1443,8 +1517,8 @@ bool dc_raw_begin(MarniHandle tex)
     cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
     pvr_poly_compile(&hdr, &cxt);
     pvr_prim(&hdr, sizeof(hdr));
-    s_rawSu = (float)s.w / (float)(s.potW << s.shift);
-    s_rawSv = (float)s.h / (float)(s.potH << s.shift);
+    s_rawSu = (float)(s.w << s.up) / (float)(s.potW << s.shift);
+    s_rawSv = (float)(s.h << s.up) / (float)(s.potH << s.shift);
     return true;
 }
 
@@ -1476,7 +1550,7 @@ BOOL MarniDX::UpdateTexturePixels(MarniHandle tex, const void* pixelData,
     Impl* p = m_pImpl;
     if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return FALSE;
     Impl::TexSlot& s = p->slots[tex];
-    if (s.ptr == nullptr || pixelData == nullptr) return FALSE;
+    if (s.ptr == nullptr || pixelData == nullptr || s.vq) return FALSE;
     if (width != s.w || height != s.h || bpp != 32) return FALSE;
 
     const int fullW = s.potW << s.shift, fullH = s.potH << s.shift;

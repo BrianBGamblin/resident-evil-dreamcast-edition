@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "dc_settings.h"
+#include "dc_sharp.h"
 #include "../platform.h"
 #include "../../Globals.h"
 #include "../../marni/MarniDX.h"
@@ -35,7 +36,8 @@ int plat_card_write(const char* name, const char* description, const void* data,
 int plat_card_read(const char* name, void* data, int size);
 uint32_t plat_script_cont_buttons(void);
 
-#define SET_MAGIC 0x38434452   // 'RDC8'
+#define SET_MAGIC 0x39434452   // 'RDC9'
+#define SET_MAGIC_RDC8 0x38434452
 #define SET_MAGIC_RDC7 0x37434452
 #define SET_SIZE_RDC7 32       // RDC6 and RDC7: everything before the SEGA SATURN page
 #define SET_MAGIC_RDC6 0x36434452
@@ -45,9 +47,10 @@ uint32_t plat_script_cont_buttons(void);
 
 // A new magic whenever a default that is not zero is added (RDC2: the VMU heartbeat, on;
 // RDC3: loading during the door animation, on; RDC4: SPEED UP DOORS added, off; RDC5: VIBRATION, on;
-// RDC6: the three volumes, 10; RDC7: ANALOG RUN, on; RDC8: the SEGA SATURN page, all off).
+// RDC6: the three volumes, 10; RDC7: ANALOG RUN, on; RDC8: the SEGA SATURN page, all off;
+// RDC9: SHARP PICTURES, on - the same size as RDC8, the byte was padding).
 static const DcSettings kDefaults = { SET_MAGIC, 0, 0, 100, 100, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 10, 10, 10, 0, 1, 0,
-                                      0, 0, 0, 0, 0 };
+                                      0, 0, 0, 0, 0, 1 };
 
 // DoorSystem.cpp asks before it lets A or B end a door animation early (SPEED UP DOORS).
 int dc_door_skip_allowed(void) { return g_dcSet.doorSkip != 0; }
@@ -143,7 +146,7 @@ void Text(int x, int y, uint32_t color, const char* s)
 }
 
 // ---- the options -------------------------------------------------------------
-enum { K_VALUE, K_PERCENT, K_OFFON, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_ATMOS, K_REPORT, K_DEFAULTS,
+enum { K_VALUE, K_PERCENT, K_OFFON, K_SHARP, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_ATMOS, K_REPORT, K_DEFAULTS,
        K_SAT_ENEMIES, K_SAT_MUSIC, K_SAT_CHRIS, K_SAT_JILL, K_SAT_BATTLE };
 struct Option { const char* label; int8_t* value; int lo, hi, kind; };
 const Option kOptions[] = {
@@ -153,6 +156,7 @@ const Option kOptions[] = {
     { "PICTURE HEIGHT (PERCENT)",&g_dcSet.height,  80, 100, K_PERCENT },
     { "TV PICTURE",              &g_dcSet.tv240,   0,  1,   K_TVMODE },
     { "FLICKER FILTER (480I)",   &g_dcSet.flicker, 0,  1,   K_OFFON },
+    { "SHARP PICTURES",          &g_dcSet.sharp,   0,  1,   K_SHARP },
     { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  2,   K_SMOOTH },
     { "SOUND",                   &g_dcSet.mono,    0,  1,   K_SOUND },
     { "MUSIC VOLUME",            &g_dcSet.volMusic, 0, 15,  K_LEVEL },
@@ -207,6 +211,7 @@ bool Available(const Option& o)
     case K_SAT_CHRIS:   return dc_saturn_have_outfit(0) != 0;
     case K_SAT_JILL:    return dc_saturn_have_outfit(1) != 0;
     case K_SAT_BATTLE:  return dc_saturn_have_battle() != 0;
+    case K_SHARP:       return dc_sharp_have() != 0;
     default:            return true;
     }
 }
@@ -224,7 +229,8 @@ void ValueText(const Option& o, char* out, size_t size)
     switch (o.kind) {
     case K_VALUE:    snprintf(out, size, "%+d", (int)*o.value); break;
     case K_PERCENT:  snprintf(out, size, "%d", (int)*o.value); break;   // the font has no percent sign
-    case K_OFFON:    snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); break;
+    case K_OFFON:
+    case K_SHARP:    snprintf(out, size, "%s", *o.value ? "ON" : "OFF"); break;
     case K_SOUND:    snprintf(out, size, "%s", *o.value ? "MONO" : "STEREO"); break;
     case K_TVMODE:   snprintf(out, size, "%s", vid_check_cable() == CT_VGA ? "VGA 480P" : (*o.value ? "240P" : "480I")); break;
     case K_LEVEL:    snprintf(out, size, "%d", (int)*o.value * 10); break;   // percent of the game's own level
@@ -254,6 +260,9 @@ void Close(void)
 {
     s_open = false;
     dc_input_hold = 1;
+    // a room's pictures are read as it loads: the change shows from the next door
+    if (g_dcSet.sharp != s_saved.sharp && !dc_title_menu)
+        dc_notice(g_dcSet.sharp ? "SHARP PICTURES ON" : "SHARP PICTURES OFF", "FROM THE NEXT ROOM");
     if (memcmp(&g_dcSet, &s_saved, sizeof(g_dcSet)) != 0) {
         int written = plat_card_write(SET_FILE, "Dreamcast Options", &g_dcSet, (int)sizeof(g_dcSet));
         if (written > 0) s_saved = g_dcSet;
@@ -267,7 +276,7 @@ void Change(const Option& o, int dir)
     if (o.value == NULL || !Available(o)) return;
     if (o.kind == K_TVMODE && vid_check_cable() == CT_VGA) return;   // nothing to choose on VGA
     int v = *o.value + dir;
-    if (o.kind == K_OFFON || o.kind == K_SOUND || o.kind == K_TVMODE || o.kind >= K_SAT_ENEMIES) {
+    if (o.kind == K_OFFON || o.kind == K_SHARP || o.kind == K_SOUND || o.kind == K_TVMODE || o.kind >= K_SAT_ENEMIES) {
         v = *o.value ? 0 : 1;
     } else {
         if (v < o.lo) v = o.lo;
@@ -406,6 +415,11 @@ void dcopt_load(void)
 {
     DcSettings s = kDefaults;
     int got = plat_card_read(SET_FILE, &s, (int)sizeof(s));
+    if (got == (int)sizeof(s) && s.magic == SET_MAGIC_RDC8) {
+        // saved before SHARP PICTURES, which starts on
+        s.magic = SET_MAGIC;
+        s.sharp = 1;
+    }
     if (got == SET_SIZE_RDC7 && (s.magic == SET_MAGIC_RDC7 || s.magic == SET_MAGIC_RDC6)) {
         // settings saved before the SEGA SATURN page (and RDC6: before ANALOG RUN, which starts on)
         if (s.magic == SET_MAGIC_RDC6) s.analogRun = 1;
@@ -428,7 +442,7 @@ void dcopt_load(void)
         s.posX >= -16 && s.posX <= 16 && s.posY >= -16 && s.posY <= 16 &&
         s.brothers >= 0 && s.brothers <= 1 && s.analogRun >= 0 && s.analogRun <= 1 && s.subtitles >= 0 && s.subtitles <= 1 &&
         s.atmos >= 0 && s.atmos <= 3 && (s.satEnemies | s.satMusic | s.satChris | s.satJill | s.satBattle) >= 0 &&
-        (s.satEnemies | s.satMusic | s.satChris | s.satJill | s.satBattle) <= 1) {
+        (s.satEnemies | s.satMusic | s.satChris | s.satJill | s.satBattle) <= 1 && s.sharp >= 0 && s.sharp <= 1) {
         g_dcSet = s;
         s_saved = s;
         printf("[DCOPT] settings loaded from the memory card\n");
@@ -542,7 +556,7 @@ void dcopt_frame(void)
     dx->DrawRect(s_page == 0 ? 24 : 312, 32, s_page == 0 ? 272 : 304, 2, 0xFFE04040u);
     const int pitch = s_page ? 26 : 15;      // the Saturn page's five rows spread out
     for (int i = 0; i < count; i++) {
-        const int y = (s_page ? 60 : 40) + i * pitch;     // 26 rows above the help lines at 438
+        const int y = (s_page ? 60 : 40) + i * pitch;     // 27 rows above the help line at 456
         const Option& r = rows[shown[i]];
         const bool can = Available(r);
         const uint32_t color = (i == s_cursor) ? (can ? COL_SELECT : COL_TEXT) : (can ? COL_TEXT : COL_DIM);
@@ -571,7 +585,6 @@ void dcopt_frame(void)
         Text(64, 340, COL_TEXT, l1);
         Text(64, 360, COL_TEXT, l2);
     }
-    Text(64, 438, COL_DIM, "LEFT / RIGHT CHANGE    B CLOSE");
-    Text(64, 456, COL_DIM, "L + R + START OPENS   L / R PAGE");
+    Text(40, 456, COL_DIM, "LEFT/RIGHT CHANGE  B CLOSE  L/R PAGE");
     dx->Present();
 }

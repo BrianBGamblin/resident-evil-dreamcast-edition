@@ -44,6 +44,17 @@ if [ -n "$DC" ]; then
     # arena 12's Zombie Wesker: the naked zombie's skeleton under Wesker's mesh (tools/make_zombie_wesker.py)
     /mingw64/bin/python tools/make_zombie_wesker.py $A $R/SATURN/Enemy > /dev/null
 fi
+# SHARP PICTURES (Dreamcast Options): every room picture and cut-out page at twice the size,
+# made once by tools/hdart/make_hd_art.py from the Seamless HD Project (../hdwork/out/HD)
+H=${HDART:-../hdwork/out/HD}
+if [ -z "$NOHD" ] && [ -d $H ]; then
+    if [ "$(cat $R/.hd.stamp 2>/dev/null)" != "$(stamp "$H")" ]; then
+        rm -rf $R/HD && cp -r $H $R/HD
+        stamp "$H" > $R/.hd.stamp
+    fi
+else
+    rm -rf $R/HD $R/.hd.stamp
+fi
 # The Dreamcast Edition title picture (dc/make_title.py; ../title_out), over the game's own
 T=../title_out/title.pix
 if [ -f $T ]; then

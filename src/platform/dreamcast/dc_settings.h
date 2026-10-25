@@ -43,6 +43,7 @@ struct DcSettings {
     int8_t satChris;    // CHRIS'S OUTFIT: 0 the game's own, 1 the Saturn's
     int8_t satJill;     // JILL'S OUTFIT: the same
     int8_t satBattle;   // the Battle Game is open: 1 after any ending, as on the Saturn
+    int8_t sharp;       // SHARP PICTURES: 1 = the room pictures at twice the size, from the disc's HD/ (dc_sharp.cpp)
 };
 // The triggers as button bits (KOS reports them as 0-255 values): Dreamcast Options turns its
 // pages with them, and the input script's L and R press them (input.cpp).

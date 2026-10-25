@@ -20,6 +20,9 @@
 #include "Globals.h"
 #include "../game/TmdRenderer.h"
 #include "../system/HdTextures.h"
+#ifdef RE1_DREAMCAST
+#include "../platform/dreamcast/dc_sharp.h"
+#endif
 #include <cstdio>
 #include <cstring>
 #include <new>
@@ -929,7 +932,20 @@ static int VTable_CreateTextureHandle(void* self, void* texDesc,
     }
     if (hdDeferred)
         tex = HdUploadDeferred(pD3D->m_pDX, w, h, rgba, hdToken, HdBuildWhole);
+#ifdef RE1_DREAMCAST
+    // SHARP PICTURES: the model's skin at twice the size, one file a palette (dc_sharp.cpp)
+    if (tex == MARNI_NULL_HANDLE && clutKeyed) {
+        int material = 0;
+        bool perPalette = false;
+        char rowKey[160];
+        const char* key = HdModelKeyFor(bits, &material, &perPalette, rowKey, sizeof(rowKey));
+        if (key != NULL && !perPalette) dc_sharp_model(key, material, w, h);
+    }
+#endif
     if (tex == MARNI_NULL_HANDLE) tex = CreateTextureHd(pD3D->m_pDX, w, h, rgba);
+#ifdef RE1_DREAMCAST
+    dc_sharp_disarm();
+#endif
     if (tex == MARNI_NULL_HANDLE) { operator_delete(rgba); return 0; }
 
     // Knock-out twin - the same image with every STP texel made fully

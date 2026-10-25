@@ -1,0 +1,37 @@
+// dc_sharp.h - SHARP PICTURES: the room pictures and their cut-out pages at twice the size
+// (dc_sharp.cpp).
+#pragma once
+
+#include <stdint.h>
+
+// The texture the next upload of a w x h picture takes instead of converting the game's pixels
+// (MarniDX::CreateTexture): a VQ texture as the chip reads it, texW x texH texels, `scale` the
+// log2 of texture texels per game texel. data == NULL: none.
+struct DcSharpTexture {
+    const uint8_t* data;
+    int size;
+    int w, h;
+    int texW, texH;
+    int alpha;          // ARGB1555 (a cut-out page), else RGB565
+    int scale;
+};
+extern DcSharpTexture dc_sharp_next;
+
+int dc_sharp_have(void);            // the disc carries the HD/ folder
+void dc_sharp_disarm(void);         // drop the armed texture (after the upload, or when unused)
+
+// Room.cpp, as a room's pictures are cached: a background's .pvq into dst (room bytes free there),
+// returning the bytes it takes (0: none - load the .pak); then where the backgrounds end; then each
+// camera's cut-out page (gamePath NULL: the page kept inside the room file).
+int dc_sharp_cache_bg(const char* gamePath, int cam, void* dst, int room);
+void dc_sharp_bg_end(int cacheBytes);
+void dc_sharp_cache_page(const char* gamePath, int cam);
+
+// Room.cpp, as a camera is shown: arm its sharp background (and write the w x h stand-in picture
+// to ps1) or its cut-out page. 0: none - the game's own picture goes up as before.
+int dc_sharp_bg(int cam, uint16_t* ps1, int w, int h);
+int dc_sharp_page(int cam);
+
+// MarniSystem.cpp, as a model's palette becomes a texture: arm its skin, the file named after the
+// model (`key`, MarniSystem.cpp's HdModelKeyFor) and the palette. 0: none.
+int dc_sharp_model(const char* key, int palette, int w, int h);

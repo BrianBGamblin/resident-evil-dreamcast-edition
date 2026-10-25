@@ -8,6 +8,9 @@
 #include "SpriteRenderer.h"
 #include <cstdio>
 #include "../system/AssetPath.h"
+#ifdef RE1_DREAMCAST
+#include "../platform/dreamcast/dc_sharp.h"
+#endif
 #include "../DebugPrint.h"
 #include "../platform/platform.h"
 #include "dc/ArrangeStages.h"   // room_file_stage()
@@ -764,8 +767,14 @@ void load_room_masks(int param_1) // 0x00475a90
             // (HD/DC/Stage8/ROOM8000_MASK3.webp, RoomBackgroundWebp.h).
             char hdKey[160];
             HdSourceScope hdSource(room_hd_rdt_mask_key(param_1, hdKey, sizeof(hdKey)), 0, 0);
+#ifdef RE1_DREAMCAST
+            dc_sharp_page(param_1);   // SHARP PICTURES (dc_sharp.cpp)
+#endif
             TexturePage_SetupFull(timMask, g_TextureBankID, g_TextureCurrentPage,
                                   ROOM_MASK_TEXTURE_SLOT);
+#ifdef RE1_DREAMCAST
+            dc_sharp_disarm();
+#endif
         } else {
             TexturePage_DeleteSet(ROOM_MASK_TEXTURE_SLOT);
         }
@@ -814,11 +823,13 @@ void load_room_masks(int param_1) // 0x00475a90
 #ifdef RE1_DREAMCAST
         // smoothed, the masks are stored twiddled (MarniDX_PVR.cpp, Twiddle)
         { extern int dc_tex_twiddle_next; dc_tex_twiddle_next = g_dcSet.smooth >= 1; }
+        dc_sharp_page(param_1);   // SHARP PICTURES (dc_sharp.cpp)
 #endif
         TexturePage_SetupFull(g_TimImageBuffer__bitmap, g_TextureBankID,
                               g_TextureCurrentPage, ROOM_MASK_TEXTURE_SLOT);
 #ifdef RE1_DREAMCAST
         { extern int dc_tex_twiddle_next; dc_tex_twiddle_next = 0; }
+        dc_sharp_disarm();
 #endif
     } else {
         TexturePage_DeleteSet(ROOM_MASK_TEXTURE_SLOT);
@@ -974,12 +985,21 @@ void load_room_bg(void) // 0x00462b00
                 // own index (camCounter is already one past it).
                 int fileSize = 0;
                 room_hd_note_bg(g_bgPathTemplate, camCounter - 1);   // port-only
+#ifdef RE1_DREAMCAST
+                // SHARP PICTURES: the camera's .pvq in place of its .pak (dc_sharp.cpp)
+                fileSize = dc_sharp_cache_bg(g_bgPathTemplate, camCounter - 1, &g_bgCacheBuffer[totalSize],
+                                             (int)sizeof(g_bgCacheBuffer) - totalSize);
+                if (fileSize == 0)
+#endif
                 if (!room_bg_webp_preload(g_bgPathTemplate, camCounter - 1)) {
                     fileSize = (int)LoadFile(g_bgPathTemplate, &g_bgCacheBuffer[totalSize], 2);
                 }
                 totalSize += fileSize;
             } while (camCounter < (int)(unsigned int)g_RdtPointer->cameras_count);
         }
+#ifdef RE1_DREAMCAST
+        dc_sharp_bg_end(totalSize);   // the cut-out pages' sharp files go behind
+#endif
     }
 }
 
@@ -1038,6 +1058,14 @@ void load_room_bg_image(void) // 0x004629c0
     // Port-added: a cameo scene keeps each camera's unpacked picture while it cuts between
     // them (dc/Cameo.cpp), saving the unpack (~75 ms on the console) on every cut after the first.
     const DWORD tUnpack = plat_time_ms();
+#ifdef RE1_DREAMCAST
+    // SHARP PICTURES: the upload below takes the sharp texture; the game's own pixels are its
+    // stand-in, every 2x2 block of it averaged (dc_sharp.cpp)
+    if (dc_sharp_bg(g_roomCameraId, (uint16_t*)g_TimImageBuffer__bitmap,
+                    (g_main_state_flags2 & MSF2_SCREEN_BORDER) ? 316 : 320,
+                    (g_main_state_flags2 & MSF2_SCREEN_BORDER) ? 236 : 240)) {
+    } else
+#endif
     if (!cameo_bg_cached(g_roomCameraId, g_TimImageBuffer)) {
         const int unpacked = unpack_pakfile_(pakData, g_TimImageBuffer);
         cameo_bg_keep(g_roomCameraId, g_TimImageBuffer, unpacked);
@@ -1061,6 +1089,9 @@ void load_room_bg_image(void) // 0x004629c0
     }
 
     display_image(8, g_TimImageBuffer__bitmap, width, height);
+#ifdef RE1_DREAMCAST
+    dc_sharp_disarm();
+#endif
     title_setup_texture_pages(8, 1);
 #ifdef RE1_DREAMCAST
     {
@@ -1127,8 +1158,16 @@ void load_room_bg_masks(void) // 0x004759d0
                     fileSize = 0;
                 } else {
                     room_hd_note_mask(g_maskPathTemplate, camCounter);   // port-only
+#ifdef RE1_DREAMCAST
+                    dc_sharp_cache_page(g_maskPathTemplate, camCounter);
+#endif
                 }
             }
+#ifdef RE1_DREAMCAST
+            // a page kept inside the room file (an arrange room): its sharp file by the room's name
+            if (*maskPointer != 0 && (room_file_stage() >= STAGE_ARRANGE_FIRST || g_bSaturnMode))
+                dc_sharp_cache_page(NULL, camCounter);
+#endif
 
             totalSize += fileSize;
             camOffset += 0x2C;

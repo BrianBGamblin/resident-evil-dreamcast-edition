@@ -43,10 +43,7 @@ static const char* NoKey(char* out, size_t outSize)
 void HdTextures_Configure(bool, bool) {}
 bool HdTextures_ReplaceEnabled(void) { return false; }
 bool HdTextures_Active(void) { return false; }
-void HdTextures_SetOwnerKey(const void*, const void*, const char*) {}
-void HdTextures_SetOwnerKeyPerPalette(const void*, const void*, const char*) {}
-bool HdTextures_OwnerPerPalette(const void*) { return false; }
-const char* HdTextures_OwnerKey(const void*, const void** tag) { if (tag) *tag = NULL; return NULL; }
+// (HdTextures_SetOwnerKey and its readers are dc_sharp.cpp's: SHARP PICTURES names model skins)
 void HdTextures_SetBaseFallback(const char*, bool) {}
 bool HdTextures_BaseFallbackKnown(const char*) { return false; }
 bool HdTextures_NamedDumpWanted(const char*) { return false; }
@@ -73,7 +70,7 @@ const char* HdTextures_KeyForBuffer(const void*, char* out, size_t outSize) { re
 HdBufferScope::HdBufferScope(const void*) {}
 
 // ---- .webp room backgrounds: none, the .pak is loaded --------------------------------
-void room_bg_webp_reset(void) {}
+// (room_bg_webp_reset and room_hd_note_room are dc_sharp.cpp's: SHARP PICTURES)
 int room_bg_webp_preload(const char*, int) { return 0; }
 int room_bg_webp_show_cached(int, int) { return 0; }
 int room_bg_webp_show_file(const char*, int) { return 0; }
@@ -85,7 +82,6 @@ const char* room_hd_mask_key(int) { return NULL; }
 const char* room_hd_key_for(const char*, char* out, size_t outSize) { return NoKey(out, outSize); }
 int room_hd_bg_width(void) { return 0; }
 int room_hd_bg_height(void) { return 0; }
-void room_hd_note_room(const char*) {}
 const char* room_hd_rdt_mask_key(int, char* out, size_t outSize) { return NoKey(out, outSize); }
 const char* room_hd_model_key(const void*, char* out, size_t outSize) { return NoKey(out, outSize); }
 void room_hd_prefetch(void) {}
