@@ -29,7 +29,6 @@
 #include "../platform.h"
 #include "../../Globals.h"
 #include "../../system/AssetPath.h"
-#include "../../game/saturn/SaturnBattle.h"
 
 DcSharpTexture dc_sharp_next;
 
@@ -206,13 +205,10 @@ void dc_sharp_cache_page(const char* gamePath, int cam)
     if (!s_roomSharp || cam < 0 || cam >= MAX_CAMS) return;
     memset(&s_page[cam], 0, sizeof(s_page[cam]));
     char key[128];
-    unsigned char stage, room;
+    // (a Battle Game arena's page is its own room file's, SATURN/Stage8/ROOM80x0_M<cam>: the page
+    // inside a room file is laid out differently from the campaign room's objspr page)
     if (gamePath != NULL) {
         if (AssetSourceKey(gamePath, key, sizeof(key)) == NULL) return;
-    } else if (saturn_battle_asset_room(&stage, &room)) {
-        // the arena's room file is a copy of the campaign room's, and so is the page inside it -
-        // which is the campaign room's objspr page (Room.cpp, load_room_masks)
-        snprintf(key, sizeof(key), "USA/Objspr/OSP0%d%02d%d", stage, room, cam);
     } else {
         if (s_rdtKey[0] == '\0') return;
         snprintf(key, sizeof(key), "%s_M%d", s_rdtKey, cam);

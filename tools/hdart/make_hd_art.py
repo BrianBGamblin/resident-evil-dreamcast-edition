@@ -292,7 +292,38 @@ def jobs(assets, pack, ups, out):
                 pack_mask = os.path.join(pack, 'bio1dc', 'hires', 'mask', mh + '.webp') if mh else None
                 found.append(('DC', twin, rc, pak, pack_bg, gap, rdt, cam, (rdt, tp),
                               'DC/%s/%s_M%d' % (stage, name, cam), pack_mask, out))
+    # The Battle Game's arenas (tools/make_battle_arenas.py builds their room files from the
+    # campaign rooms at disc build): each camera shows its campaign room's background, and the page
+    # inside the arena's room file - laid out unlike the campaign's objspr page - is cut from it.
+    arenas = os.path.join(out, '..', 'arena_rdt')
+    os.makedirs(arenas, exist_ok=True)
+    import subprocess
+    subprocess.run([sys.executable, os.path.join(HERE, '..', 'make_battle_arenas.py'), assets, arenas],
+                   check=True, capture_output=True)
+    for i, (s, r) in enumerate(ARENA_ROOM, 1):
+        rdt = os.path.join(arenas, 'ROOM80%X0.RDT' % i)
+        if not os.path.exists(rdt):
+            continue
+        data = open(rdt, 'rb').read()
+        stage = 'Stage%d' % (s + 1)
+        for cam, (mp, tp) in enumerate(rdt_cameras(data)):
+            if mp == 0 or tp == 0 or struct.unpack_from('<I', data, mp)[0] == 0:
+                continue
+            rc = 'RC%d%02X%X' % (s + 1, r, cam)
+            pak = os.path.join(assets, 'USA', stage, rc + '.pak')
+            if not os.path.exists(pak):
+                continue
+            h = t.get(('BACKGROUND', ('%s/%s' % (stage, rc)).upper()))
+            pack_bg = os.path.join(pack, 'hires', 'bgd', h + '.webp') if h else None
+            gap = os.path.join(ups, 'USA_%s_%s.png' % (stage, rc))
+            found.append(('USA', stage, rc, pak, pack_bg, gap, rdt, cam, (rdt, tp),
+                          'SATURN/Stage8/ROOM80%X0_M%d' % (i, cam), None, out))
     return found
+
+
+# kArenaCampaignRoom (SaturnBattle.cpp): (0-based stage, room) per arena 1..15
+ARENA_ROOM = [(0, 0x00), (0, 0x03), (2, 0x02), (0, 0x17), (1, 0x10), (0, 0x00), (3, 0x04), (3, 0x0C),
+              (2, 0x09), (2, 0x0C), (2, 0x0E), (4, 0x09), (4, 0x0F), (4, 0x10), (4, 0x13)]
 
 
 def twin_pages(assets, out):
