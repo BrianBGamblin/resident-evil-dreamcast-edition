@@ -25,7 +25,7 @@ sys.path.insert(0, HERE)
 import pvq  # noqa: E402
 from make_hd_art import TABLE, bleed, place, to_size  # noqa: E402
 
-FOLDERS = ('Data/',)
+FOLDERS = ('Data/', 'Item_m2/')
 SKIP = {'DATA/TITLE'}
 
 
@@ -67,7 +67,7 @@ def main():
     s = open(TABLE).read()
     made = 0
     for h, asset in re.findall(r'\{"([0-9A-F]+)", HdPackKind::File, "([^"]+)"\}', s):
-        if not asset.startswith(FOLDERS) or asset.upper() in SKIP:
+        if not asset.startswith(FOLDERS) or asset.upper() in SKIP or re.match(r'Item_m2/(I\d\dV|ING)$', asset):
             continue
         folder, name = asset.split('/')
         found = [f for f in glob.glob(os.path.join(assets, 'USA', folder, '*'))
@@ -95,7 +95,7 @@ def main():
                 best = (v, how, c)
         # a small texture must be the very picture (BLUE and STAITEM are laid out otherwise in the
         # pack); a full one only has to be the same scene (the pack recolours STATUS and Chris02)
-        if best[0] < (0.5 if (tw_, th_) in ((320, 240), (256, 256)) else 0.9):
+        if best[0] < (0.5 if (tw_, th_) in ((320, 240), (256, 256)) else 0.85):
             print('  NOT THIS PICTURE, left as the game has it: %s (%.2f)' % (asset, best[0]))
             continue
         sharp = to_size(np.asarray(best[2]), tw_ * 2, th_ * 2)

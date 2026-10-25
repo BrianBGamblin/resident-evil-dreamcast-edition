@@ -112,9 +112,12 @@ def main():
     a = ap.parse_args()
     s = open(TABLE).read()
     pics = {}
-    for h, kind, asset in re.findall(r'\{"([0-9A-F]+)", HdPackKind::(Model\w+|FileWhole), "([^"]+)"\}', s):
+    for h, kind, asset in re.findall(r'\{"([0-9A-F]+)", HdPackKind::(Model\w+|FileWhole|File), "([^"]+)"\}', s):
         if kind == 'FileWhole' and not asset.startswith('Item_m1/'):
             continue                      # the doors; the other whole files are not models
+        if kind == 'File' and not re.match(r'Item_m2/(I\d\dV|ING)$', asset):
+            continue                      # the item views (.ivm); the other files are pictures
+        kind = 'FileWhole' if kind == 'File' else kind
         slot = {'ModelPalette0': 0, 'ModelPalette1': 1, 'ModelWhole': 0, 'FileWhole': 0}[kind]
         p = pics.setdefault(asset, [None, None, False])
         p[2] = p[2] or kind in ('ModelWhole', 'FileWhole')
@@ -128,7 +131,7 @@ def main():
         folder, name = model.split('/')
         found = [f for f in glob.glob(os.path.join(a.assets, 'USA', folder, '*'))
                  if os.path.splitext(os.path.basename(f))[0].upper() == name.upper()
-                 and f.upper().endswith(('.EMD', '.DOR'))]
+                 and f.upper().endswith(('.EMD', '.DOR', '.IVM'))]
         if found:
             jobs.append((found[0], model, p, a.out))
     with Pool(a.j) as pool:

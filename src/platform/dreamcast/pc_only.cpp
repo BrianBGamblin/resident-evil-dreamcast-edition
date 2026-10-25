@@ -64,7 +64,7 @@ int HdTextures_TryNamed(const char*, HdPixels*, int*, int*, std::string*) { retu
 int HdTextures_TryHash(int, int, const void*, HdPixels*, int*, int*, std::string*) { return 0; }
 int HdTextures_Poll(const std::string&, HdPixels*, int*, int*) { return 0; }
 // (HdTextures_NoteLoad is dc_sharp.cpp's: SHARP PICTURES names a texture made from a loaded file)
-const char* HdTextures_KeyForBuffer(const void*, char* out, size_t outSize) { return NoKey(out, outSize); }
+// (HdTextures_KeyForBuffer is dc_sharp.cpp's: the item views name their skin by the .ivm)
 // (HdBufferScope is dc_sharp.cpp's: SHARP PICTURES names what a loader builds from a file)
 
 // ---- .webp room backgrounds: none, the .pak is loaded --------------------------------

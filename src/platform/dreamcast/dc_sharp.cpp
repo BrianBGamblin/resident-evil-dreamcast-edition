@@ -389,3 +389,16 @@ int dc_sharp_from_file(const void* pixels, int w, int h)
     }
     return 0;
 }
+
+// The file a buffer was loaded from, by its name (the item views: "USA/item_m2/i05v", MainMenu.cpp);
+// empty when it is not one LoadFile just filled, or with SHARP PICTURES off.
+const char* HdTextures_KeyForBuffer(const void* buffer, char* out, size_t outSize)
+{
+    if (out == NULL || outSize == 0) return "";
+    out[0] = 0;
+    if (!g_dcSet.sharp || buffer == NULL) return out;
+    for (const Loaded& l : s_loaded) {
+        if (l.at == (const uint8_t*)buffer) { snprintf(out, outSize, "%s", l.key); break; }
+    }
+    return out;
+}
