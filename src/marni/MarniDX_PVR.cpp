@@ -129,6 +129,7 @@ struct MarniDX::Impl {
         bool twiddled = false;     // stored in the chip's own (twiddled) order: see Twiddle
         bool vq = false;           // the chip's compressed form (SHARP PICTURES, dc_sharp.cpp)
         int up = 0;                // stored at 2 (1) times its size: a sharp picture
+        bool smooth = false;       // drawn smoothed whatever PICTURE SMOOTHING says (a sharp skin)
         bool drawn = false;        // a draw has used it since it was made
         void* from = nullptr;      // the code that made it (trace)
 #ifdef RE1_DC_TRACE
@@ -240,7 +241,7 @@ static void WriteHeader(MarniDX::Impl* p, DrawList* dl, int list, MarniHandle te
     p->slots[tex].drawn = true;
     const MarniDX::Impl::TexSlot& s = p->slots[tex];
     // PICTURE SMOOTHING: 0 off, 1 the room backgrounds and their masks, 2 everything
-    const bool smooth = sampler == MARNI_SAMPLER_LINEAR || g_dcSet.smooth >= 2 ||
+    const bool smooth = sampler == MARNI_SAMPLER_LINEAR || g_dcSet.smooth >= 2 || s.smooth ||
                         (sampler == MARNI_SAMPLER_SCENE && g_dcSet.smooth >= 1);
     int filter = smooth ? PVR_FILTER_BILINEAR : PVR_FILTER_NEAREST;
 
@@ -1241,6 +1242,7 @@ static MarniHandle CreateSharp(MarniDX::Impl* p, int width, int height)
     s.vq = true;
     s.twiddled = true;
     s.up = t.scale;
+    s.smooth = t.smooth != 0;
     s.from = __builtin_return_address(0);
     dc_tex_maker = nullptr;
 #ifdef RE1_DC_TRACE

@@ -299,5 +299,17 @@ int dc_sharp_model(const char* key, int palette, int w, int h)
     if (!g_dcSet.sharp || key == NULL || !dc_sharp_have()) return 0;
     char name[96];
     snprintf(name, sizeof(name), "%s_M%d", key, palette);
-    return ArmSpilled(name, w, h, NULL) ? 1 : 0;
+    if (!ArmSpilled(name, w, h, NULL)) return 0;
+    dc_sharp_next.smooth = 1;
+    return 1;
+}
+
+// A file's name for its skin (the doors, DoorSystem.cpp): "USA/Item_m1/DOOR00", empty with
+// SHARP PICTURES off.
+const char* HdTextures_KeyForPath(const char* path, char* out, size_t outSize)
+{
+    if (out == NULL || outSize == 0) return "";
+    if (!g_dcSet.sharp || !dc_sharp_have() || path == NULL || AssetSourceKey(path, out, outSize) == NULL)
+        out[0] = 0;
+    return out;
 }

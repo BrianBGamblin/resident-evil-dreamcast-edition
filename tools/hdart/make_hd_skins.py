@@ -27,9 +27,23 @@ import pvq  # noqa: E402
 from make_hd_art import TABLE, bleed, place, to_size  # noqa: E402
 
 
+def find_tim(data):
+    """The texture TIM of a model: an .EMD names it last; a door (.DOR) carries one 8-bit TIM."""
+    t = struct.unpack_from('<I', data, (len(data) & ~3) - 4)[0] & ~3
+    if t + 8 <= len(data) and struct.unpack_from('<II', data, t) == (0x10, 9):
+        return t
+    i = 0
+    while True:
+        i = data.find(struct.pack('<II', 0x10, 9), i)
+        assert i >= 0, 'no 8-bit TIM'
+        if i % 4 == 0:
+            return i
+        i += 1
+
+
 def emd_tim(data):
     """-> (index image h x w uint8, [palette rows as 256 x 3 uint8])"""
-    t = struct.unpack_from('<I', data, (len(data) & ~3) - 4)[0] & ~3
+    t = find_tim(data)
     magic, flags = struct.unpack_from('<II', data, t)
     assert magic == 0x10 and flags & 7 == 1 and flags & 8, 'not an 8-bit TIM with a palette'
     clen, _, _, cw, ch = struct.unpack_from('<IhhHH', data, t + 8)
@@ -48,6 +62,8 @@ def build(job):
     clear = idx == 0
     a2 = np.asarray(Image.fromarray((~clear).astype(np.uint8) * 255).resize((w * 2, h * 2), Image.BILINEAR), np.float32) >= 128
     done = []
+    if pics[1] is None and pics[0] is not None and len(rows) > 1:
+        pics = [pics[0]] * len(rows)     # one picture for the whole model: every palette's texture
     for p, pic in enumerate(pics):
         if pic is None or p >= len(rows):
             continue
@@ -77,10 +93,12 @@ def main():
     a = ap.parse_args()
     s = open(TABLE).read()
     pics = {}
-    for h, kind, asset in re.findall(r'\{"([0-9A-F]+)", HdPackKind::(Model\w+), "([^"]+)"\}', s):
-        slot = {'ModelPalette0': 0, 'ModelPalette1': 1, 'ModelWhole': 0}[kind]
+    for h, kind, asset in re.findall(r'\{"([0-9A-F]+)", HdPackKind::(Model\w+|FileWhole), "([^"]+)"\}', s):
+        if kind == 'FileWhole' and not asset.startswith('Item_m1/'):
+            continue                      # the doors; the other whole files are not models
+        slot = {'ModelPalette0': 0, 'ModelPalette1': 1, 'ModelWhole': 0, 'FileWhole': 0}[kind]
         p = pics.setdefault(asset, [None, None])
-        for folder in ('skin', 'skin2'):
+        for folder in ('skin', 'skin2', 'misc'):
             f = os.path.join(a.pack, 'hires', folder, h + '.webp')
             if os.path.exists(f):
                 p[slot] = f
@@ -89,7 +107,8 @@ def main():
     for model, p in sorted(pics.items()):
         folder, name = model.split('/')
         found = [f for f in glob.glob(os.path.join(a.assets, 'USA', folder, '*'))
-                 if os.path.splitext(os.path.basename(f))[0].upper() == name.upper() and f.upper().endswith('.EMD')]
+                 if os.path.splitext(os.path.basename(f))[0].upper() == name.upper()
+                 and f.upper().endswith(('.EMD', '.DOR'))]
         if found:
             jobs.append((found[0], model, p, a.out))
     with Pool(a.j) as pool:

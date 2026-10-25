@@ -14,6 +14,7 @@ struct DcSharpTexture {
     int texW, texH;
     int alpha;          // ARGB1555 (a cut-out page), else RGB565
     int scale;
+    int smooth;         // always drawn smoothed (a model's skin: twice the texels on a small model)
 };
 extern DcSharpTexture dc_sharp_next;
 

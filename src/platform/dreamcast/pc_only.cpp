@@ -59,7 +59,6 @@ bool HdTextures_SourceRegion(int*, int*, int*, int*, int*, int*) { return false;
 void HdTextures_BeginPageSource(const char*, int, int, const void*) {}
 const void* HdTextures_SourceReference(void) { return NULL; }
 bool HdTextures_PictureFor(int, int, const void*, const void**, int*, int*) { return false; }
-const char* HdTextures_KeyForPath(const char*, char* out, size_t outSize) { return NoKey(out, outSize); }
 void HdTextures_BeginDefer(void) {}
 void HdTextures_EndDefer(void) {}
 int HdTextures_TryNamed(const char*, HdPixels*, int*, int*, std::string*) { return 0; }
