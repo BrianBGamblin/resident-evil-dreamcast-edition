@@ -126,15 +126,18 @@ def _from_space(y):
     return y @ np.linalg.inv(_YCC).T
 
 
-def encode(img, content=None, alpha=False, iters=40):
+def encode(img, content=None, alpha=False, iters=40, learn=None):
     """img: texH x texW x 3 (or 4 with alpha 0/255) float, powers of two. content: (w, h) of the
-    part that is ever sampled - the clustering learns from it alone. -> (data bytes, decoded img)"""
+    part that is ever sampled - the clustering learns from it alone. learn: (x0, x1) narrows that
+    to the columns a texture draws from (one palette of a two-palette model draws only its half,
+    and the codebook is then spent on it). -> (data bytes, decoded img)"""
     th, tw, ch = img.shape
     if content is None:
         content = (tw, th)
     cw, chh = min(tw, content[0] + 2), min(th, content[1] + 2)   # + the edge smoothing reads
     cw += cw & 1
     chh += chh & 1
+    lx0, lx1 = (0, cw) if learn is None else (max(0, learn[0] - 2) & ~1, min(cw, learn[1] + 2))
     rgb = img[..., :3].astype(np.float32)
     sp = _to_space(rgb)
     if alpha:
@@ -142,7 +145,7 @@ def encode(img, content=None, alpha=False, iters=40):
         # see-through texels: their colour is only seen blended at an edge, so it matters less
         sp = np.concatenate([sp * (0.35 + 0.65 * a / 255.0), a * 3.0], -1)
     full = _blocks(sp)
-    learn = _blocks(np.ascontiguousarray(sp[:chh, :cw]))
+    learn = _blocks(np.ascontiguousarray(sp[:chh, lx0:lx1]))
     c, _ = kmeans(learn, 256, iters)
     nch = sp.shape[-1]
     cb = c.reshape(256, 4, nch)

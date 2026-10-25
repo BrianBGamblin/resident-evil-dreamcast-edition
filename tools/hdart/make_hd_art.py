@@ -132,6 +132,10 @@ def _build_camera(job):
     W, H = lw * 2, lh * 2
     if pack_bg is not None:
         src = np.asarray(Image.open(pack_bg).convert('RGB'))
+        if (lw, lh) == (316, 236):
+            # the pack draws a bordered room as the whole 320x240 frame, the picture in its top-left
+            # 316x236 (matched against the game's: 3.5-7 against 8.6-31 taken whole)
+            src = src[:src.shape[0] * 236 // 240, :src.shape[1] * 316 // 320]
         origin = 'pack'
     elif gap_png is not None and os.path.exists(gap_png) and abs(Image.open(gap_png).size[0] * lh - Image.open(gap_png).size[1] * lw) < lw * 8:
         src = np.asarray(Image.open(gap_png).convert('RGB'))

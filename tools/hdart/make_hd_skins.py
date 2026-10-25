@@ -61,27 +61,46 @@ def build(job):
     h, w = idx.shape
     clear = idx == 0
     a2 = np.asarray(Image.fromarray((~clear).astype(np.uint8) * 255).resize((w * 2, h * 2), Image.BILINEAR), np.float32) >= 128
-    done = []
-    if pics[1] is None and pics[0] is not None and len(rows) > 1:
+    done, skipped = [], []
+    pics, whole = pics[:2], pics[2]
+    if whole and pics[1] is None and pics[0] is not None and len(rows) > 1:
         pics = [pics[0]] * len(rows)     # one picture for the whole model: every palette's texture
     for p, pic in enumerate(pics):
         if pic is None or p >= len(rows):
             continue
         im = np.asarray(Image.open(pic).convert('RGB'))
-        k = im.shape[0] // 256                       # the pack draws the 256x256 page k times over
-        sharp = to_size(np.ascontiguousarray(im[:h * k, :w * k]), w * 2, h * 2)
+        if w < 256 or h < 256:
+            # a texture narrower than the page is drawn stretched over the pack's whole picture
+            # (matched against the game's: 0.91-1.00 correlation, 0.05-0.67 cropped)
+            sharp = to_size(im, w * 2, h * 2)
+        else:
+            k = im.shape[0] // 256                   # the pack draws the 256x256 page k times over
+            sharp = to_size(np.ascontiguousarray(im[:h * k, :w * k]), w * 2, h * 2)
+        # the picture must be this texture: shapes against the game's own in this palette, where
+        # the palette is used (a two-palette model draws its left half in 0, its right in 1)
+        g = rows[p][idx].astype(np.float32).mean(-1)
+        small = np.asarray(Image.fromarray(sharp.clip(0, 255).astype(np.uint8)).resize((w, h), Image.BOX), np.float32).mean(-1)
+        xs = slice(0, w) if len(rows) == 1 else (slice(0, w // 2) if p == 0 else slice(w // 2, w))
+        m = idx[:, xs] != 0
+        ga, sa = g[:, xs][m], small[:, xs][m]
+        ncc = ((ga - ga.mean()) * (sa - sa.mean())).mean() / (ga.std() * sa.std() + 1e-6) if m.any() else 1.0
+        if ncc < 0.3:
+            skipped.append('%s palette %d (%.2f)' % (model, p, ncc))
+            continue
         alpha = not a2.all()
         if alpha:
             img = bleed(np.concatenate([sharp, a2[..., None] * 255.0], -1))
         else:
             img = sharp
         tw, th = pvq.pot(w * 2), pvq.pot(h * 2)
-        data, _ = pvq.encode(place(img, tw, th), (w * 2, h * 2), alpha=alpha)
+        # the codebook learns from the half this palette draws (xs, above)
+        data, _ = pvq.encode(place(img, tw, th), (w * 2, h * 2), alpha=alpha,
+                             learn=(xs.start * 2, xs.stop * 2))
         dst = os.path.join(out, 'HD', 'USA', model.split('/')[0], '%s_M%d.pvq' % (model.split('/')[1].upper(), p))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         pvq.write(dst, data, w, h, tw, th, pvq.FMT_ARGB1555 if alpha else pvq.FMT_RGB565)
         done.append(dst)
-    return model, done
+    return model, done, skipped
 
 
 def main():
@@ -97,7 +116,8 @@ def main():
         if kind == 'FileWhole' and not asset.startswith('Item_m1/'):
             continue                      # the doors; the other whole files are not models
         slot = {'ModelPalette0': 0, 'ModelPalette1': 1, 'ModelWhole': 0, 'FileWhole': 0}[kind]
-        p = pics.setdefault(asset, [None, None])
+        p = pics.setdefault(asset, [None, None, False])
+        p[2] = p[2] or kind in ('ModelWhole', 'FileWhole')
         for folder in ('skin', 'skin2', 'misc'):
             f = os.path.join(a.pack, 'hires', folder, h + '.webp')
             if os.path.exists(f):
@@ -113,9 +133,11 @@ def main():
             jobs.append((found[0], model, p, a.out))
     with Pool(a.j) as pool:
         n = 0
-        for model, done in pool.imap_unordered(build, jobs):
+        for model, done, skipped in pool.imap_unordered(build, jobs):
             n += len(done)
             print(model, len(done), flush=True)
+            for s_ in skipped:
+                print('  NOT THIS TEXTURE, left as the game has it:', s_, flush=True)
     print('%d skins from %d models' % (n, len(jobs)))
 
 
