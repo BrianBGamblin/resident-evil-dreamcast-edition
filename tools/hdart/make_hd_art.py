@@ -266,7 +266,57 @@ def jobs(assets, pack, ups, out):
                             mh = t.get(('DCMASK', ('%s/%s_MASK%d' % (stage, os.path.basename(rdt)[:-4], cam)).upper()))
                             pack_mask = os.path.join(pack, 'bio1dc', 'hires', 'mask', mh + '.webp') if mh else None
                 found.append((tree, stage, rc, pak, pack_bg, gap, rdt, cam, page_src, page_key, pack_mask, out))
+    # Director's Cut stages D and E ship no backgrounds: their rooms show stage 8's and 9's (the
+    # revisit fold, Room.cpp load_room_bg), but keep their own room files and the pages inside them.
+    for sdir in sorted(glob.glob(os.path.join(assets, 'DC', 'Stage[DdEe]'))):
+        stage = os.path.basename(sdir)
+        twin = 'Stage%X' % (int(stage[-1], 16) - 5)
+        for rdt in sorted(glob.glob(os.path.join(sdir, 'ROOM*0.RDT'))):
+            data = open(rdt, 'rb').read()
+            for cam, (mp, tp) in enumerate(rdt_cameras(data)):
+                if mp == 0 or tp == 0 or struct.unpack_from('<I', data, mp)[0] == 0:
+                    continue
+                rc = 'RC%X%s%X' % (int(twin[-1], 16), os.path.basename(rdt)[5:7], cam)
+                pak = os.path.join(assets, 'DC', twin, rc + '.pak')
+                if not os.path.exists(pak):
+                    continue
+                h = t.get(('DCBACKGROUND', ('%s/%s' % (twin, rc)).upper()))
+                pack_bg = os.path.join(pack, 'bio1dc', 'hires', 'bgd', h + '.webp') if h else None
+                gap = os.path.join(ups, 'DC_%s_%s.png' % (twin, rc))
+                name = os.path.basename(rdt)[:-4].upper()
+                mh = t.get(('DCMASK', ('%s/%s_MASK%d' % (stage, name, cam)).upper()))
+                pack_mask = os.path.join(pack, 'bio1dc', 'hires', 'mask', mh + '.webp') if mh else None
+                found.append(('DC', twin, rc, pak, pack_bg, gap, rdt, cam, (rdt, tp),
+                              'DC/%s/%s_M%d' % (stage, name, cam), pack_mask, out))
     return found
+
+
+def twin_pages(assets, out):
+    """A room file comes as ROOM...0 (Jill) and ROOM...1 (Chris), and the game names a page kept
+    inside it after the one it loaded. The pages are made from ...0; ...1 gets a copy for each
+    camera whose page is the same TIM, byte for byte. -> copies made"""
+    made = 0
+    for page in glob.glob(os.path.join(out, 'HD', 'DC', 'Stage*', 'ROOM*0_M*.pvq')):
+        stage = os.path.basename(os.path.dirname(page))
+        name, cam = os.path.basename(page)[:-4].split('_M')
+        other = name[:-1] + '1'
+        r0 = [f for f in glob.glob(os.path.join(assets, 'DC', stage, '*')) if os.path.basename(f).upper() == name + '.RDT']
+        r1 = [f for f in glob.glob(os.path.join(assets, 'DC', stage, '*')) if os.path.basename(f).upper() == other + '.RDT']
+        if not r0 or not r1:
+            continue
+        a, b = open(r0[0], 'rb').read(), open(r1[0], 'rb').read()
+        ca, cb = rdt_cameras(a), rdt_cameras(b)
+        c = int(cam)
+        if c >= len(ca) or c >= len(cb) or ca[c][1] == 0 or cb[c][1] == 0:
+            continue
+        def tim(d, o):      # the TIM's own bytes: header, palette block, image block
+            clen = struct.unpack_from('<I', d, o + 8)[0] if struct.unpack_from('<I', d, o + 4)[0] & 8 else 0
+            return d[o:o + 8 + clen + struct.unpack_from('<I', d, o + 8 + clen)[0]]
+        if tim(a, ca[c][1]) == tim(b, cb[c][1]):
+            with open(os.path.join(os.path.dirname(page), '%s_M%s.pvq' % (other, cam)), 'wb') as f:
+                f.write(open(page, 'rb').read())
+            made += 1
+    return made
 
 
 def main():
@@ -290,12 +340,15 @@ def main():
             big.append((r['size'] + r.get('page_size', 0), r['bg']))
             if i % 50 == 0 or i == len(js) - 1:
                 print('%d/%d %s' % (i + 1, len(js), origins), flush=True)
+            if r.get('page_note'):
+                print('  PAGE', r['bg'], r['page_note'], flush=True)
             if r.get('error'):
                 print('  FAILED', r['bg'], r['error'], flush=True)
             if r.get('own'):
                 print('  own-art pieces:', r['page'], r['own'], flush=True)
     sizes = sorted(big)
     print('bytes per camera: median %d, max %d (%s)' % (sizes[len(sizes) // 2][0], sizes[-1][0], sizes[-1][1]))
+    print('pages copied to the Chris room files: %d' % twin_pages(a.assets, a.out))
 
 
 if __name__ == '__main__':

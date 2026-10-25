@@ -29,6 +29,7 @@
 #include "../platform.h"
 #include "../../Globals.h"
 #include "../../system/AssetPath.h"
+#include "../../game/saturn/SaturnBattle.h"
 
 DcSharpTexture dc_sharp_next;
 
@@ -85,16 +86,19 @@ bool Arm(const uint8_t* file, int fileSize, int w, int h, uint16_t* ps1)
     if (file == NULL) return false;
     PvqHeader hd;
     memcpy(&hd, file, sizeof(hd));
+    // what was read is checked again: something may have used the cache since
+    if (memcmp(hd.magic, "PVQ1", 4) != 0 || hd.texW < 8 || hd.texW > 1024 || hd.texH < 8 || hd.texH > 1024 ||
+        hd.dataSize != 2048 + (uint32_t)(hd.texW / 2) * (hd.texH / 2) ||
+        (hd.packedSize != 0 && hd.packedSize + sizeof(hd) > (uint32_t)fileSize)) return false;
     if (ps1 != NULL && (hd.w != w || hd.h != h)) return false;
     w = hd.w;
     h = hd.h;
-    if (hd.dataSize < 2048 + (uint32_t)(hd.texW / 2) * (hd.texH / 2)) return false;
     s_texData = (uint8_t*)memalign(32, hd.dataSize);
     if (s_texData == NULL) return false;
     uLongf n = hd.dataSize;
     const int ok = hd.packedSize == 0
         ? (memcpy(s_texData, file + sizeof(hd), hd.dataSize), Z_OK)
-        : uncompress(s_texData, &n, file + sizeof(hd), (uLong)(fileSize - (int)sizeof(hd)));
+        : uncompress(s_texData, &n, file + sizeof(hd), (uLong)hd.packedSize);
     if (ok != Z_OK || n != hd.dataSize) { dc_sharp_disarm(); return false; }
 
     if (ps1 != NULL) {
@@ -200,9 +204,15 @@ void dc_sharp_bg_end(int cacheBytes)
 void dc_sharp_cache_page(const char* gamePath, int cam)
 {
     if (!s_roomSharp || cam < 0 || cam >= MAX_CAMS) return;
+    memset(&s_page[cam], 0, sizeof(s_page[cam]));
     char key[128];
+    unsigned char stage, room;
     if (gamePath != NULL) {
         if (AssetSourceKey(gamePath, key, sizeof(key)) == NULL) return;
+    } else if (saturn_battle_asset_room(&stage, &room)) {
+        // the arena's room file is a copy of the campaign room's, and so is the page inside it -
+        // which is the campaign room's objspr page (Room.cpp, load_room_masks)
+        snprintf(key, sizeof(key), "USA/Objspr/OSP0%d%02d%d", stage, room, cam);
     } else {
         if (s_rdtKey[0] == '\0') return;
         snprintf(key, sizeof(key), "%s_M%d", s_rdtKey, cam);
@@ -252,7 +262,8 @@ int dc_sharp_page(int cam)
 
 namespace {
 struct Owner { const void* owner; const void* tag; char key[48]; bool perPalette; };
-Owner s_owners[64];
+Owner s_owners[256];
+int s_ownerNext = 0;        // when every entry is taken, the next one is replaced (the oldest)
 }
 
 void HdTextures_SetOwnerKey(const void* owner, const void* tag, const char* key)
@@ -263,7 +274,11 @@ void HdTextures_SetOwnerKey(const void* owner, const void* tag, const char* key)
         if (o.owner == owner) { o.owner = NULL; }
         if (o.owner == NULL && free_ == NULL) free_ = &o;
     }
-    if (key == NULL || key[0] == '\0' || free_ == NULL) return;
+    if (key == NULL || key[0] == '\0') return;
+    if (free_ == NULL) {
+        free_ = &s_owners[s_ownerNext];
+        s_ownerNext = (s_ownerNext + 1) % (int)(sizeof(s_owners) / sizeof(s_owners[0]));
+    }
     free_->owner = owner;
     free_->tag = tag;
     free_->perPalette = false;

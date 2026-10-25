@@ -70,6 +70,7 @@ DcSettings s_saved = kDefaults;   // what the card holds
 bool s_open = false;
 bool s_requested = false;
 int  s_cursor = 0;
+int8_t s_sharpAtOpen = 1;   // SHARP PICTURES as the screen opened (Close says when it changed)
 uint32_t s_prevButtons = 0;
 uint32_t s_repeatAt = 0;
 
@@ -261,7 +262,7 @@ void Close(void)
     s_open = false;
     dc_input_hold = 1;
     // a room's pictures are read as it loads: the change shows from the next door
-    if (g_dcSet.sharp != s_saved.sharp && !dc_title_menu)
+    if (g_dcSet.sharp != s_sharpAtOpen && !dc_title_menu)
         dc_notice(g_dcSet.sharp ? "SHARP PICTURES ON" : "SHARP PICTURES OFF", "FROM THE NEXT ROOM");
     if (memcmp(&g_dcSet, &s_saved, sizeof(g_dcSet)) != 0) {
         int written = plat_card_write(SET_FILE, "Dreamcast Options", &g_dcSet, (int)sizeof(g_dcSet));
@@ -488,6 +489,7 @@ bool dcopt_active(void)
         s_requested = false;
         s_open = true;
         s_cursor = 0;
+        s_sharpAtOpen = g_dcSet.sharp;
         s_prevButtons = 0xFFFFFFFFu;   // nothing counts as newly pressed on the first frame
     }
     s_requested = false;
