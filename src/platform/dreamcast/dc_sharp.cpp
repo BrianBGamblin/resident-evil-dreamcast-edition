@@ -47,6 +47,8 @@ int s_roomSharp = 0;        // this room was loaded with SHARP PICTURES on
 int s_cacheEnd = 0;         // g_bgCacheBuffer bytes the backgrounds hold
 char s_rdtKey[64];          // "DC/Stage8/ROOM8000": the room file, for the pages kept inside it
 int s_have = -1;            // the disc carries HD/ (-1 not looked yet)
+int s_reloadWanted = 0;     // SHARP PICTURES was switched: this room's pictures again (GameLoop.cpp)
+int s_roomPicture = 0;      // the picture up is this room's camera (not a file, a map, the title)
 uint8_t* s_texData = NULL;  // the texture being handed over
 
 // The file's name on the disc: "<root>HD/<TREE>/<path>.pvq" for a game path ("stage1\rc1060.pak").
@@ -172,6 +174,18 @@ void room_bg_webp_reset(void)
     memset(s_page, 0, sizeof(s_page));
     s_cacheEnd = 0;
     s_roomSharp = g_dcSet.sharp && dc_sharp_have();
+    s_reloadWanted = 0;         // a room being loaded takes the setting as it is
+}
+
+void dc_sharp_setting_changed(void) { s_reloadWanted = 1; }
+void dc_sharp_room_picture(void) { s_roomPicture = 1; }
+void dc_sharp_other_picture(void) { s_roomPicture = 0; }
+
+int dc_sharp_reload_due(void)
+{
+    if (!s_reloadWanted || !s_roomPicture) return 0;
+    s_reloadWanted = 0;
+    return 1;
 }
 
 void room_hd_note_room(const char* rdtPath)

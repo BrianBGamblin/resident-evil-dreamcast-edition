@@ -24,6 +24,7 @@
 #include "dc/Cameo.h"
 #ifdef RE1_DREAMCAST
 #include "../platform/dreamcast/dc_settings.h"   // g_dcSet.analogRun, dc_stick_y
+#include "../platform/dreamcast/dc_sharp.h"      // SHARP PICTURES switched mid-room
 #endif
 
 void DebugScript_RoomChangeIfRequested(void);   // DebugMenu.cpp
@@ -227,6 +228,15 @@ LAB_00480d7c:
                     Task_chain((void*)title_state);
                 }
 
+#ifdef RE1_DREAMCAST
+                // SHARP PICTURES switched in DREAMCAST OPTIONS: the room's pictures read again, and
+                // this camera shown again the way a camera change shows it (dc_sharp.cpp)
+                if ((g_main_state_flags & MSF_CAMERA_LOCK) == 0 && dc_sharp_reload_due()) {
+                    load_room_bg();
+                    load_room_bg_masks();
+                    g_main_state_flags |= MSF_CAMERA_REDRAW;
+                }
+#endif
                 // 0x00480dcd-0x00480de8: Camera zone switching
                 if ((g_main_state_flags & MSF_CAMERA_REDRAW) == 0) {
                     check_camera_switch(0);

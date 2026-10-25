@@ -1091,6 +1091,7 @@ void load_room_bg_image(void) // 0x004629c0
     display_image(8, g_TimImageBuffer__bitmap, width, height);
 #ifdef RE1_DREAMCAST
     dc_sharp_disarm();
+    dc_sharp_room_picture();
 #endif
     title_setup_texture_pages(8, 1);
 #ifdef RE1_DREAMCAST

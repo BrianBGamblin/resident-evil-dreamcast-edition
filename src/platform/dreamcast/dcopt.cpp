@@ -261,9 +261,12 @@ void Close(void)
 {
     s_open = false;
     dc_input_hold = 1;
-    // a room's pictures are read as it loads: the change shows from the next door
-    if (g_dcSet.sharp != s_sharpAtOpen && !dc_title_menu)
-        dc_notice(g_dcSet.sharp ? "SHARP PICTURES ON" : "SHARP PICTURES OFF", "FROM THE NEXT ROOM");
+    // the room's pictures are read again as the game goes on (GameLoop.cpp); the characters'
+    // skins are read with the models, at the next door
+    if (g_dcSet.sharp != s_sharpAtOpen && !dc_title_menu) {
+        dc_sharp_setting_changed();
+        dc_notice(g_dcSet.sharp ? "SHARP PICTURES ON" : "SHARP PICTURES OFF", "CHARACTERS CHANGE AT THE NEXT DOOR");
+    }
     if (memcmp(&g_dcSet, &s_saved, sizeof(g_dcSet)) != 0) {
         int written = plat_card_write(SET_FILE, "Dreamcast Options", &g_dcSet, (int)sizeof(g_dcSet));
         if (written > 0) s_saved = g_dcSet;

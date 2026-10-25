@@ -36,3 +36,11 @@ int dc_sharp_page(int cam);
 // MarniSystem.cpp, as a model's palette becomes a texture: arm its skin, the file named after the
 // model (`key`, MarniSystem.cpp's HdModelKeyFor) and the palette. 0: none.
 int dc_sharp_model(const char* key, int palette, int w, int h);
+
+// The switch in DREAMCAST OPTIONS (dcopt.cpp) asks for this room's pictures again; GameLoop.cpp does it
+// at its camera check (dc_sharp_reload_due: 1 once, while the room's own picture is the one up, which
+// Room.cpp and Rendering.cpp report).
+void dc_sharp_setting_changed(void);
+int dc_sharp_reload_due(void);
+void dc_sharp_room_picture(void);
+void dc_sharp_other_picture(void);

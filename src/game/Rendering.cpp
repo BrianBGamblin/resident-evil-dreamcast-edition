@@ -1177,6 +1177,7 @@ void display_image(int slot, void* buffer, int width, int height)
         MarniCreateTexture(width, height, 16, src, &g_displayImageSRV);
         { extern int dc_tex_twiddle_next; dc_tex_twiddle_next = 0; }
         dc_atmos_picture();     // a room's picture says so itself (Room.cpp), after this
+        { extern void dc_sharp_other_picture(void); dc_sharp_other_picture(); }
         dbg_printf("[bg] display_image %dx%d: texture %lu ms\n", width, height,
                    (unsigned long)(plat_time_ms() - tMake));
         (void)pixelCount;
