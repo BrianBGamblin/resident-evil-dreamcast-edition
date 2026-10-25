@@ -52,7 +52,6 @@ bool HdTextures_FindNamed(const char*, HdPixels*, int*, int*) { return false; }
 bool HdTextures_PrefetchNamed(const char*) { return false; }
 bool HdTextures_NamedFile(const char*, const char*, char* out, size_t outSize) { NoKey(out, outSize); return false; }
 void HdTextures_BeginSource(const char*, int, int) {}
-void HdTextures_EndSource(void) {}
 const char* HdTextures_SourceFor(int, int) { return NULL; }
 void HdTextures_BeginRegionSource(const char*, int, int, int, int, int, int) {}
 bool HdTextures_SourceRegion(int*, int*, int*, int*, int*, int*) { return false; }
@@ -64,9 +63,9 @@ void HdTextures_EndDefer(void) {}
 int HdTextures_TryNamed(const char*, HdPixels*, int*, int*, std::string*) { return 0; }
 int HdTextures_TryHash(int, int, const void*, HdPixels*, int*, int*, std::string*) { return 0; }
 int HdTextures_Poll(const std::string&, HdPixels*, int*, int*) { return 0; }
-void HdTextures_NoteLoad(const void*, size_t, const char*) {}
+// (HdTextures_NoteLoad is dc_sharp.cpp's: SHARP PICTURES names a texture made from a loaded file)
 const char* HdTextures_KeyForBuffer(const void*, char* out, size_t outSize) { return NoKey(out, outSize); }
-HdBufferScope::HdBufferScope(const void*) {}
+// (HdBufferScope is dc_sharp.cpp's: SHARP PICTURES names what a loader builds from a file)
 
 // ---- .webp room backgrounds: none, the .pak is loaded --------------------------------
 // (room_bg_webp_reset and room_hd_note_room are dc_sharp.cpp's: SHARP PICTURES)

@@ -41,6 +41,10 @@ int dc_sharp_model(const char* key, int palette, int w, int h);
 // at its camera check (dc_sharp_reload_due: 1 once, while the room's own picture is the one up, which
 // Room.cpp and Rendering.cpp report).
 void dc_sharp_setting_changed(void);
+
+// MarniDX::CreateTexture, with nothing armed: a texture made from a loaded file's bytes (the status
+// screen, item pictures, files) takes its sharp version when the disc has one. 1: armed.
+int dc_sharp_from_file(const void* pixels, int w, int h);
 int dc_sharp_reload_due(void);
 void dc_sharp_room_picture(void);
 void dc_sharp_other_picture(void);

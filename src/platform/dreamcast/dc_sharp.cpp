@@ -29,6 +29,7 @@
 #include "../platform.h"
 #include "../../Globals.h"
 #include "../../system/AssetPath.h"
+#include "../../system/HdTextures.h"
 
 DcSharpTexture dc_sharp_next;
 
@@ -337,4 +338,54 @@ const char* HdTextures_KeyForPath(const char* path, char* out, size_t outSize)
     if (!g_dcSet.sharp || !dc_sharp_have() || path == NULL || AssetSourceKey(path, out, outSize) == NULL)
         out[0] = 0;
     return out;
+}
+
+// ---- textures made straight from a loaded file (the status screen, item pictures, files) -------
+// LoadFile notes where each file went (HdTextures_NoteLoad); a texture whose pixels lie inside one
+// is named after the file and where in it they start: HD/USA/Data/STATUS_O14.pvq for pixels at
+// byte 0x14 of status.tim. MarniDX::CreateTexture asks (dc_sharp_from_file) when nothing is armed.
+
+namespace {
+struct Loaded { const uint8_t* at; size_t size; char key[56]; };
+Loaded s_loaded[8];
+int s_loadedNext = 0;
+}
+
+void HdTextures_NoteLoad(const void* buffer, size_t size, const char* assetPath)
+{
+    if (buffer == NULL || assetPath == NULL) return;
+    Loaded& l = s_loaded[s_loadedNext];
+    s_loadedNext = (s_loadedNext + 1) % (int)(sizeof(s_loaded) / sizeof(s_loaded[0]));
+    // a later load into the same buffer replaces what was there
+    for (Loaded& o : s_loaded) if (o.at == (const uint8_t*)buffer) o.at = NULL;
+    l.at = (const uint8_t*)buffer;
+    l.size = size;
+    if (AssetSourceKey(assetPath, l.key, sizeof(l.key)) == NULL) l.at = NULL;
+}
+
+namespace {
+const void* s_scope = NULL;     // the file bytes a loader is building textures from (HdBufferScope)
+}
+
+// A loader that converts a file's pixels before the upload (LoadTexturePage) names the file's bytes
+// for the uploads it makes: those are then named by where in the file the scope starts.
+HdBufferScope::HdBufferScope(const void* buffer) { s_scope = buffer; }
+// (the scope ends in HdTextures_EndSource, which every naming scope calls)
+void HdTextures_EndSource(void) { s_scope = NULL; }
+
+int dc_sharp_from_file(const void* pixels, int w, int h)
+{
+    if (!g_dcSet.sharp || !dc_sharp_have()) return 0;
+    const uint8_t* p = (const uint8_t*)(s_scope != NULL ? s_scope : pixels);
+    if (p == NULL) return 0;
+    for (const Loaded& l : s_loaded) {
+        if (l.at == NULL || p < l.at || p >= l.at + l.size) continue;
+        char name[80];
+        snprintf(name, sizeof(name), "%s_O%X", l.key, (unsigned)(p - l.at));
+#ifdef RE1_DC_TRACE
+        printf("[sharp] %dx%d from %s\n", w, h, name);
+#endif
+        return ArmSpilled(name, w, h, NULL) ? 1 : 0;
+    }
+    return 0;
 }

@@ -1260,6 +1260,7 @@ MarniHandle MarniDX::CreateTexture(int width, int height, int bpp,
     if (p == nullptr || width <= 0 || height <= 0 || pixelData == nullptr) {
         return MARNI_NULL_HANDLE;
     }
+    if (dc_sharp_next.data == nullptr) dc_sharp_from_file(pixelData, width, height);
     if (dc_sharp_next.data != nullptr && width == dc_sharp_next.w && height == dc_sharp_next.h) {
         const MarniHandle sharp = CreateSharp(p, width, height);
         dc_sharp_disarm();
