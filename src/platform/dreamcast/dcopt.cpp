@@ -344,16 +344,16 @@ void ReportScreen(void)
 {
     MarniDX* dx = Marni_DX();
     dx->Clear(0.0f, 0.0f, 0.0f, 1.0f);
-    Text(72, 40, COL_TITLE, "SPEED REPORT");
+    Text(72, 56, COL_TITLE, "SPEED REPORT");
     char line[64];
     snprintf(line, sizeof(line), "%lu SAMPLES IN %d SECONDS", (unsigned long)s_samples, REPORT_SECONDS);
-    Text(72, 68, COL_DIM, line);
+    Text(72, 80, COL_DIM, line);
     for (int k = 0; k < REPORT_LINES && s_top[k].count > 0; k++) {
         unsigned tenths = (unsigned)((uint64_t)s_top[k].count * 1000 / (s_samples ? s_samples : 1));
         snprintf(line, sizeof(line), "%08lX  %2u.%u PCT", (unsigned long)s_top[k].addr, tenths / 10, tenths % 10);
-        Text(72, 104 + k * 22, COL_TEXT, line);
+        Text(72, 108 + k * 20, COL_TEXT, line);
     }
-    Text(72, 430, COL_DIM, "PRESS B TO CLOSE");
+    Text(72, 404, COL_DIM, "PRESS B TO CLOSE");
     dx->Present();
 
     uint32_t now = Buttons();
@@ -459,9 +459,9 @@ void dc_notice_draw(void)
 {
     if (s_noticeUntilMs == 0) return;
     if ((uint32_t)timer_ms_gettime64() >= s_noticeUntilMs) { s_noticeUntilMs = 0; return; }
-    Marni_DX()->DrawRect(0, 392, 640, 56, 0xFF000000u);
+    Marni_DX()->DrawRect(0, 368, 640, 56, 0xFF000000u);
     for (int i = 0; i < 2; i++) {
-        Text(320 - (int)strlen(s_notice[i]) * 8, 400 + i * 22, i == 0 ? COL_TITLE : COL_SELECT, s_notice[i]);
+        Text(320 - (int)strlen(s_notice[i]) * 8, 376 + i * 22, i == 0 ? COL_TITLE : COL_SELECT, s_notice[i]);
     }
 }
 
@@ -600,17 +600,19 @@ void dcopt_frame(void)
         dx->DrawRect(0, 478, 640, 2, 0xFF606060u);
         dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
         dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
-        Text(40, 30, COL_TITLE, "DREAMCAST OPTIONS");
-        dx->DrawRect(40, 50, 272, 2, 0xFFE04040u);
+        // every letter inside lines 56-420 and columns 48-592, the TV's safe area: a set at full
+        // height lost the top lines under its bezel (Brian, disc 16)
+        Text(48, 56, COL_TITLE, "DREAMCAST OPTIONS");
+        dx->DrawRect(48, 76, 272, 2, 0xFFE04040u);
         for (int i = 0; i < sectionCount; i++) {
-            const int y = 90 + i * 40;
+            const int y = 104 + i * 36;
             const bool at = i == s_sectionCursor;
-            if (at) Text(40, y, COL_SELECT, ">");
-            Text(64, y, at ? COL_SELECT : COL_TEXT, kSections[sections[i]].name);
+            if (at) Text(48, y, COL_SELECT, ">");
+            Text(72, y, at ? COL_SELECT : COL_TEXT, kSections[sections[i]].name);
         }
-        Text(64, 360, COL_TEXT, kSections[sections[s_sectionCursor]].note);
-        Text(40, 436, COL_DIM, "UP/DOWN CHOOSE   A OPEN");
-        Text(40, 456, COL_DIM, "B CLOSE");
+        Text(72, 336, COL_TEXT, kSections[sections[s_sectionCursor]].note);
+        Text(48, 384, COL_DIM, "UP/DOWN CHOOSE   A OPEN");
+        Text(48, 404, COL_DIM, "B CLOSE");
         dx->Present();
         return;
     }
@@ -655,19 +657,18 @@ void dcopt_frame(void)
     dx->DrawRect(0, 478, 640, 2, 0xFF606060u);
     dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
     dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
-    Text(40, 14, COL_DIM, "DREAMCAST OPTIONS");
-    Text(40, 34, COL_TITLE, sec.name);
-    dx->DrawRect(40, 54, (int)strlen(sec.name) * 16, 2, 0xFFE04040u);
+    Text(48, 56, COL_TITLE, sec.name);
+    dx->DrawRect(48, 76, (int)strlen(sec.name) * 16, 2, 0xFFE04040u);
     for (int i = 0; i < count; i++) {
-        const int y = 76 + i * 28;          // nine rows at most, above the help at 352
+        const int y = 96 + i * 24;          // nine rows at most, above the help at 324
         const Option& r = sec.rows[shown[i]];
         const bool can = Available(r);
         const uint32_t color = (i == s_cursor) ? (can ? COL_SELECT : COL_TEXT) : (can ? COL_TEXT : COL_DIM);
-        if (i == s_cursor) Text(40, y, COL_SELECT, ">");
-        Text(64, y, color, r.label);
+        if (i == s_cursor) Text(48, y, COL_SELECT, ">");
+        Text(72, y, color, r.label);
         char value[24];
         ValueText(r, value, sizeof(value));
-        Text(624 - (int)strlen(value) * 16, y, color, value);
+        Text(592 - (int)strlen(value) * 16, y, color, value);
     }
     // what the row does, or why it cannot be changed now
     const char* l1 = o.help1;
@@ -681,9 +682,9 @@ void dcopt_frame(void)
     } else if (o.kind == K_SHARP && !dc_title_menu) {
         l2 = "(CHARACTERS: FROM THE NEXT DOOR)";
     }
-    Text(64, 352, COL_TEXT, l1);
-    Text(64, 372, COL_TEXT, l2);
-    Text(40, 436, COL_DIM, "LEFT/RIGHT CHANGE");
-    Text(40, 456, COL_DIM, "B BACK   START CLOSE");
+    Text(72, 324, COL_TEXT, l1);
+    Text(72, 344, COL_TEXT, l2);
+    Text(48, 384, COL_DIM, "LEFT/RIGHT CHANGE");
+    Text(48, 404, COL_DIM, "B BACK   START CLOSE");
     dx->Present();
 }

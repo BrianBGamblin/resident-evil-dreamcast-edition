@@ -24,6 +24,7 @@
 #include <kos.h>
 #include <dc/pvr.h>
 
+#include <math.h>
 #include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -423,6 +424,28 @@ bool MarniDX::CanDrawIndexed3D(MarniHandle tex) const
     if (p == nullptr || !p->ready) return false;
     if (tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES || p->slots[tex].ptr == nullptr) return true;   // drawn white
     return p->slots[tex].fmt != PVR_TXRFMT_ARGB4444;
+}
+
+// How far inside its edges a sprite cut from a page samples, in the 0..1 coordinates the game
+// passes: half a stored texel when `sampler` draws `tex` filtered (true), else a sixteenth.
+// The chip draws the row (and column) on a quad's far edge when the edge falls on a pixel's
+// sample point, and samples it at the far coordinate itself: the first texel of the next piece
+// in the page. Point sampled, that is a whole line of it - the white streak off the lamp at the
+// end of the first zombie's hall, on a console only (Brian, disc 16); filtered, the half texel
+// round every piece blends in its neighbours.
+bool MarniDX::EdgeInset(MarniHandle tex, MarniSampler sampler, float* du, float* dv) const
+{
+    *du = *dv = 0.0f;
+    const Impl* p = m_pImpl;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return false;
+    const Impl::TexSlot& s = p->slots[tex];
+    if (s.ptr == nullptr || s.w <= 0 || s.h <= 0) return false;
+    const bool smooth = sampler == MARNI_SAMPLER_LINEAR || g_dcSet.smooth >= 2 || s.smooth ||
+                        (sampler == MARNI_SAMPLER_SCENE && g_dcSet.smooth >= 1);
+    const float part = smooth ? 0.5f : 0.0625f;
+    *du = part * (float)(1 << s.shift) / (float)(s.w << s.up);
+    *dv = part * (float)(1 << s.shift) / (float)(s.h << s.up);
+    return smooth;
 }
 
 bool MarniDX::DrawIndexedTris3D(const float* sx, const float* sy, const float* vz,
@@ -1612,18 +1635,62 @@ void MarniDX::DrawSprite(float x, float y, float w, float h,
     float b = ( color        & 0xFF) / 255.0f;
     float a = ((color >> 24) & 0xFF) / 255.0f;
 
-    float x1 = x + w, y1 = y + h;
-    const float verts[6 * 8] = {
-        x,  y,  u0, v0, r, g, b, a,
-        x1, y,  u1, v0, r, g, b, a,
-        x,  y1, u0, v1, r, g, b, a,
-        x,  y1, u0, v1, r, g, b, a,
-        x1, y,  u1, v0, r, g, b, a,
-        x1, y1, u1, v1, r, g, b, a,
-    };
-    const float* expanded = ExpandBatch(verts, 6, false);
+    // A sprite cut from a shared page samples only its own texels (EdgeInset): point sampled,
+    // its coordinates drawn in a little; filtered, its outer half texel drawn from its edge texel.
+    // A small one (a letter: under 16 texels across) is drawn in by the half texel instead, not
+    // cut in nine - a page of text would have filled the display list.
+    float xs[4] = { x, x + w }, us[4] = { u0, u1 }, ys[4] = { y, y + h }, vs[4] = { v0, v1 };
+    int nx = 2, ny = 2;
+    float du, dv;
+    bool filtered = EdgeInset(tex, sampler, &du, &dv);
+    const float spanU = fabsf(u1 - u0), spanV = fabsf(v1 - v0);
+    if (filtered && (spanU < 32.0f * du || spanV < 32.0f * dv)) filtered = false;
+    if (spanU > 2.0f * du) {
+        const float k = u1 > u0 ? du : -du;
+        if (filtered) {
+            const float px = du * w / spanU;
+            xs[1] = x + px; xs[2] = x + w - px; xs[3] = x + w;
+            us[0] = us[1] = u0 + k; us[2] = us[3] = u1 - k;
+            nx = 4;
+        } else {
+            us[0] = u0 + k; us[1] = u1 - k;
+        }
+    }
+    if (spanV > 2.0f * dv) {
+        const float k = v1 > v0 ? dv : -dv;
+        if (filtered) {
+            const float px = dv * h / spanV;
+            ys[1] = y + px; ys[2] = y + h - px; ys[3] = y + h;
+            vs[0] = vs[1] = v0 + k; vs[2] = vs[3] = v1 - k;
+            ny = 4;
+        } else {
+            vs[0] = v0 + k; vs[1] = v1 - k;
+        }
+    }
+    float verts[9 * 6 * 8];
+    float* o = verts;
+    int count = 0;
+    for (int j = 0; j + 1 < ny; j++) {
+        for (int i = 0; i + 1 < nx; i++) {
+            const float c[4][4] = {
+                { xs[i],     ys[j],     us[i],     vs[j] },
+                { xs[i + 1], ys[j],     us[i + 1], vs[j] },
+                { xs[i],     ys[j + 1], us[i],     vs[j + 1] },
+                { xs[i + 1], ys[j + 1], us[i + 1], vs[j + 1] },
+            };
+            static const int kOrder[6] = { 0, 1, 2, 2, 1, 3 };
+            for (int k = 0; k < 6; k++) {
+                const float* q = c[kOrder[k]];
+                o[0] = q[0]; o[1] = q[1]; o[2] = q[2]; o[3] = q[3];
+                o[4] = r; o[5] = g; o[6] = b; o[7] = a;
+                o += 8;
+            }
+            count += 6;
+        }
+    }
+    const float* expanded = ExpandBatch(verts, count, false);
     if (expanded != nullptr) {
-        DrawBatch(m_pImpl, expanded, 6, tex, sampler, blend, false, false, false);
+        DrawBatch(m_pImpl, expanded, count, tex, sampler, blend, false, false, false);
     }
 }
 

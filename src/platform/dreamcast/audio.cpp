@@ -54,7 +54,7 @@ extern "C" int dbglog_level;        // KOS dbglog.c (no header declares it)
 #define WINDOW_SECONDS  3
 #define WINDOW_MIN      (32 * 1024)
 #define WINDOW_MAX      (192 * 1024)
-#define WINDOW_BUDGET   (640 * 1024)    // all the long windows together (s_winLong)
+#define WINDOW_BUDGET   (896 * 1024)    // all the long windows together (s_winLong): two music tracks' 264 KB on top
 #define STREAM_BUFFER   8192            // bytes handed to the AICA per refill
 #define MIX_FRAMES_MAX  (STREAM_BUFFER / 4)
 #define CHIP_FRAMES_MAX 65534           // the longest sound one AICA channel plays (16-bit loop end)
@@ -510,10 +510,13 @@ void Prefetch(void)
         file_t fd = b.fd;
         BYTE* buf = b.next;
         const uint32_t frameBytes = (uint32_t)(b.bytesPerSample * b.channels);
-        // the first window of a sound is about a second, so a line starts as soon as it is asked
-        // for; the ones after it are the long ones
+        // the first window of a spoken line is about a second, so it starts as soon as it is asked
+        // for; the ones after it are the long ones. Only a line's: for music and the effects a
+        // second was all the room's loading had to finish in when one began, or came round to its
+        // start again - Select05, the music after the character select, broke up on a console
+        // with SHARP PICTURES' reads beside it (Brian, disc 16)
         uint32_t frames = want ? b.winBytes / frameBytes : 0;
-        if (want && target == 0) {
+        if (want && target == 0 && b.kind == 2) {
             const uint32_t first = (uint32_t)b.sampleRate;      // a second of frames
             if (frames > first) frames = first;
         }
@@ -554,9 +557,25 @@ void audio_apply_levels(void)
 
 namespace {
 
+#ifdef RE1_DC_TRACE
+// The longest wait between two refills of the chip's stream buffers (93 ms of sound each: a
+// refill later than about half that plays old sound over again), and the waits over 40 ms.
+volatile uint32_t s_pollGapMaxUs = 0, s_pollStalls = 0;
+#endif
+
 void* PollThread(void*)
 {
     for (;;) {
+#ifdef RE1_DC_TRACE
+        static uint64_t s_lastPoll = 0;
+        const uint64_t nowUs = timer_us_gettime64();
+        if (s_lastPoll != 0) {
+            const uint32_t gap = (uint32_t)(nowUs - s_lastPoll);
+            if (gap > s_pollGapMaxUs) s_pollGapMaxUs = gap;
+            if (gap > 40000) ++s_pollStalls;
+        }
+        s_lastPoll = nowUs;
+#endif
         snd_stream_poll(s_stream);
         if (s_streamWet != SND_STREAM_INVALID) snd_stream_poll(s_streamWet);
         thd_sleep(10);
@@ -830,6 +849,10 @@ void audio_trace_flush(void)
             n++;
         }
         if (n > 0) printf("%s\n", line);
+        if (s_pollGapMaxUs > 30000)
+            printf("[POLL] longest refill wait %lu ms, %lu over 40 ms so far\n",
+                   (unsigned long)(s_pollGapMaxUs / 1000), (unsigned long)s_pollStalls);
+        s_pollGapMaxUs = 0;
     }
 #endif
     if (!s_traceReady) return;
@@ -1200,10 +1223,11 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
         fs_close(fd);
     } else {
         const uint32_t frameBytes = (uint32_t)(nb.bytesPerSample * nb.channels);
-        // Dialogue, effects and ambient loops: music's 32 KB already holds 1.5 s (8-bit mono). Up to
-        // eight streamed banks can be open at once, so the long windows share WINDOW_BUDGET; past
-        // it a bank gets the short ones it always had.
-        uint32_t wb = nb.kind != 1 ? (uint32_t)nb.sampleRate * frameBytes * WINDOW_SECONDS : WINDOW_MIN;
+        // Up to eight streamed banks can be open at once, so the long windows share WINDOW_BUDGET;
+        // past it a bank gets the short ones it always had. Music had only those, 32 KB = 1.5 s of
+        // its 8-bit mono: too little on a console drive once SHARP PICTURES read more beside it
+        // (Brian, disc 16: "distorted" music after the character select, with it on only).
+        uint32_t wb = (uint32_t)nb.sampleRate * frameBytes * WINDOW_SECONDS;
         if (wb < WINDOW_MIN) wb = WINDOW_MIN;
         if (wb > WINDOW_MAX) wb = WINDOW_MAX;
         mutex_lock(&s_lock);

@@ -10,6 +10,7 @@
 // Original class: CMarniDirect3D at vtable 0x004af230, size 0x21DC
 // Original functions referenced by address in comments.
 
+#include <math.h>
 #include <cstdlib>                   // malloc/free - MSVC got this via <windows.h>
 #include "../platform/platform.h"
 #include "MarniSystem.h"
@@ -1329,17 +1330,59 @@ void MarniDrawSceneSpriteZ(float x, float y, float w, float h,
     if (viewZ < 1.0f) viewZ = 1.0f;
     const float r = ((color >> 16) & 0xFF) / 255.0f, g = ((color >> 8) & 0xFF) / 255.0f;
     const float b = (color & 0xFF) / 255.0f, a = ((color >> 24) & 0xFF) / 255.0f;
-    const float x1 = x + w, y1 = y + h;
-    const float verts[6 * 10] = {
-        x,  y,  0.0f, viewZ, u0, v0, r, g, b, a,
-        x1, y,  0.0f, viewZ, u1, v0, r, g, b, a,
-        x,  y1, 0.0f, viewZ, u0, v1, r, g, b, a,
-        x,  y1, 0.0f, viewZ, u0, v1, r, g, b, a,
-        x1, y,  0.0f, viewZ, u1, v0, r, g, b, a,
-        x1, y1, 0.0f, viewZ, u1, v1, r, g, b, a,
-    };
-    pD3D->m_pDX->DrawTriangles3D(verts, 2, tex, isMask ? MARNI_SAMPLER_SCENE : MARNI_SAMPLER_POINT,
-                                 MARNI_BLEND_ALPHA, isMask != FALSE);
+    const MarniSampler sampler = isMask ? MARNI_SAMPLER_SCENE : MARNI_SAMPLER_POINT;
+    // A room mask is one piece of a page packed with others, and samples only its own texels
+    // (MarniDX::EdgeInset): the white streak off the lamp at the end of the first zombie's hall
+    // was the first row of the piece below it in the page (Brian, disc 16).
+    float xs[4] = { x, x + w }, us[4] = { u0, u1 }, ys[4] = { y, y + h }, vs[4] = { v0, v1 };
+    int nx = 2, ny = 2;
+    float du, dv;
+    const bool filtered = pD3D->m_pDX->EdgeInset(tex, sampler, &du, &dv);
+    const float spanU = fabsf(u1 - u0), spanV = fabsf(v1 - v0);
+    if (spanU > 2.0f * du) {
+        const float k = u1 > u0 ? du : -du;
+        if (filtered) {
+            const float px = du * w / spanU;
+            xs[1] = x + px; xs[2] = x + w - px; xs[3] = x + w;
+            us[0] = us[1] = u0 + k; us[2] = us[3] = u1 - k;
+            nx = 4;
+        } else {
+            us[0] = u0 + k; us[1] = u1 - k;
+        }
+    }
+    if (spanV > 2.0f * dv) {
+        const float k = v1 > v0 ? dv : -dv;
+        if (filtered) {
+            const float px = dv * h / spanV;
+            ys[1] = y + px; ys[2] = y + h - px; ys[3] = y + h;
+            vs[0] = vs[1] = v0 + k; vs[2] = vs[3] = v1 - k;
+            ny = 4;
+        } else {
+            vs[0] = v0 + k; vs[1] = v1 - k;
+        }
+    }
+    float verts[9 * 6 * 10];
+    float* o = verts;
+    int tris = 0;
+    for (int j = 0; j + 1 < ny; j++) {
+        for (int i = 0; i + 1 < nx; i++) {
+            const float c[4][4] = {
+                { xs[i],     ys[j],     us[i],     vs[j] },
+                { xs[i + 1], ys[j],     us[i + 1], vs[j] },
+                { xs[i],     ys[j + 1], us[i],     vs[j + 1] },
+                { xs[i + 1], ys[j + 1], us[i + 1], vs[j + 1] },
+            };
+            static const int kOrder[6] = { 0, 1, 2, 2, 1, 3 };
+            for (int k = 0; k < 6; k++) {
+                const float* q = c[kOrder[k]];
+                o[0] = q[0]; o[1] = q[1]; o[2] = 0.0f; o[3] = viewZ; o[4] = q[2]; o[5] = q[3];
+                o[6] = r; o[7] = g; o[8] = b; o[9] = a;
+                o += 10;
+            }
+            tris += 2;
+        }
+    }
+    pD3D->m_pDX->DrawTriangles3D(verts, tris, tex, sampler, MARNI_BLEND_ALPHA, isMask != FALSE);
 #else
     (void)viewZ;
     if (isMask) MarniDrawSceneSprite(x, y, w, h, u0, v0, u1, v1, color, tex);

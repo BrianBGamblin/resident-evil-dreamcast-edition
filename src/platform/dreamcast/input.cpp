@@ -187,6 +187,10 @@ static DWORD ScriptMask(void)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 1000 + value, false };
                         continue;
                     }
+                    if (sscanf(line, "%f SHARP %d", &at, &value) == 2) {        // SHARP PICTURES at a time (A/B; before a new game)
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 2100 + (value != 0), false };
+                        continue;
+                    }
                     if (sscanf(line, "%f SLOWMOVIE %d", &at, &value) == 2) {    // from the start, whatever the time
                         dc_sim_slow_movie_ms = value;
                         continue;
@@ -398,6 +402,11 @@ static DWORD ScriptMask(void)
             if (s_healths[i].value == 3001) { volatile uint32_t* bad = (volatile uint32_t*)0x8C000001; s_crashSink += *bad; *bad = s_crashSink; continue; }
             if (s_healths[i].value == 3002) { for (;;) { } }
             if (s_healths[i].value == 2000) { DebugScript_Typewriter(); continue; }
+            if (s_healths[i].value >= 2100 && s_healths[i].value < 2200) {
+                g_dcSet.sharp = (int8_t)(s_healths[i].value - 2100);
+                printf("[SCRIPT] SHARP PICTURES %s\n", g_dcSet.sharp ? "on" : "off");
+                continue;
+            }
             if (s_healths[i].value >= 1000) { g_dcSet.smooth = (int8_t)(s_healths[i].value - 1000); continue; }
             if (s_healths[i].value == 999) g_playerEntity.healthStatusFlags |= 2;
             else g_playerEntity.health = (short)s_healths[i].value;

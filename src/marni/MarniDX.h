@@ -233,6 +233,9 @@ public:
     // depth-tested and depth-writing, as DrawTriangles3D would have left them. FALSE when
     // the texture needs the translucent list (the caller then takes the usual road).
     bool CanDrawIndexed3D(MarniHandle tex) const;
+    // How far inside its edges a sprite cut from a page must sample to stay off the next piece
+    // (0..1 coordinates); true when `sampler` draws `tex` filtered (then half a texel).
+    bool EdgeInset(MarniHandle tex, MarniSampler sampler, float* du, float* dv) const;
     bool DrawIndexedTris3D(const float* sx, const float* sy, const float* vz,
                            const float* cr, const float* cg, const float* cb,
                            const float* uv, int uvStride, int vtxCount,
