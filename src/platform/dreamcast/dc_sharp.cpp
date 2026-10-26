@@ -43,6 +43,7 @@ struct PvqHeader {
 
 enum { MAX_CAMS = 16 };
 struct Cached { const uint8_t* file; int size; char spill[48]; };   // spill: the key, read at the cut
+char s_pageKey[16][48];     // the pages noted while the room's objspr paks load, read after them
 Cached s_bg[MAX_CAMS], s_page[MAX_CAMS];
 int s_roomSharp = 0;        // this room was loaded with SHARP PICTURES on
 int s_cacheEnd = 0;         // g_bgCacheBuffer bytes the backgrounds hold
@@ -173,6 +174,7 @@ void room_bg_webp_reset(void)
 {
     memset(s_bg, 0, sizeof(s_bg));
     memset(s_page, 0, sizeof(s_page));
+    memset(s_pageKey, 0, sizeof(s_pageKey));
     s_cacheEnd = 0;
     s_roomSharp = g_dcSet.sharp && dc_sharp_have();
     s_reloadWanted = 0;         // a room being loaded takes the setting as it is
@@ -215,10 +217,11 @@ void dc_sharp_bg_end(int cacheBytes)
 // A cut-out page: from the objspr file (`gamePath`) or, for a page inside the room file, by camera
 // (gamePath NULL). Kept in the picture cache behind the backgrounds when there is room; a page
 // that does not fit is read from the disc when its camera comes up.
-void dc_sharp_cache_page(const char* gamePath, int cam)
+void dc_sharp_note_page(const char* gamePath, int cam)
 {
     if (!s_roomSharp || cam < 0 || cam >= MAX_CAMS) return;
     memset(&s_page[cam], 0, sizeof(s_page[cam]));
+    s_pageKey[cam][0] = 0;
     char key[128];
     // (a Battle Game arena's page is its own room file's, SATURN/Stage8/ROOM80x0_M<cam>: the page
     // inside a room file is laid out differently from the campaign room's objspr page)
@@ -228,13 +231,26 @@ void dc_sharp_cache_page(const char* gamePath, int cam)
         if (s_rdtKey[0] == '\0') return;
         snprintf(key, sizeof(key), "%s_M%d", s_rdtKey, cam);
     }
-    uint8_t* at = g_bgCacheBuffer + s_cacheEnd;
-    const int size = ReadPvq(key, at, (int)sizeof(g_bgCacheBuffer) - s_cacheEnd);
-    if (size < 0) snprintf(s_page[cam].spill, sizeof(s_page[cam].spill), "%s", key);
-    if (size <= 0) return;
-    s_page[cam].file = at;
-    s_page[cam].size = size;
-    s_cacheEnd += (size + 31) & ~31;
+    snprintf(s_pageKey[cam], sizeof(s_pageKey[cam]), "%s", key);
+}
+
+// After the room's objspr paks: the noted pages, in camera order - one stretch of the disc
+// (dc/hd_sort.py puts a room's .pvq files together behind its own files), where reading each
+// beside its pak went back and forth between the two for every camera.
+void dc_sharp_cache_pages(void)
+{
+    if (!s_roomSharp) return;
+    for (int cam = 0; cam < MAX_CAMS; cam++) {
+        const char* key = s_pageKey[cam];
+        if (key[0] == '\0') continue;
+        uint8_t* at = g_bgCacheBuffer + s_cacheEnd;
+        const int size = ReadPvq(key, at, (int)sizeof(g_bgCacheBuffer) - s_cacheEnd);
+        if (size < 0) snprintf(s_page[cam].spill, sizeof(s_page[cam].spill), "%s", key);
+        if (size <= 0) continue;
+        s_page[cam].file = at;
+        s_page[cam].size = size;
+        s_cacheEnd += (size + 31) & ~31;
+    }
 }
 
 // A camera's file that did not fit the cache, read now into a buffer of its own for the upload.

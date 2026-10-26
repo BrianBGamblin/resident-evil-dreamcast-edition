@@ -1160,14 +1160,14 @@ void load_room_bg_masks(void) // 0x004759d0
                 } else {
                     room_hd_note_mask(g_maskPathTemplate, camCounter);   // port-only
 #ifdef RE1_DREAMCAST
-                    dc_sharp_cache_page(g_maskPathTemplate, camCounter);
+                    dc_sharp_note_page(g_maskPathTemplate, camCounter);
 #endif
                 }
             }
 #ifdef RE1_DREAMCAST
             // a page kept inside the room file (an arrange room): its sharp file by the room's name
             if (*maskPointer != 0 && (room_file_stage() >= STAGE_ARRANGE_FIRST || g_bSaturnMode))
-                dc_sharp_cache_page(NULL, camCounter);
+                dc_sharp_note_page(NULL, camCounter);
 #endif
 
             totalSize += fileSize;
@@ -1176,4 +1176,7 @@ void load_room_bg_masks(void) // 0x004759d0
             camCounter++;
         } while (camCounter < (int)(unsigned int)g_RdtPointer->cameras_count);
     }
+#ifdef RE1_DREAMCAST
+    dc_sharp_cache_pages();   // SHARP PICTURES: the cut-out pages, after all the paks
+#endif
 }

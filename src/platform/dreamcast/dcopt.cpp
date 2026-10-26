@@ -147,60 +147,104 @@ void Text(int x, int y, uint32_t color, const char* s)
 }
 
 // ---- the options -------------------------------------------------------------
+// The screen is a list of sections (Brian, disc 15: the one long list did not fit without
+// shrinking the picture): the D-pad picks one, A opens it, B goes back. A section's rows
+// change with LEFT / RIGHT (or A), and the row the cursor is on says what it does underneath.
 enum { K_VALUE, K_PERCENT, K_OFFON, K_SHARP, K_SOUND, K_TVMODE, K_SMOOTH, K_LEVEL, K_ATMOS, K_REPORT, K_DEFAULTS,
        K_SAT_ENEMIES, K_SAT_MUSIC, K_SAT_CHRIS, K_SAT_JILL, K_SAT_BATTLE };
-struct Option { const char* label; int8_t* value; int lo, hi, kind; };
-const Option kOptions[] = {
-    { "PICTURE POSITION ACROSS", &g_dcSet.posX,   -16, 16,  K_VALUE },
-    { "PICTURE POSITION DOWN",   &g_dcSet.posY,   -16, 16,  K_VALUE },
-    { "PICTURE WIDTH (PERCENT)", &g_dcSet.width,   80, 100, K_PERCENT },
-    { "PICTURE HEIGHT (PERCENT)",&g_dcSet.height,  80, 100, K_PERCENT },
-    { "TV PICTURE",              &g_dcSet.tv240,   0,  1,   K_TVMODE },
-    { "FLICKER FILTER (480I)",   &g_dcSet.flicker, 0,  1,   K_OFFON },
-    { "SHARP PICTURES",          &g_dcSet.sharp,   0,  1,   K_SHARP },
-    { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  2,   K_SMOOTH },
-    { "SOUND",                   &g_dcSet.mono,    0,  1,   K_SOUND },
-    { "MUSIC VOLUME",            &g_dcSet.volMusic, 0, 15,  K_LEVEL },
-    { "SOUND EFFECTS VOLUME",    &g_dcSet.volSfx,  0,  15,  K_LEVEL },
-    { "DIALOGUE VOLUME",         &g_dcSet.volVoice, 0, 15,  K_LEVEL },
-    { "SUBTITLES",               &g_dcSet.subtitles, 0, 1,  K_OFFON },
-    { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON },
-    { "LOST BROTHERS SCENARIO",  &g_dcSet.brothers, 0, 1,  K_OFFON },
-    { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON },
-    { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON },
-    { "ANALOG RUN (FULL TILT)",  &g_dcSet.analogRun, 0, 1, K_OFFON },
-    { "VIBRATION",               &g_dcSet.rumble,  0,  1,   K_OFFON },
-    { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON },
-    { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON },
-    { "SPEED UP DOORS (A OR B)", &g_dcSet.doorSkip, 0, 1,   K_OFFON },
-    { "ATMOSPHERE",              &g_dcSet.atmos,   0,  3,   K_ATMOS },
-    { "SMOOTH EDGES (NEXT START)", &g_dcSet.edgeAA, 0, 1,  K_OFFON },
-    { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON },
-    { "SPEED REPORT",            NULL,             0,  0,   K_REPORT },
-    { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS },
-};
-const int kOptionCount = (int)(sizeof(kOptions) / sizeof(kOptions[0]));
+struct Option { const char* label; int8_t* value; int lo, hi, kind; const char* help1; const char* help2; };
 
-// The second page (L / R): what the Sega Saturn release added, over the Director's Cut.
+const Option kPicture[] = {
+    { "SHARP PICTURES",          &g_dcSet.sharp,   0,  1,   K_SHARP,
+      "ROOMS, CHARACTERS AND MENUS AT", "TWICE THE DETAIL" },
+    { "PICTURE SMOOTHING",       &g_dcSet.smooth,  0,  2,   K_SMOOTH,
+      "SOFTENS THE ROOM PICTURES, OR", "EVERYTHING (ALL)" },
+    { "SMOOTH EDGES",            &g_dcSet.edgeAA,  0,  1,   K_OFFON,
+      "SMOOTHER EDGES ON THE CHARACTERS", "TAKES EFFECT AT THE NEXT START" },
+    { "TV PICTURE",              &g_dcSet.tv240,   0,  1,   K_TVMODE,
+      "480I OR 240P ON TV CABLES", "(VGA IS ALWAYS 480P)" },
+    { "FLICKER FILTER (480I)",   &g_dcSet.flicker, 0,  1,   K_OFFON,
+      "STEADIES THE PICTURE ON A TV", "IN 480I" },
+    { "POSITION ACROSS",         &g_dcSet.posX,   -16, 16,  K_VALUE,
+      "MOVES THE PICTURE LEFT OR RIGHT", "" },
+    { "POSITION DOWN",           &g_dcSet.posY,   -16, 16,  K_VALUE,
+      "MOVES THE PICTURE UP OR DOWN", "" },
+    { "WIDTH (PERCENT)",         &g_dcSet.width,   80, 100, K_PERCENT,
+      "MAKES THE PICTURE NARROWER", "TO FIT A TV THAT CUTS THE EDGES" },
+    { "HEIGHT (PERCENT)",        &g_dcSet.height,  80, 100, K_PERCENT,
+      "MAKES THE PICTURE SHORTER", "TO FIT A TV THAT CUTS THE EDGES" },
+};
+const Option kSound[] = {
+    { "SOUND",                   &g_dcSet.mono,    0,  1,   K_SOUND,
+      "STEREO, OR THE SAME SOUND FROM", "BOTH SPEAKERS" },
+    { "MUSIC VOLUME",            &g_dcSet.volMusic, 0, 15,  K_LEVEL,
+      "100 IS THE GAME'S OWN LEVEL", "" },
+    { "SOUND EFFECTS VOLUME",    &g_dcSet.volSfx,  0,  15,  K_LEVEL,
+      "100 IS THE GAME'S OWN LEVEL", "" },
+    { "DIALOGUE VOLUME",         &g_dcSet.volVoice, 0, 15,  K_LEVEL,
+      "100 IS THE GAME'S OWN LEVEL", "" },
+    { "SUBTITLES",               &g_dcSet.subtitles, 0, 1,  K_OFFON,
+      "THE SPOKEN LINES WRITTEN AT THE", "FOOT OF THE PICTURE" },
+};
+const Option kController[] = {
+    { "SWAP A AND B",            &g_dcSet.swapAB,  0,  1,   K_OFFON,
+      "A AND B TRADE PLACES", "" },
+    { "SWAP L AND R",            &g_dcSet.swapLR,  0,  1,   K_OFFON,
+      "THE TRIGGERS TRADE PLACES", "" },
+    { "ANALOG RUN (FULL TILT)",  &g_dcSet.analogRun, 0, 1, K_OFFON,
+      "THE STICK PUSHED ALL THE WAY", "FORWARD RUNS" },
+    { "VIBRATION",               &g_dcSet.rumble,  0,  1,   K_OFFON,
+      "THE VIBRATION PACK KICKS WITH", "A SHOT AND A HIT" },
+    { "VMU HEARTBEAT",           &g_dcSet.vmuBeat, 0,  1,   K_OFFON,
+      "YOUR CONDITION ON THE MEMORY", "CARD'S SCREEN" },
+};
+const Option kGame[] = {
+    { "ATMOSPHERE",              &g_dcSet.atmos,   0,  3,   K_ATMOS,
+      "LAMPLIGHT, MIST, ECHO AND THE", "STORM OUTSIDE (ULTRA)" },
+    { "INTRO MOVIES",            &g_dcSet.intro,   0,  1,   K_OFFON,
+      "THE LOGO AND TITLE MOVIES", "AT START-UP" },
+    { "LOAD DURING DOORS",       &g_dcSet.loadDoors, 0, 1,  K_OFFON,
+      "THE NEXT ROOM LOADS WHILE ITS", "DOOR OPENS" },
+    { "SPEED UP DOORS (A OR B)", &g_dcSet.doorSkip, 0, 1,   K_OFFON,
+      "A OR B ENDS A DOOR EARLY", "" },
+    { "LOST BROTHERS SCENARIO",  &g_dcSet.brothers, 0, 1,  K_OFFON,
+      "BRIAN AND KYLE ARE IN THE GAME", "" },
+};
 const Option kSaturnOptions[] = {
-    { "SATURN ENEMIES",          &g_dcSet.satEnemies, 0, 1, K_SAT_ENEMIES },
-    { "SATURN MUSIC",            &g_dcSet.satMusic,   0, 1, K_SAT_MUSIC },
-    { "CHRIS OUTFIT",            &g_dcSet.satChris,   0, 1, K_SAT_CHRIS },
-    { "JILL OUTFIT",             &g_dcSet.satJill,    0, 1, K_SAT_JILL },
-    { "BATTLE GAME",             NULL,                0, 0, K_SAT_BATTLE },
+    { "SATURN ENEMIES",          &g_dcSet.satEnemies, 0, 1, K_SAT_ENEMIES,
+      "TICKS IN THE UNDERGROUND, AND A", "SECOND TYRANT IN THE LAB (CHRIS)" },
+    { "SATURN MUSIC",            &g_dcSet.satMusic,   0, 1, K_SAT_MUSIC,
+      "THE MUSIC OF THE SATURN RELEASE,", "PLAYED BY ITS OWN SOUND CHIP" },
+    { "CHRIS OUTFIT",            &g_dcSet.satChris,   0, 1, K_SAT_CHRIS,
+      "THE OUTFIT ONLY THE SATURN HAD", "FROM THE NEXT ROOM ON" },
+    { "JILL OUTFIT",             &g_dcSet.satJill,    0, 1, K_SAT_JILL,
+      "THE OUTFIT ONLY THE SATURN HAD", "FROM THE NEXT ROOM ON" },
+    { "BATTLE GAME",             NULL,                0, 0, K_SAT_BATTLE,
+      "15 ROOMS, A SET LOADOUT, ZOMBIE", "WESKER AND A GOLDEN TYRANT" },
 };
-const int kSaturnCount = (int)(sizeof(kSaturnOptions) / sizeof(kSaturnOptions[0]));
-
-// What each row says under the list, two lines of at most 34 letters.
-const char* const kSaturnHelp[][2] = {
-    { "TICKS IN THE UNDERGROUND, AND A", "SECOND TYRANT IN THE LAB (CHRIS)" },
-    { "THE MUSIC OF THE SATURN RELEASE,", "PLAYED BY ITS OWN SOUND CHIP" },
-    { "THE OUTFIT ONLY THE SATURN HAD", "FROM THE NEXT ROOM ON" },
-    { "THE OUTFIT ONLY THE SATURN HAD", "FROM THE NEXT ROOM ON" },
-    { "15 ROOMS, A SET LOADOUT, ZOMBIE", "WESKER AND A GOLDEN TYRANT" },
+const Option kTools[] = {
+    { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON,
+      "TIMING BARS AT THE TOP OF THE", "PICTURE" },
+    { "SPEED REPORT",            NULL,             0,  0,   K_REPORT,
+      "20 SECONDS OF PLAY MEASURED, TO", "PHOTOGRAPH" },
+    { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS,
+      "EVERY OPTION BACK AS IT CAME", "" },
 };
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+struct Section { const char* name; const char* note; const Option* rows; int count; };
+const Section kSections[] = {
+    { "PICTURE",             "SHARP PICTURES, POSITION, TV",   kPicture,       COUNT(kPicture) },
+    { "SOUND",               "VOLUMES, STEREO, SUBTITLES",     kSound,         COUNT(kSound) },
+    { "CONTROLLER",          "BUTTONS, RUNNING, VIBRATION",    kController,    COUNT(kController) },
+    { "GAME",                "ATMOSPHERE, DOORS, MOVIES",      kGame,          COUNT(kGame) },
+    { "SEGA SATURN CONTENT", "WHAT THE SATURN RELEASE ADDED",  kSaturnOptions, COUNT(kSaturnOptions) },
+    { "TOOLS",               "METER, SPEED REPORT, DEFAULTS",  kTools,         COUNT(kTools) },
+};
+const int kSectionCount = COUNT(kSections);
+const int SATURN_SECTION = 4;
 
-int s_page = 0;     // 0 DREAMCAST OPTIONS, 1 SEGA SATURN CONTENT
+int s_section = -1;         // the section open, -1 the list of sections
+int s_sectionCursor = 0;    // the section the list's cursor is on
 bool s_battleGo = false;    // BATTLE GAME was started from the page; the title takes it
 
 // A Saturn row the disc has no data for cannot be changed, and says so.
@@ -277,6 +321,9 @@ void Close(void)
 
 void Change(const Option& o, int dir)
 {
+#ifdef RE1_DC_TRACE
+    printf("[DCOPT] change %s value %p available %d\n", o.label, (void*)o.value, (int)Available(o));
+#endif
     if (o.value == NULL || !Available(o)) return;
     if (o.kind == K_TVMODE && vid_check_cable() == CT_VGA) return;   // nothing to choose on VGA
     int v = *o.value + dir;
@@ -287,6 +334,9 @@ void Change(const Option& o, int dir)
         if (v > o.hi) v = o.hi;
     }
     *o.value = (int8_t)v;
+#ifdef RE1_DC_TRACE
+    printf("[DCOPT] %s -> %d (kind %d)\n", o.label, v, o.kind);
+#endif
     dcopt_apply();
 }
 
@@ -492,11 +542,23 @@ bool dcopt_active(void)
         s_requested = false;
         s_open = true;
         s_cursor = 0;
+        s_section = -1;
+        s_sectionCursor = 0;
         s_sharpAtOpen = g_dcSet.sharp;
         s_prevButtons = 0xFFFFFFFFu;   // nothing counts as newly pressed on the first frame
     }
     s_requested = false;
     return s_open || s_report == REPORT_SHOWING;
+}
+
+// The Saturn section lists only the parts this disc carries, so it never looks unfinished; with
+// none of them it is not in the list at all.
+int SaturnShown(int* shown)
+{
+    int n = 0;
+    for (int i = 0; i < COUNT(kSaturnOptions); i++)
+        if (Available(kSaturnOptions[i])) shown[n++] = i;
+    return n;
 }
 
 void dcopt_frame(void)
@@ -512,20 +574,60 @@ void dcopt_frame(void)
     else if (sideways && ms >= s_repeatAt) { pressed |= sideways; s_repeatAt = ms + 90; }
     s_prevButtons = now;
 #ifdef RE1_DC_TRACE
-    if (pressed) printf("[DCOPT] pressed 0x%lx at row %d\n", (unsigned long)pressed, s_cursor);
+    if (pressed) printf("[DCOPT] pressed 0x%lx in section %d at row %d\n", (unsigned long)pressed, s_section, s_cursor);
 #endif
 
-    // L or R turns the page (the cursor goes to its top)
-    if (pressed & (DC_TRIG_L | DC_TRIG_R)) { s_page ^= 1; s_cursor = 0; }
-    // the Saturn page lists only the parts this disc carries, so it never looks unfinished
-    int shown[kOptionCount > kSaturnCount ? kOptionCount : kSaturnCount];
+    int satShown[COUNT(kSaturnOptions)];
+    const int satCount = SaturnShown(satShown);
+    // the sections in the list (the Saturn one only when the disc carries some of it)
+    int sections[COUNT(kSections)];
+    int sectionCount = 0;
+    for (int i = 0; i < kSectionCount; i++)
+        if (i != SATURN_SECTION || satCount > 0) sections[sectionCount++] = i;
+    if (s_sectionCursor >= sectionCount) s_sectionCursor = 0;
+
+    MarniDX* dx = Marni_DX();
+    if (s_section < 0) {
+        // ---- the list of sections ----
+        if (pressed & CONT_DPAD_UP)   s_sectionCursor = (s_sectionCursor + sectionCount - 1) % sectionCount;
+        if (pressed & CONT_DPAD_DOWN) s_sectionCursor = (s_sectionCursor + 1) % sectionCount;
+        if (pressed & (CONT_A | CONT_DPAD_RIGHT)) { s_section = sections[s_sectionCursor]; s_cursor = 0; return; }
+        if (pressed & (CONT_B | CONT_START)) { Close(); return; }
+
+        dx->Clear(0.0f, 0.0f, 0.0f, 1.0f);
+        // a frame around the whole 640x480 picture, to judge position and size by
+        dx->DrawRect(0, 0, 640, 2, 0xFF606060u);
+        dx->DrawRect(0, 478, 640, 2, 0xFF606060u);
+        dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
+        dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
+        Text(40, 30, COL_TITLE, "DREAMCAST OPTIONS");
+        dx->DrawRect(40, 50, 272, 2, 0xFFE04040u);
+        for (int i = 0; i < sectionCount; i++) {
+            const int y = 90 + i * 40;
+            const bool at = i == s_sectionCursor;
+            if (at) Text(40, y, COL_SELECT, ">");
+            Text(64, y, at ? COL_SELECT : COL_TEXT, kSections[sections[i]].name);
+        }
+        Text(64, 360, COL_TEXT, kSections[sections[s_sectionCursor]].note);
+        Text(40, 436, COL_DIM, "UP/DOWN CHOOSE   A OPEN");
+        Text(40, 456, COL_DIM, "B CLOSE");
+        dx->Present();
+        return;
+    }
+
+    // ---- one section ----
+    const Section& sec = kSections[s_section];
+    int shown[16];
     int count = 0;
-    for (int i = 0; i < (s_page ? kSaturnCount : kOptionCount); i++)
-        if (!s_page || Available(kSaturnOptions[i])) shown[count++] = i;
-    const Option* const rows = s_page ? kSaturnOptions : kOptions;
+    if (s_section == SATURN_SECTION) {
+        for (int i = 0; i < satCount; i++) shown[count++] = satShown[i];
+    } else {
+        for (int i = 0; i < sec.count; i++) shown[count++] = i;
+    }
+    if (count == 0) { s_section = -1; return; }
     if (s_cursor >= count) s_cursor = 0;
 
-    const Option& o = rows[shown[s_cursor]];
+    const Option& o = sec.rows[shown[s_cursor]];
     if (pressed & CONT_DPAD_UP)   s_cursor = (s_cursor + count - 1) % count;
     if (pressed & CONT_DPAD_DOWN) s_cursor = (s_cursor + 1) % count;
     if (pressed & CONT_DPAD_LEFT)  Change(o, -1);
@@ -533,7 +635,7 @@ void dcopt_frame(void)
     if (pressed & CONT_A) {
         if (o.kind == K_REPORT) { Close(); StartReport(); return; }
         else if (o.kind == K_DEFAULTS) {
-            // the Saturn page and the Battle Game's opening are not "settings" to undo
+            // the Saturn content and the Battle Game's opening are not "settings" to undo
             const DcSettings keep = g_dcSet;
             g_dcSet = kDefaults;
             g_dcSet.satEnemies = keep.satEnemies; g_dcSet.satMusic = keep.satMusic;
@@ -545,51 +647,43 @@ void dcopt_frame(void)
         }
         else Change(o, +1);
     }
-    if (pressed & (CONT_B | CONT_START)) { Close(); return; }
+    if (pressed & CONT_B) { s_section = -1; return; }
+    if (pressed & CONT_START) { Close(); return; }
 
-    MarniDX* dx = Marni_DX();
     dx->Clear(0.0f, 0.0f, 0.0f, 1.0f);
-    // a frame around the whole 640x480 picture, to judge position and size by
     dx->DrawRect(0, 0, 640, 2, 0xFF606060u);
     dx->DrawRect(0, 478, 640, 2, 0xFF606060u);
     dx->DrawRect(0, 0, 2, 480, 0xFF606060u);
     dx->DrawRect(638, 0, 2, 480, 0xFF606060u);
-
-    // the two pages as tabs: the open one in red, the other dim
-    Text(24, 14, s_page == 0 ? COL_TITLE : COL_DIM, "DREAMCAST OPTIONS");
-    Text(312, 14, s_page == 1 ? COL_TITLE : COL_DIM, "SEGA SATURN CONTENT");
-    dx->DrawRect(s_page == 0 ? 24 : 312, 32, s_page == 0 ? 272 : 304, 2, 0xFFE04040u);
-    const int pitch = s_page ? 26 : 15;      // the Saturn page's five rows spread out
+    Text(40, 14, COL_DIM, "DREAMCAST OPTIONS");
+    Text(40, 34, COL_TITLE, sec.name);
+    dx->DrawRect(40, 54, (int)strlen(sec.name) * 16, 2, 0xFFE04040u);
     for (int i = 0; i < count; i++) {
-        const int y = (s_page ? 60 : 40) + i * pitch;     // 27 rows above the help line at 456
-        const Option& r = rows[shown[i]];
+        const int y = 76 + i * 28;          // nine rows at most, above the help at 352
+        const Option& r = sec.rows[shown[i]];
         const bool can = Available(r);
         const uint32_t color = (i == s_cursor) ? (can ? COL_SELECT : COL_TEXT) : (can ? COL_TEXT : COL_DIM);
         if (i == s_cursor) Text(40, y, COL_SELECT, ">");
         Text(64, y, color, r.label);
         char value[24];
         ValueText(r, value, sizeof(value));
-        Text(480, y, color, value);
+        Text(624 - (int)strlen(value) * 16, y, color, value);
     }
-    if (s_page) {
-        // what the row is, or why it cannot be had
-        const char* l1;
-        const char* l2;
-        if (!dc_saturn_have_battle() && !dc_saturn_have_enemies() && !dc_saturn_have_music() &&
-            !dc_saturn_have_outfit(0) && !dc_saturn_have_outfit(1)) {
-            l1 = "THIS DISC HAS NO SATURN DATA:"; l2 = "IT IS BUILT FROM A SATURN DISC";
-        } else if (!Available(o)) {
-            l1 = "THE SATURN DATA ON THIS DISC"; l2 = "DOES NOT HAVE THIS PART";
-        } else if (o.kind == K_SAT_BATTLE && !g_dcSet.satBattle) {
-            l1 = "FINISH THE GAME ONCE TO OPEN IT"; l2 = "(ANY ENDING), AS ON THE SATURN";
-        } else if (o.kind == K_SAT_BATTLE && !dc_title_menu) {
-            l1 = "IT STARTS FROM THE TITLE MENU:"; l2 = "OPEN THIS PAGE THERE";
-        } else {
-            l1 = kSaturnHelp[shown[s_cursor]][0]; l2 = kSaturnHelp[shown[s_cursor]][1];
-        }
-        Text(64, 340, COL_TEXT, l1);
-        Text(64, 360, COL_TEXT, l2);
+    // what the row does, or why it cannot be changed now
+    const char* l1 = o.help1;
+    const char* l2 = o.help2;
+    if (!Available(o)) {
+        l1 = "THIS DISC DOES NOT HAVE IT"; l2 = "";
+    } else if (o.kind == K_SAT_BATTLE && !g_dcSet.satBattle) {
+        l1 = "FINISH THE GAME ONCE TO OPEN IT"; l2 = "(ANY ENDING), AS ON THE SATURN";
+    } else if (o.kind == K_SAT_BATTLE && !dc_title_menu) {
+        l1 = "IT STARTS FROM THE TITLE MENU:"; l2 = "OPEN THESE OPTIONS THERE";
+    } else if (o.kind == K_SHARP && !dc_title_menu) {
+        l2 = "(CHARACTERS: FROM THE NEXT DOOR)";
     }
-    Text(40, 456, COL_DIM, "LEFT/RIGHT CHANGE  B CLOSE  L/R PAGE");
+    Text(64, 352, COL_TEXT, l1);
+    Text(64, 372, COL_TEXT, l2);
+    Text(40, 436, COL_DIM, "LEFT/RIGHT CHANGE");
+    Text(40, 456, COL_DIM, "B BACK   START CLOSE");
     dx->Present();
 }

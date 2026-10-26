@@ -81,11 +81,11 @@ PATH=/mingw64/bin:$PATH "$K/utils/makeip/makeip.exe" -f -g "RESIDENT EVIL" -c "C
 # The disc's own file index (dc/disc_index.py): a placeholder first on the disc, filled in once
 # mkisofs has decided where everything goes. The game reads it once and never reads a directory.
 dd if=/dev/zero of=$R/dcindex.bin bs=16 count=$(( $(find $R | wc -l) + 80 )) 2>/dev/null
-echo "$R/dcindex.bin 2000000" > $D/sort.tmp
+echo "$R/dcindex.bin 128000000" > $D/sort.tmp   # above every weight, hd_sort.py's 64x ones too
 # files in the order the game uses them (dc/disc_order.py), so a load is one stretch of the disc
-if [ -f dc/layout_sort.txt ]; then cat dc/layout_sort.txt >> $D/sort.tmp; fi
-# the SHARP PICTURES files beside the ones they stand in for (dc/hd_sort.py)
-if [ -f dc/layout_sort.txt ] && [ -d $R/HD ]; then /mingw64/bin/python dc/hd_sort.py dc/layout_sort.txt >> $D/sort.tmp; fi
+# with SHARP PICTURES on the disc, dc/hd_sort.py writes the order with each group's .pvq files in it
+if [ -f dc/layout_sort.txt ] && [ -d $R/HD ]; then /mingw64/bin/python dc/hd_sort.py dc/layout_sort.txt >> $D/sort.tmp
+elif [ -f dc/layout_sort.txt ]; then cat dc/layout_sort.txt >> $D/sort.tmp; fi
 "$BD/mkisofs.exe" -C 0,11702 -V RE1 -G $D/IP.BIN -r -J -l -quiet -m '.*.stamp' -sort $D/sort.tmp -o $D/$N.iso $R
 /mingw64/bin/python dc/disc_index.py $D/$N.iso
 "$BD/cdi4dc.exe" $D/$N.iso $D/$N.cdi > /dev/null

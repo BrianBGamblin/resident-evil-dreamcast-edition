@@ -23,10 +23,12 @@ void dc_sharp_disarm(void);         // drop the armed texture (after the upload,
 
 // Room.cpp, as a room's pictures are cached: a background's .pvq into dst (room bytes free there),
 // returning the bytes it takes (0: none - load the .pak); then where the backgrounds end; then each
-// camera's cut-out page (gamePath NULL: the page kept inside the room file).
+// camera's cut-out page is noted (gamePath NULL: the page kept inside the room file) and all are
+// read after the room's objspr paks.
 int dc_sharp_cache_bg(const char* gamePath, int cam, void* dst, int room);
 void dc_sharp_bg_end(int cacheBytes);
-void dc_sharp_cache_page(const char* gamePath, int cam);
+void dc_sharp_note_page(const char* gamePath, int cam);
+void dc_sharp_cache_pages(void);        // after the room's objspr paks: every noted page
 
 // Room.cpp, as a camera is shown: arm its sharp background (and write the w x h stand-in picture
 // to ps1) or its cut-out page. 0: none - the game's own picture goes up as before.
