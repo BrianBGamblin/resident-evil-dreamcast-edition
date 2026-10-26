@@ -1072,9 +1072,6 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
             if (strcasecmp(base, t.name) == 0) nb.trim = t.mb;
         for (const char* d : kDry)
             if (strcasecmp(base, d) == 0) nb.dry = true;
-        // ULTRA's wind is outside the glass, not in the room: through the main hall's 2.6 s echo the
-        // gusts turned to a dull drag (Brian, disc 13: "like someone is moving a shelf on carpet")
-        if (strstr(norm, "/atmos/wnd") != NULL) nb.dry = true;
     }
     uint32_t dataBytes = 0;
     if (!ParseWav(fd, nb, &dataBytes)) {
@@ -1120,7 +1117,7 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                 // on 16-bit sounds below 44.1 kHz, scaled down as a whole if it would clip. Two passes
                 // in place: the peak, then each sample from the originals kept a step behind.
                 // Not ULTRA's storm: made for the chip at its own low rates, where the lift lands on the top
-                // of a narrow band (the wind's 2.5-3.7 kHz at 7.35 kHz: a grit on the gusts).
+                // of a narrow band (a grit on the old wind gusts, now gone).
                 if (dc_audio_clear && nb.bytesPerSample == 2 && nb.sampleRate < 44100 && nb.totalFrames > 2 &&
                     strstr(norm, "/atmos/") == NULL) {
                     int16_t* smp = (int16_t*)out;

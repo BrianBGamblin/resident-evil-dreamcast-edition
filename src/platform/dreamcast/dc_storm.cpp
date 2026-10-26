@@ -1,10 +1,11 @@
 // dc_storm.cpp - the living house (ATMOSPHERE ULTRA): a storm outside, the old building settling.
 //
 // Now and then one sound of the house plays, chosen for where the player is
-// (dc_atmos_place): indoors a creak from another room, wind at the windows, thunder rolling far
-// off, rarely a groan through the wall; where this shot shows a big window, sometimes a strike -
-// the window blazes (dc_atmos_lightning) and its thunder follows a second or two later; outdoors
-// the wind and the strikes light the whole sky; below ground only the deepest thunder, faint.
+// (dc_atmos_place): indoors a creak from another room, thunder rolling far off, rarely a groan
+// through the wall; where this shot shows a big window, sometimes a strike - the window blazes
+// (dc_atmos_lightning) and its thunder follows a second or two later; outdoors the strikes light
+// the whole sky; below ground only the deepest thunder, faint. No wind (Brian, disc 15: "take all
+// wind sfx out that we added because it just does not seem to sound professional enough").
 // The labs are sealed: nothing. Never during a cutscene, a line of dialogue, a menu or a door.
 //
 // A strike seen through a window lights it, and its thunder follows as a real one would: the nearer,
@@ -13,20 +14,15 @@
 // faint glow (Brian, disc 13: "lets have the lightning sound make sense with the flashing light").
 //
 // The storm is heard best where no music plays (Brian, disc 12): there the house speaks more
-// often, its thunder and wind 3 dB louder (disc 13), and in a room open to it (dc_atmos_open: out in it, or big windows onto it - the main
-// hall, upstairs and down) the wind outside is heard all the time - the window gusts one after
-// another, on a channel of their own - and the thunder comes every 12-30 s. Under music the house
-// keeps quiet, 50-100 s apart. The wind goes for a menu, a door, a movie or music, and comes back
-// after. (A steady 10 s wind loop came first: on the TV it read as rain - Brian: "lets also get rid
-// of the rain sfx it does not work like i thought it would".) Nothing speaks in the first seconds
-// of a room.
+// often, its thunder 3 dB louder (disc 13), and in a room open to it (dc_atmos_open: out in it, or
+// big windows onto it - the main hall, upstairs and down) the thunder comes every 12-30 s. Under
+// music the house keeps quiet, 50-100 s apart. Nothing speaks in the first seconds of a room.
 //
 // The sounds are CC0 recordings, cut and treated by tools/atmos_sfx.py (sources in
 // docs/atmos_sounds_sources.txt), in Sound/atmos/ on the disc; the groans are the game's own.
 // They load on the sound thread like the dialogue (audio.cpp: "/atmos/"), one at a time, each
-// read once whole onto the sound chip (the thunder at 4.41 kHz, the wind at 14.7 kHz: under its
-// 65534 frames), never streamed: nothing held in main RAM, no reads racing the music's. The wind
-// is outside the glass: no room echo on it (audio.cpp).
+// read once whole onto the sound chip (the thunder at 4.41 kHz: under its 65534 frames), never
+// streamed: nothing held in main RAM, no reads racing the music's.
 #include <kos.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,12 +41,11 @@ void dc_atmos_lightning_hold(int ms);
 
 namespace {
 
-enum { FAR, NEAR, WIND, CREAK, MOAN, KINDS };
+enum { FAR, NEAR, CREAK, MOAN, KINDS };
 struct Kind { const char* stem; int count; int vol; };      // vol: millibels under full scale
 const Kind kKinds[KINDS] = {
     { "thf", 3,  -700 },    // thunder through the walls
     { "thn", 4,  -600 },    // a strike's thunder through the glass (peaks near -11 dBFS: under the dialogue)
-    { "wnd", 4,  -400 },    // a gust at the windows (disc 14: +6 dB, "i just dont hear the wind")
     { "crk", 3, -1200 },    // the house settling
     { "mon", 2, -1500 },    // a groan next door
 };
@@ -61,19 +56,8 @@ uint32_t s_thunderAt = 0;   // a strike's thunder, waiting for its sound to cros
 int s_thunderKind = 0, s_thunderVol = 0, s_thunderPan = 0;
 int s_last[KINDS];          // the one each kind played last (never twice running)
 
-// The wind outside, all the time (see the top): the gusts one after another, on a channel of their
-// own. Levels in millibels; -10000 is off. It only blows where no music plays. Disc 14
-// (Brian: "i just dont hear the wind ... maybe its to low"): the gusts sat 12 dB under the thunder; 6 dB up.
-const int WIND_WINDOWS = -400, WIND_OUTDOORS = -150, WIND_UNDER_VOICE = -600, WIND_OFF = -10000;
-int s_windWant = WIND_OFF;  // where the room wants it (dc_storm_tick)
-uint32_t s_windSeen = 0;    // the last room frame that asked
-// Each gust is 4.4 s (1.2 s up, 1.8 s down: tools/atmos_sfx.py); the next one swells in as the last
-// one dies away, so two can sound at once.
-const uint32_t GUST_MS = 4400;
-struct Gust { int bank; int trim; int level; uint32_t start; };
-Gust s_gusts[2];            // bank 0 = none; trim: this gust a little up or down from the next
-int s_lastGust = 0;
-uint32_t s_gustNext = 0, s_stepMs = 0;
+uint32_t s_roomSeen = 0;    // the last room frame (dc_storm_tick): a gap is a door, a menu, a movie
+uint32_t s_stepMs = 0;
 int s_music = 0;            // dc_audio_music_audible, a few times a second
 uint32_t s_musicMs = 0;
 uint32_t s_quietSince = 0;  // when the game last became Quiet() (0 = it is not)
@@ -140,25 +124,21 @@ int Pick(int place, int open)
     if (open == 1 && (place == 1 || place == 2)) {     // the storm at the glass: mostly thunder
         if (r < 35) return NEAR;
         if (r < 72) return FAR;
-        if (r < 86) return s_music ? WIND : FAR;    // with no music the gusts are running already
-        if (r < 96 || !groans) return CREAK;
+        if (r < 90 || !groans) return CREAK;
         return MOAN;
     }
     switch (place) {
     case 1:     // indoors, no window in view
-        if (r < 35) return CREAK;
-        if (r < 60) return WIND;
-        if (r < 88 || !groans) return FAR;
+        if (r < 45) return CREAK;
+        if (r < 85 || !groans) return FAR;
         return MOAN;
     case 2:     // indoors, a big window in this shot
-        if (r < 30) return NEAR;
-        if (r < 50) return CREAK;
-        if (r < 72) return WIND;
-        if (r < 92 || !groans) return FAR;
+        if (r < 35) return NEAR;
+        if (r < 60) return CREAK;
+        if (r < 90 || !groans) return FAR;
         return MOAN;
     case 3:     // outdoors
-        if (r < 45) return WIND;
-        if (r < 85) return NEAR;
+        if (r < 65) return NEAR;
         return FAR;
     case 4:     // below ground: the storm overhead, felt more than heard
         return r < 50 ? FAR : -1;
@@ -180,7 +160,7 @@ void dc_storm_tick(uint32_t now)
         s_bank = 0;
     }
     // a gap in the room frames (a door, a menu, a movie): a room coming up, its music still to start
-    if (now - s_windSeen > 300) {
+    if (now - s_roomSeen > 300) {
         s_enterMs = now;
         s_quietSince = 0;
         s_thunderAt = 0;        // a strike's thunder is not heard in the next room
@@ -191,18 +171,12 @@ void dc_storm_tick(uint32_t now)
     }
     const int place = dc_atmos_place();
     const int open = dc_atmos_open();
-    // the wind outside: where the room is open to the storm and nothing else is playing over it
-    s_windWant = WIND_OFF;
-    if (open != 0 && !s_music && now - s_enterMs >= 2000 && (g_main_state_flags & SCENE) == 0) {
-        s_windWant = open == 2 ? WIND_OUTDOORS : WIND_WINDOWS;
-        if (g_main_state_flags & (MSF_VOICE_PLAYING | MSF_CAMERA_LOCK)) s_windWant += WIND_UNDER_VOICE;
-    }
-    s_windSeen = now;
+    s_roomSeen = now;
     // into such a room from a long wait set elsewhere: the storm does not keep it waiting
     if (open != 0 && !s_music && s_next != 0 && (int32_t)(s_next - now) > 30000) s_next = now + (uint32_t)Rand(6000, 15000);
 
-    // where no music plays, the thunder and the wind 3 dB up (Brian, disc 13: "in areas where there is
-    // no music ... thunder and wind sfx is louder"), and the thunder 3 dB more where the windows are
+    // where no music plays, the thunder 3 dB up (Brian, disc 13: "in areas where there is no music ...
+    // thunder and wind sfx is louder"), and 3 dB more where the windows are
     // ("thunder needs to be a bit louder in the main hall"): a close strike there peaks near -5 dBFS
     const int quietUp = s_music ? 0 : 300;
     const int thunderUp = quietUp + (open == 1 ? 300 : 0);
@@ -238,69 +212,11 @@ void dc_storm_tick(uint32_t now)
         return;
     }
     // below ground the thunder is far and faint
-    Play(kind, kKinds[kind].vol + Rand(-300, 150) - (place == 4 ? 900 : 0) + (kind == FAR ? thunderUp : kind == WIND ? quietUp : 0),
+    Play(kind, kKinds[kind].vol + Rand(-300, 150) - (place == 4 ? 900 : 0) + (kind == FAR ? thunderUp : 0),
          Rand(-2500, 2500));
 }
 
-// Every pass of the main loop (main.cpp): the wind outside, gust after gust, which also has to go
-// down when no room is drawn (a menu, a door, a movie: dc_storm_tick is not called then).
-void dc_storm_frame(void)
-{
-    if (g_pDirectSound == NULL) return;
-    const uint32_t now = (uint32_t)timer_ms_gettime64();
-    if (now - s_stepMs < 50) return;
-    s_stepMs = now;
-    const int want = g_dcSet.atmos < 3 || now - s_windSeen > 300 ? WIND_OFF : s_windWant;
-    int slot = -1;
-    for (int i = 0; i < 2; i++) {
-        Gust& g = s_gusts[i];
-        if (g.bank != 0 && g_pDirectSound->GetStatus(g.bank) == 0) {
-            g_pDirectSound->DestroySound(g.bank);
-            g.bank = 0;
-            // gone at once: there was no room on the chip for it - not again for a while
-            if (now - g.start < 1000) s_gustNext = now + 20000;
-        }
-        if (g.bank == 0) {
-            slot = i;
-            continue;
-        }
-        // with the room: away within a second when it no longer wants the wind, slowly under a voice
-        const int target = want == WIND_OFF ? -4500 : want + g.trim;
-        const int down = want == WIND_OFF ? 150 : 30;
-        const int was = g.level;
-        if (g.level < target) g.level = g.level + 30 < target ? g.level + 30 : target;
-        else if (g.level > target) g.level = g.level - down > target ? g.level - down : target;
-        if (g.level != was) g_pDirectSound->SetVol(g.bank, g.level);
-        if (want == WIND_OFF && g.level <= -4500) {
-            g_pDirectSound->DestroySound(g.bank);
-            g.bank = 0;
-        }
-    }
-    if (want == WIND_OFF || slot < 0 || (int32_t)(now - s_gustNext) < 0) return;
-    // the next gust: never the one just heard (each swells in and dies away on its own)
-    int n = Rand(1, kKinds[WIND].count);
-    if (n == s_lastGust) n = n % kKinds[WIND].count + 1;
-    s_lastGust = n;
-    char path[64];
-    snprintf(path, sizeof(path), GAME_DATA_ROOT "sound\\atmos\\wnd%d.wav", n);
-    Gust& g = s_gusts[slot];
-    g.bank = g_pDirectSound->CreateSound(path);
-    if (g.bank == 0) {
-        s_gustNext = now + 20000;
-        return;
-    }
-    g.start = now;
-    g.trim = Rand(-250, 150);
-    g.level = want + g.trim;
-    g_pDirectSound->SetVol(g.bank, g.level);
-    g_pDirectSound->SetPan(g.bank, Rand(-3000, 3000));
-    g_pDirectSound->PlaySound(g.bank, 0);
-    // the next one comes in as this one dies away (its last 1.8 s), now and then a moment after
-    s_gustNext = now + GUST_MS + (uint32_t)Rand(-2200, 600);
-    printf("[STORM] wind outside: wnd%d at %d mB (flags %08x)\n", n, g.level, (unsigned)g_main_state_flags);
-}
-
-// A test script's "STORM <kind>": that event now (0 far, 1 strike, 2 wind, 3 creak, 4 groan;
+// A test script's "STORM <kind>": that event now (0 far, 1 strike, 2 creak, 3 groan;
 // 5 a far strike's glow and its roll; 9 a strike's light held for 30 s, to photograph).
 void dc_storm_test(int kind)
 {

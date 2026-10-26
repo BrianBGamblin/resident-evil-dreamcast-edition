@@ -46,7 +46,6 @@ void audio_trace_flush(void);   // audio.cpp
 void dc_vmu_lcd_start(void);    // vmu_lcd.cpp
 void dc_coop_install(void);     // platform.cpp
 void dc_rumble_tick(void);      // rumble.cpp
-void dc_storm_frame(void);      // dc_storm.cpp: ULTRA's wind outside
 extern "C" void dc_aligncheck_dump(void);    // aligncheck.c (prints only in an -AlignCheck build)
 
 static void* game_main(void*)
@@ -101,7 +100,6 @@ static void* game_main(void*)
         plat_input_poll();
         audio_trace_flush();
         dc_rumble_tick();
-        dc_storm_frame();
         if (g_bQuitFlag) break;
 
         // Dreamcast Options (or a speed report) owns the frame: the game waits.

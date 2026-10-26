@@ -99,7 +99,7 @@ GAME_PICKS = [
 SHIP = {
     "thun_far1": "thf1", "thun_far2": "thf2", "thun_far3": "thf3",
     "thun_near1": "thn1", "thun_near2": "thn2", "thun_near3": "thn3", "thun_near5": "thn4",
-    "wind_gst1": "wnd1", "wind_gst2": "wnd2", "wind_gst4": "wnd3", "wind_gst5": "wnd4",
+    # (the wind gusts wnd1-4 shipped until disc 15 - Brian: "take all wind sfx out that we added")
     # 10/19, disc 12 test: Brian did not like crk1 or crk3 (shipped as crk1, crk2) - "lets get rid of it"
     "crk4": "crk1", "crk9": "crk2", "crk10": "crk3",
     "moan1": "mon1", "moan2": "mon2",
