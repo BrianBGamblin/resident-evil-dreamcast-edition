@@ -30,7 +30,8 @@ def main():
     for folder, _, files in os.walk(os.path.join(ROOT, 'HD')):
         for f in sorted(files):
             rel = os.path.relpath(os.path.join(folder, f), ROOT).replace(os.sep, '/')
-            stem = re.sub(r'_M\d+$', '', rel[3:-4].upper())     # USA/STAGE1/RC1060, USA/ENEMY/EM1010
+            # USA/STAGE1/RC1060, USA/ENEMY/EM1010_M0 (a skin), USA/DATA/STATUS_O0 (a picture in a file)
+            stem = re.sub(r'_[MO][0-9A-F]+$', '', rel[3:-4].upper())
             hd.setdefault(group_of(stem), []).append(rel)
 
     lines = []

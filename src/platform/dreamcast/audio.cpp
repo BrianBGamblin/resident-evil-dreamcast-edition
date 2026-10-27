@@ -107,10 +107,13 @@ struct Bank {
     uint32_t winBytes;         // the size of window and next (WINDOW_SECONDS of sound)
     uint32_t winStart;         // first frame held
     uint32_t winFrames;        // frames held
+    uint32_t winWrap;          // a looping sound's last window: frames of its start held after its end
     BYTE*    next;             // the window read ahead by the sound thread
     uint32_t nextStart;
     uint32_t nextFrames;
+    uint32_t nextWrap;
     bool     nextValid;
+    uint32_t lateMs;           // trace: when the bank went silent waiting for a window (0 = it is not)
 };
 
 Bank s_banks[MAX_BANKS];
@@ -118,6 +121,12 @@ uint32_t s_ramTotal = 0;
 // Times the mixer had to read the disc itself because the read-ahead had not
 // delivered a streamed bank's next window: each one is a gap in the sound.
 uint32_t s_lateWindows = 0;
+#ifdef RE1_DC_TRACE
+// Trace: each silence a late window made, its bank, start and length, for the game's thread to print
+struct Gap { uint32_t atMs, ms; int bank; };
+Gap s_gaps[32];
+volatile uint32_t s_gapWrite = 0, s_gapRead = 0;
+#endif
 }  // namespace
 int dc_audio_clear = 1;         // clarity lift (StreamCallback); script "CLEAR <0|1>" for A/B
 unsigned dc_audio_late_windows(void) { return s_lateWindows; }
@@ -324,6 +333,13 @@ void FadeDone(Bank& b)
     }
 }
 
+// A window holds frames start.. start + frames - 1 and, the last window of a looping sound,
+// frames 0.. wrap - 1 after them
+bool Holds(uint32_t start, uint32_t frames, uint32_t wrap, uint32_t pos)
+{
+    return (pos >= start && pos < start + frames) || pos < wrap;
+}
+
 void MixBank(Bank& b, int32_t* out, int frames)
 {
     const int ch1 = (b.channels == 1) ? 0 : 1;
@@ -352,13 +368,22 @@ void MixBank(Bank& b, int32_t* out, int frames)
             base = b.pcm;
             index = b.pos;
         } else {
-            if (b.pos < b.winStart || b.pos >= b.winStart + b.winFrames) {
-                if (b.nextValid && b.pos >= b.nextStart && b.pos < b.nextStart + b.nextFrames) {
+            if (!Holds(b.winStart, b.winFrames, b.winWrap, b.pos)) {
+                if (b.nextValid && Holds(b.nextStart, b.nextFrames, b.nextWrap, b.pos)) {
                     // the window read ahead: swap it in, no disc access here
                     BYTE* w = b.window; b.window = b.next; b.next = w;
                     b.winStart = b.nextStart;
                     b.winFrames = b.nextFrames;
+                    b.winWrap = b.nextWrap;
                     b.nextValid = false;
+#ifdef RE1_DC_TRACE
+                    if (b.lateMs != 0) {
+                        const uint32_t now = (uint32_t)timer_ms_gettime64();
+                        s_gaps[s_gapWrite % 32] = { b.lateMs, now - b.lateMs, (int)(&b - s_banks) };
+                        s_gapWrite++;
+                        b.lateMs = 0;
+                    }
+#endif
                 } else {
                     // Not read yet. The bank waits, silent, where it is: the read is
                     // the disc thread's (Prefetch). Reading here stopped the whole
@@ -366,12 +391,15 @@ void MixBank(Bank& b, int32_t* out, int frames)
                     // round its buffer again - the gunshot heard twice on a console.
                     ++s_lateWindows;
                     s_lateBank = (int)(&b - s_banks);
+#ifdef RE1_DC_TRACE
+                    if (b.lateMs == 0) b.lateMs = (uint32_t)timer_ms_gettime64() | 1;
+#endif
                     if (b.fadeStep < 0) FadeDone(b);    // nothing to fade: it is silent already
                     return;
                 }
             }
             base = b.window;
-            index = b.pos - b.winStart;
+            index = b.pos >= b.winStart ? b.pos - b.winStart : b.winFrames + b.pos;
         }
 
         out[f * 2 + 0] += (Sample(b, base, index, 0) * gl) >> 12;
@@ -495,11 +523,11 @@ void Prefetch(void)
         uint32_t target = 0;
         bool waiting = false;
         if (b.active && b.fd != FILEHND_INVALID && b.next != NULL && b.totalFrames > 0) {
-            if (b.playing && (b.pos < b.winStart || b.pos >= b.winStart + b.winFrames)) {
+            if (b.playing && !Holds(b.winStart, b.winFrames, b.winWrap, b.pos)) {
                 target = (b.pos < b.totalFrames) ? b.pos : 0;
-                waiting = want = !(b.nextValid && target >= b.nextStart && target < b.nextStart + b.nextFrames);
+                waiting = want = !(b.nextValid && Holds(b.nextStart, b.nextFrames, b.nextWrap, target));
             } else if (b.playing) {
-                target = b.winStart + b.winFrames;
+                target = b.winWrap > 0 ? b.winWrap : b.winStart + b.winFrames;
                 if (target >= b.totalFrames) target = 0;
                 want = b.loop || target != 0;
             } else {
@@ -520,18 +548,32 @@ void Prefetch(void)
             const uint32_t first = (uint32_t)b.sampleRate;      // a second of frames
             if (frames > first) frames = first;
         }
-        if (want && target + frames > b.totalFrames) frames = b.totalFrames - target;
+        // A looping sound's last window is filled up from its start: a 12 s track read in 3 s
+        // windows ended on 70 ms, and the read of its start took a seek, longer than that, at
+        // every loop - the hall music gone a third of a second each time round (Brian, disc 17)
+        uint32_t head = 0;
+        if (want && target + frames > b.totalFrames) {
+            const uint32_t tail = b.totalFrames - target;
+            if (b.loop && target > 0) head = frames - tail < target ? frames - tail : target;
+            frames = tail;
+        }
         const uint32_t offset = b.dataOffset + target * frameBytes;
+        const uint32_t dataOffset = b.dataOffset;
         if (want) { b.nextValid = false; s_ioBank = i; }
         mutex_unlock(&s_lock);
 
         if (want) {
-            ssize_t got = -1;
+            ssize_t got = -1, gotHead = 0;
             if (fs_seek(fd, (off_t)offset, SEEK_SET) >= 0) got = fs_read(fd, buf, frames * frameBytes);
+            if (head > 0 && got == (ssize_t)(frames * frameBytes) && fs_seek(fd, (off_t)dataOffset, SEEK_SET) >= 0) {
+                gotHead = fs_read(fd, buf + got, head * frameBytes);
+                if (gotHead < 0) gotHead = 0;
+            }
             mutex_lock(&s_lock);
             if (got > 0 && b.active && b.next == buf) {
                 b.nextStart = target;
                 b.nextFrames = (uint32_t)got / frameBytes;
+                b.nextWrap = (uint32_t)gotHead / frameBytes;
                 b.nextValid = b.nextFrames > 0;
             } else if (got <= 0 && waiting && b.active && b.next == buf) {
                 b.playing = false;      // unreadable: over, not silent for ever
@@ -853,6 +895,11 @@ void audio_trace_flush(void)
             printf("[POLL] longest refill wait %lu ms, %lu over 40 ms so far\n",
                    (unsigned long)(s_pollGapMaxUs / 1000), (unsigned long)s_pollStalls);
         s_pollGapMaxUs = 0;
+    }
+    while (s_gapRead != s_gapWrite) {
+        const Gap g = s_gaps[s_gapRead % 32];
+        s_gapRead++;
+        printf("[GAP] bank %d silent %lu ms from %lu ms\n", g.bank, (unsigned long)g.ms, (unsigned long)g.atMs);
     }
 #endif
     if (!s_traceReady) return;

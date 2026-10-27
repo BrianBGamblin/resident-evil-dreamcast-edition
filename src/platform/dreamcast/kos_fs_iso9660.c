@@ -351,7 +351,8 @@ static void dc_cdlog_add_read(char kind, uint32_t sector, uint32_t count, uint64
 static void dc_cdlog_add_open(const char *fn, uint32_t extent, uint32_t size) {
     int n;
     if(dc_cdlog_live) {
-        printf("OPEN %lu %lu %s\n", (unsigned long)extent, (unsigned long)size, fn);
+        printf("OPEN %lu %lu %s @%lu\n", (unsigned long)extent, (unsigned long)size, fn,
+               (unsigned long)timer_ms_gettime64());
         return;
     }
     if(!dc_cdlog_names || dc_cdlog_name_used + 160 > DC_CDLOG_NAME_BYTES) return;

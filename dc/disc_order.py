@@ -36,7 +36,7 @@ def main():
     order, seen, unknown = [], set(), 0
     for log in sys.argv[1:]:
         for line in open(log, encoding='latin1'):
-            m = re.match(r'^OPEN \d+ \d+ (.+)$', line.rstrip())
+            m = re.match(r'^OPEN \d+ \d+ (.+?)(?: @\d+)?$', line.rstrip())
             if not m:
                 continue
             key = m.group(1).lstrip('/').lower()
