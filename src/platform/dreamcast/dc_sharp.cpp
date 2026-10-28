@@ -262,7 +262,8 @@ bool ArmSpilled(const char* key, int w, int h, uint16_t* ps1)
     file_t f = fs_open(path, O_RDONLY);
     if (f == FILEHND_INVALID) return false;
     const int size = (int)fs_total(f);
-    uint8_t* buf = (uint8_t*)malloc(size);
+    // on a 32-byte line the drive reads the file in one go (kos_fs_iso9660.c), not 64 KB at a time
+    uint8_t* buf = (uint8_t*)memalign(32, size);
     const bool ok = buf != NULL && (int)fs_read(f, buf, (size_t)size) == size && Arm(buf, size, w, h, ps1);
     fs_close(f);
     free(buf);

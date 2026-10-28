@@ -191,6 +191,10 @@ static DWORD ScriptMask(void)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 2100 + (value != 0), false };
                         continue;
                     }
+                    if (sscanf(line, "%f METER %d", &at, &value) == 2) {        // PERFORMANCE METER at a time
+                        if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 2200 + (value != 0), false };
+                        continue;
+                    }
                     if (sscanf(line, "%f SLOWMOVIE %d", &at, &value) == 2) {    // from the start, whatever the time
                         dc_sim_slow_movie_ms = value;
                         continue;
@@ -407,6 +411,7 @@ static DWORD ScriptMask(void)
                 printf("[SCRIPT] SHARP PICTURES %s\n", g_dcSet.sharp ? "on" : "off");
                 continue;
             }
+            if (s_healths[i].value >= 2200 && s_healths[i].value < 2300) { g_dcSet.meter = (int8_t)(s_healths[i].value - 2200); continue; }
             if (s_healths[i].value >= 1000) { g_dcSet.smooth = (int8_t)(s_healths[i].value - 1000); continue; }
             if (s_healths[i].value == 999) g_playerEntity.healthStatusFlags |= 2;
             else g_playerEntity.health = (short)s_healths[i].value;

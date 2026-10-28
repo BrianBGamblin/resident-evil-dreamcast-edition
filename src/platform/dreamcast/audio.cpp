@@ -113,7 +113,8 @@ struct Bank {
     uint32_t nextFrames;
     uint32_t nextWrap;
     bool     nextValid;
-    uint32_t lateMs;           // trace: when the bank went silent waiting for a window (0 = it is not)
+    uint32_t lateMs;           // when the bank went silent waiting for a window (0 = it is not)
+    bool     lateAtStart;      // ... at its first frame: a late start, not a break in the sound
 };
 
 Bank s_banks[MAX_BANKS];
@@ -130,6 +131,10 @@ volatile uint32_t s_gapWrite = 0, s_gapRead = 0;
 }  // namespace
 int dc_audio_clear = 1;         // clarity lift (StreamCallback); script "CLEAR <0|1>" for A/B
 unsigned dc_audio_late_windows(void) { return s_lateWindows; }
+// The performance meter's sound line (MarniDX_PVR.cpp), since the game started: breaks in a
+// streamed sound and the longest, and the sound thread's refills of the chip - the longest wait
+// between two, and how many waits were long enough for the chip to play out its buffer (93 ms).
+volatile uint32_t dc_snd_gaps, dc_snd_gap_max_ms, dc_snd_under, dc_snd_wait_max_ms;
 namespace {
 int s_lateBank = 0;             // the bank of the last late window (trace)
 uint32_t s_winLong = 0;         // bytes held by windows longer than WINDOW_MIN (WINDOW_BUDGET)
@@ -376,14 +381,26 @@ void MixBank(Bank& b, int32_t* out, int frames)
                     b.winFrames = b.nextFrames;
                     b.winWrap = b.nextWrap;
                     b.nextValid = false;
-#ifdef RE1_DC_TRACE
                     if (b.lateMs != 0) {
                         const uint32_t now = (uint32_t)timer_ms_gettime64();
+                        if (!b.lateAtStart) {
+                            const uint32_t ms = now - b.lateMs;
+                            ++dc_snd_gaps;
+                            if (ms > dc_snd_gap_max_ms) dc_snd_gap_max_ms = ms;
+                            // back in over 6 ms: cut in mid-wave the sound clicks, and a few of
+                            // those are the crackle (Brian, disc 18)
+                            if (b.fade == FADE_FULL && b.fadeStep == 0) {
+                                b.fade = 0;
+                                b.fadeStep = FadeStepFor(6);
+                                gl = gr = 0;
+                            }
+                        }
+#ifdef RE1_DC_TRACE
                         s_gaps[s_gapWrite % 32] = { b.lateMs, now - b.lateMs, (int)(&b - s_banks) };
                         s_gapWrite++;
+#endif
                         b.lateMs = 0;
                     }
-#endif
                 } else {
                     // Not read yet. The bank waits, silent, where it is: the read is
                     // the disc thread's (Prefetch). Reading here stopped the whole
@@ -391,9 +408,10 @@ void MixBank(Bank& b, int32_t* out, int frames)
                     // round its buffer again - the gunshot heard twice on a console.
                     ++s_lateWindows;
                     s_lateBank = (int)(&b - s_banks);
-#ifdef RE1_DC_TRACE
-                    if (b.lateMs == 0) b.lateMs = (uint32_t)timer_ms_gettime64() | 1;
-#endif
+                    if (b.lateMs == 0) {
+                        b.lateMs = (uint32_t)timer_ms_gettime64() | 1;
+                        b.lateAtStart = b.pos == 0;
+                    }
                     if (b.fadeStep < 0) FadeDone(b);    // nothing to fade: it is silent already
                     return;
                 }
@@ -607,17 +625,19 @@ volatile uint32_t s_pollGapMaxUs = 0, s_pollStalls = 0;
 
 void* PollThread(void*)
 {
+    uint64_t lastPoll = 0;
     for (;;) {
-#ifdef RE1_DC_TRACE
-        static uint64_t s_lastPoll = 0;
         const uint64_t nowUs = timer_us_gettime64();
-        if (s_lastPoll != 0) {
-            const uint32_t gap = (uint32_t)(nowUs - s_lastPoll);
+        if (lastPoll != 0) {
+            const uint32_t gap = (uint32_t)(nowUs - lastPoll);
+            if (gap / 1000 > dc_snd_wait_max_ms) dc_snd_wait_max_ms = gap / 1000;
+            if (gap > 93000) ++dc_snd_under;
+#ifdef RE1_DC_TRACE
             if (gap > s_pollGapMaxUs) s_pollGapMaxUs = gap;
             if (gap > 40000) ++s_pollStalls;
-        }
-        s_lastPoll = nowUs;
 #endif
+        }
+        lastPoll = nowUs;
         snd_stream_poll(s_stream);
         if (s_streamWet != SND_STREAM_INVALID) snd_stream_poll(s_streamWet);
         thd_sleep(10);
@@ -713,6 +733,7 @@ void StopBank(Bank& b)
     b.status = 0;
     b.pos = 0;
     b.frac = 0;
+    b.lateMs = 0;
 }
 
 // Begin fading a music bank out over `ms`; `then` is what happens at silence (fadeThen).

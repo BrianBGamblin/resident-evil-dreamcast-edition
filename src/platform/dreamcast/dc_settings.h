@@ -93,7 +93,7 @@ void dc_subs_start_at(const char* clip, int fromMs);   // a movie, from a point 
 void dc_subs_draw_raw(void);   // inside the movie player's own scene (video.cpp)
 void dc_subs_stop(void);
 void dc_subs_draw(void);
-void dc_meter_text(const char* line);
+void dc_meter_text(int row, const char* line);
 // ATMOSPHERE (dc_atmos.cpp)
 void dc_atmos_capture(const uint16_t* ps1, int w, int h, int stage, int room, int camera);  // a room picture shown
 void dc_atmos_picture(void);           // display_image: some other picture is shown
@@ -127,6 +127,9 @@ static inline void dc_picture_xform(float* x, float* y)
 extern volatile uint32_t dc_meter_loop_us;    // one pass of the game's main loop
 extern volatile uint32_t dc_meter_wait_us;    // of that, waiting for the PVR / vertical blank
 extern volatile uint32_t dc_meter_mix_us;     // sound mixer, since the last frame
+// The meter's sound line (audio.cpp): breaks in streamed sound, the longest (ms); refill waits
+// long enough to empty the chip's buffer, the longest wait (ms)
+extern volatile uint32_t dc_snd_gaps, dc_snd_gap_max_ms, dc_snd_under, dc_snd_wait_max_ms;
 
 // Where the program died (crash.cpp). kind: 0 nothing, 1 an exception, 2 the main loop
 // has stopped going round.

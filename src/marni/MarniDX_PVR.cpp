@@ -897,7 +897,15 @@ static void DrawMeter(MarniDX* dx)
         }
         sumFrame = sumWork = worst = count = 0;
     }
-    if (line[0] != 0) dc_meter_text(line);
+    if (line[0] != 0) dc_meter_text(0, line);
+
+    // Sound, since the game started: GAP breaks in a streamed sound / the longest, in ms;
+    // DRY refills too late to keep the chip's buffer from running out / the longest wait, in ms
+    char snd[64];
+    snprintf(snd, sizeof(snd), "SND GAP %lu/%lu DRY %lu/%lu",
+             (unsigned long)dc_snd_gaps, (unsigned long)dc_snd_gap_max_ms,
+             (unsigned long)dc_snd_under, (unsigned long)dc_snd_wait_max_ms);
+    dc_meter_text(1, snd);
 }
 
 // Frame pacing (trace builds): the game draws every tick it runs, so an animation is only as

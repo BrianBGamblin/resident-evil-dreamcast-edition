@@ -449,10 +449,10 @@ void dc_crash_screen(void)
 }
 
 // The performance meter's line of figures, under its bars (MarniDX_PVR.cpp).
-void dc_meter_text(const char* line)
+void dc_meter_text(int row, const char* line)
 {
-    Marni_DX()->DrawRect(0, 46, 640, 20, 0xFF000000u);
-    Text(8, 48, 0xFFFFFFFFu, line);
+    Marni_DX()->DrawRect(0, 46 + row * 20, 640, 20, 0xFF000000u);
+    Text(8, 48 + row * 20, 0xFFFFFFFFu, line);
 }
 
 void dc_notice_draw(void)
