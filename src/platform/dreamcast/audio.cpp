@@ -1413,7 +1413,13 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
         if (wb < WINDOW_MIN) wb = WINDOW_MIN;
         if (wb > WINDOW_MAX) wb = WINDOW_MAX;
         mutex_lock(&s_lock);
-        if (wb > WINDOW_MIN && s_winLong + 2 * wb > WINDOW_BUDGET) wb = WINDOW_MIN;
+        // Past the budget a bank takes what is left of it, not straight down to WINDOW_MIN: Se_46
+        // (stereo, 1158 KB) found 380 KB left of the 384 it wanted and got 32 KB = 371 ms windows,
+        // silent 180-370 ms eight times in 12 s through a room load on the slow drive (sweep ab20).
+        if (wb > WINDOW_MIN && s_winLong + 2 * wb > WINDOW_BUDGET) {
+            const uint32_t left = s_winLong < WINDOW_BUDGET ? (WINDOW_BUDGET - s_winLong) / 2 : 0;
+            wb = left > WINDOW_MIN ? left : WINDOW_MIN;
+        }
         wb -= wb % (frameBytes * 16);                    // whole frames, and a round number of them
         if (wb > WINDOW_MIN) s_winLong += 2 * wb;
         mutex_unlock(&s_lock);
