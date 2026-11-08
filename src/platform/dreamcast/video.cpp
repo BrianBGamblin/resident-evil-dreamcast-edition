@@ -596,11 +596,10 @@ void plat_video_tick(void)
             // the sound behind the pictures by as much. No sound mixed by then (a silent movie): go.
             const DWORD now = plat_time_ms();
             const DWORD heard = plat_audio_movie_heard_ms();
-            if (heard == 0 ? now - m.soundOut < SOUND_LEAD_MS + 100 : (int32_t)(now - heard) < 0) { Draw(); return; }
+            if (heard == 0 ? (int32_t)(now - m.soundOut) < SOUND_LEAD_MS + 100 : (int32_t)(now - heard) < 0) { Draw(); return; }
             m.startMs = heard != 0 ? heard : now;
 #ifdef RE1_DC_TRACE
-            printf("[VIDEO] first picture %lu ms after the sound was let go (%s)
-", (unsigned long)(m.startMs - (m.soundOut & ~1u)),
+            printf("[VIDEO] first picture %lu ms after the sound was let go (%s)\n", (unsigned long)(m.startMs - (m.soundOut & ~1u)),
                    heard != 0 ? "when it is heard" : "no sound by then");
 #endif
             m.clockStarted = true;
