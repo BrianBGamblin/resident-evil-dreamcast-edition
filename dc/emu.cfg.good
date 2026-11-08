@@ -112,7 +112,7 @@ maple_sdl_mouse = 0
 [log]
 LogServer = 
 LogToFile = yes
-SerialLogFile = A:/DC Projects/RE1-GODA/tools/flycast_re1/serial.log
+SerialLogFile = F:/DC Projects/RE1-GODA/tools/flycast_re1/serial.log
 
 [network]
 ActAsServer = no
