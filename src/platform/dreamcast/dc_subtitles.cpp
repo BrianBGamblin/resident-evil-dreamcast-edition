@@ -166,6 +166,10 @@ void dc_subs_start_at(const char* clip, int fromMs)
     s_startMs = (uint32_t)timer_ms_gettime64() - (uint32_t)fromMs;
 }
 
+// The movie's clock has started: its time zero was at `zeroMs` (timer ms). The lines were timed from
+// the moment the file opened, before the drive's seek and the first picture; the sound is heard later.
+void dc_subs_anchor(uint32_t zeroMs) { s_startMs = zeroMs; }
+
 void dc_subs_stop(void) { s_first = s_last = -1; }
 
 // Called by the renderer at the end of a frame, over the game's picture and outside the

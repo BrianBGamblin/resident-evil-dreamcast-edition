@@ -28,7 +28,10 @@ if ($NoBuild) {
     $global:LASTEXITCODE = 0
 }
 else {
-    powershell -NoProfile -ExecutionPolicy Bypass -File "$here\build.ps1" @bargs
+    # 11/07: drive A lost build.ps1's file record (bad sector; Windows can neither read nor rename it).
+    # Until the disk is replaced, the copy git restores beside it (build.restored.ps1, not tracked) runs.
+    $buildScript = if (Test-Path "$here\build.ps1") { "$here\build.ps1" } else { "$here\build.restored.ps1" }
+    powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript @bargs
     if ($LASTEXITCODE -eq 0) { Set-Content $flagFile ($bargs -join ' ') -Encoding ascii }
 }
 if ($LASTEXITCODE -ne 0) {

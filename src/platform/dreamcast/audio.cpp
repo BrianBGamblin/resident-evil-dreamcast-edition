@@ -27,6 +27,7 @@
 #include <dc/sound/aica_comm.h>
 #include <dc/sound/sound.h>
 
+#include <malloc.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,12 +56,36 @@ extern "C" int dbglog_level;        // KOS dbglog.c (no header declares it)
 #define WINDOW_MIN      (32 * 1024)
 #define WINDOW_MAX      (192 * 1024)
 #define WINDOW_BUDGET   (896 * 1024)    // all the long windows together (s_winLong): two music tracks' 264 KB on top
-#define STREAM_BUFFER   8192            // bytes handed to the AICA per refill
+// Each stream's buffer on the chip, a side: 16384 bytes = 371 ms of 22 kHz 16-bit. KOS refills it
+// when half of it has played, so a refill may come 186 ms late before the chip runs out and plays
+// old sound again. At 8192 that was 93 ms, and a console fell short of it now and then: crackle
+// in the music after the character select and the item box's sound, with SHARP PICTURES' reads
+// beside them (Brian, discs 16-18), never in an emulator. The movies keep in step: their pictures
+// wait for the first of their sound to be heard (plat_audio_movie_heard_ms).
+#define STREAM_BUFFER   16384           // bytes a side
 #define MIX_FRAMES_MAX  (STREAM_BUFFER / 4)
+#define STREAM_FRAMES   (STREAM_BUFFER / 2)                     // frames the chip's buffer holds
+#define STREAM_HALF_MS  (STREAM_FRAMES / 2 * 1000 / OUT_RATE)  // a refill later than this plays old sound
+// A sound is copied into sound RAM in pieces this big. KOS's copy holds interrupts off and the
+// streams' transfers stopped for the whole of it, and a console's G2 bus is slow: a 128 KB storm or
+// a stereo sound took the sound thread's turn away for longer than its buffer lasts (no emulator
+// shows it - Flycast copies at once). A piece is about a millisecond.
+#define CHIP_UPLOAD_CHUNK 4096
 #define CHIP_FRAMES_MAX 65534           // the longest sound one AICA channel plays (16-bit loop end)
 #define CHIP_CHANNELS   48              // channels the chip banks may use (the stream has its own)
 
 namespace {
+
+// A sound on the chip: its halves in sound RAM. KOS's sound effect holds the same, but KOS loads
+// one in a single copy with interrupts off (see CHIP_UPLOAD_CHUNK); this one is filled by ChipUpload
+// and started by ChipPlay, which sends the chip what snd_sfx_play_ex sends.
+struct ChipSample {
+    uint32_t locl, locr;        // sound RAM: the left (or only) half, the right half
+    uint32_t len;               // frames
+    uint32_t rate;
+    uint32_t fmt;               // AICA_SM_8BIT / AICA_SM_16BIT
+    bool     stereo;
+};
 
 struct Bank {
     bool     active;
@@ -87,7 +112,7 @@ struct Bank {
     bool     dry;              // not in the room (the menus' own sounds): no echo (kDry)
 
     // A chip bank (see the top): its data in sound RAM, the channel it plays on.
-    sfxhnd_t sfx;              // SFXHND_INVALID for a mixed bank
+    ChipSample* sfx;           // SFXHND_INVALID (null) for a mixed bank
     int      chn;              // -1 when not on a channel
     uint32_t endMs;            // a one-shot is over at this time (it is not polled)
     int      chipVol, chipPan; // 0..255, from vol / pan as gainL / gainR are
@@ -133,7 +158,7 @@ int dc_audio_clear = 1;         // clarity lift (StreamCallback); script "CLEAR 
 unsigned dc_audio_late_windows(void) { return s_lateWindows; }
 // The performance meter's sound line (MarniDX_PVR.cpp), since the game started: breaks in a
 // streamed sound and the longest, and the sound thread's refills of the chip - the longest wait
-// between two, and how many waits were long enough for the chip to play out its buffer (93 ms).
+// between two, and how many waits were long enough for the chip to play out its buffer (STREAM_HALF_MS).
 volatile uint32_t dc_snd_gaps, dc_snd_gap_max_ms, dc_snd_under, dc_snd_wait_max_ms;
 namespace {
 int s_lateBank = 0;             // the bank of the last late window (trace)
@@ -156,6 +181,13 @@ int16_t s_movie[MOVIE_FIFO_FRAMES * 2];
 uint32_t s_movieRead = 0, s_movieWrite = 0;
 uint32_t s_movieFade = 0, s_movieFadeLen = 0;   // movie sound rising from silence: frames done, frames in all
 bool s_movieHold = false;                        // movie sound kept waiting until its first picture is up
+// When the movie's sound is let go (plat_audio_movie_hold(0)), the mixer notes when the chip will
+// play the first of it, and the pictures wait for that (video.cpp): the first stream's buffer is
+// 371 ms, and pictures run from the moment the sound was let go were up to that far ahead of it.
+bool s_movieMark = false;                        // note the next movie sound mixed
+volatile uint32_t s_movieHeardMs = 0;            // when it will be heard (timer ms | 1; 0 = not yet)
+uint32_t s_dryWritten = 0;                       // frames handed to the first stream, mod STREAM_FRAMES (KOS's write position)
+int s_dryCh = 0;                                 // the first stream's left channel
 
 int16_t s_out[MIX_FRAMES_MAX * 2];
 int32_t s_acc[MIX_FRAMES_MAX * 2];      // both streams' callbacks run on the poll thread, one after the other
@@ -192,6 +224,77 @@ void ChipCommand(int chn, uint32_t what, int vol, int pan)
     chan->vol = (uint32)vol;
     chan->pan = (uint32)pan;
     snd_sh4_to_aica(tmp, cmd->size);
+}
+
+// Sound RAM for a chip sound of `chanBytes` a half (32-byte multiple). Null when there is none.
+ChipSample* ChipNew(uint32_t chanBytes, uint32_t frames, int rate, int bytesPerSample, int channels)
+{
+    ChipSample* s = (ChipSample*)calloc(1, sizeof(ChipSample));
+    if (s == NULL) return NULL;
+    s->len = frames;
+    s->rate = (uint32_t)rate;
+    s->fmt = bytesPerSample == 2 ? AICA_SM_16BIT : AICA_SM_8BIT;
+    s->stereo = channels > 1;
+    s->locl = snd_mem_malloc(chanBytes);
+    if (s->locl != 0 && s->stereo) s->locr = snd_mem_malloc(chanBytes);
+    if (s->locl == 0 || (s->stereo && s->locr == 0)) {
+        if (s->locl != 0) snd_mem_free(s->locl);
+        free(s);
+        return NULL;
+    }
+    return s;
+}
+
+void ChipFree(ChipSample* s)
+{
+    if (s == NULL) return;
+    snd_mem_free(s->locl);
+    if (s->stereo) snd_mem_free(s->locr);
+    free(s);
+}
+
+// Copy into sound RAM a piece at a time (CHIP_UPLOAD_CHUNK); s_lock must NOT be held - the sound
+// thread mixes meanwhile. `src` is 32-byte aligned and `bytes` a multiple of 32.
+void ChipUpload(uint32_t dst, const BYTE* src, uint32_t bytes)
+{
+    for (uint32_t done = 0; done < bytes; done += CHIP_UPLOAD_CHUNK) {
+        const uint32_t n = bytes - done < CHIP_UPLOAD_CHUNK ? bytes - done : CHIP_UPLOAD_CHUNK;
+        spu_memload_sq(dst + done, (void*)(src + done), n);
+    }
+}
+
+// Start a chip sound on channel chn (and chn + 1 for stereo): what snd_sfx_play_ex sends.
+void ChipPlay(int chn, const ChipSample* s, int vol, int pan, bool loop, uint32_t loopend)
+{
+    AICA_CMDSTR_CHANNEL(tmp, cmd, chan);
+    uint32_t size = s->len;
+    if (size >= 65535) size = 65534;
+    cmd->cmd = AICA_CMD_CHAN;
+    cmd->timestamp = 0;
+    cmd->size = AICA_CMDSTR_CHANNEL_SIZE;
+    cmd->cmd_id = chn;
+    chan->cmd = AICA_CH_CMD_START;
+    chan->base = s->locl;
+    chan->type = s->fmt;
+    chan->length = size;
+    chan->loop = loop ? 1 : 0;
+    chan->loopstart = 0;
+    chan->loopend = loopend ? loopend : size;
+    chan->freq = s->rate;
+    chan->vol = (uint32)vol;
+    if (!s->stereo) {
+        chan->pan = (uint32)pan;
+        snd_sh4_to_aica(tmp, cmd->size);
+    } else {
+        chan->pan = 0;
+        snd_sh4_to_aica_stop();
+        snd_sh4_to_aica(tmp, cmd->size);
+        cmd->cmd_id = chn + 1;
+        chan->base = s->locr;
+        chan->pan = 255;
+        snd_sh4_to_aica(tmp, cmd->size);
+        snd_sh4_to_aica_start();
+    }
 }
 
 bool IsStereo(const Bank& b) { return b.channels == 2; }
@@ -251,18 +354,10 @@ void ChipStart(Bank& b, int bank)
     }
     for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) s_chipOwner[c + k] = (int8_t)bank;
     b.chn = c;
-    sfx_play_data_t d = {};
-    d.chn = c;
-    d.idx = b.sfx;
-    d.vol = b.chipVol;
-    d.pan = b.chipPan;
-    d.loop = b.loop ? 1 : 0;
+    for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) dc_reverb_channel(c + k, !b.dry, IsStereo(b));
     // a loop turns at its last sample, not after the zeros that pad it to 32 bytes (a tick on every
     // turn, up to 15 samples of silence: ULTRA's wind, the game's own ambient loops)
-    d.loopend = b.loop ? b.totalFrames : 0;
-    d.freq = b.sampleRate;
-    for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) dc_reverb_channel(c + k, !b.dry);
-    snd_sfx_play_ex(&d);
+    ChipPlay(c, b.sfx, b.chipVol, b.chipPan, b.loop, b.loop ? b.totalFrames : 0);
     if (IsStereo(b) && g_dcSet.mono) ChipLevels(b);
     b.endMs = (uint32_t)timer_ms_gettime64() + (uint32_t)((uint64_t)b.totalFrames * 1000 / (uint32_t)b.sampleRate) + 20;
 }
@@ -445,6 +540,7 @@ void* StreamCallback(snd_stream_hnd_t hnd, int bytes, int* received)
     memset(s_acc, 0, (size_t)frames * 2 * sizeof(int32_t));
 
     mutex_lock(&s_lock);
+    const uint32_t movieFrom = s_movieRead;
     for (int f = 0; f < frames && !wet && !s_movieHold && s_movieRead != s_movieWrite; ++f) {
         const int16_t* m = s_movie + (s_movieRead % MOVIE_FIFO_FRAMES) * 2;
         if (s_movieFade < s_movieFadeLen) {
@@ -458,13 +554,27 @@ void* StreamCallback(snd_stream_hnd_t hnd, int bytes, int* received)
         }
         s_movieRead++;
     }
+    const int f0 = s_movieRead != movieFrom ? 0 : frames;      // the movie's sound starts the call
+    if (s_movieMark && !wet && f0 < frames) {
+        // the first of the movie's sound since it was let go goes into the chip's buffer at
+        // s_dryWritten + f0, behind where the chip plays (KOS fills what has been played): it is
+        // heard when the chip comes round to it
+        const uint32_t play = snd_get_pos((unsigned)s_dryCh) % STREAM_FRAMES;
+        const uint32_t ahead = (s_dryWritten + (uint32_t)f0 + STREAM_FRAMES - play) % STREAM_FRAMES;
+        s_movieHeardMs = ((uint32_t)(mixStart / 1000) + ahead * 1000u / OUT_RATE) | 1;
+        s_movieMark = false;
+    }
     if (!s_suspended) {
         for (int i = 1; i < MAX_BANKS; ++i) {
             Bank& b = s_banks[i];
+            // the music and the menus' own streamed sounds (Select05, the music after the character
+            // select) on the first stream, out of the room's echo; the rest on the second
+            const bool dryBank = b.kind == 1 || b.dry;
             if (b.active && b.playing && !b.held && b.totalFrames > 0 && b.sfx == SFXHND_INVALID &&
-                (b.kind != 1) == (wet || s_streamWet == SND_STREAM_INVALID)) MixBank(b, s_acc, frames);
+                (s_streamWet == SND_STREAM_INVALID || dryBank != wet)) MixBank(b, s_acc, frames);
         }
     }
+    if (!wet) s_dryWritten = (s_dryWritten + (uint32_t)frames) % STREAM_FRAMES;
     mutex_unlock(&s_lock);
 
     if (g_dcSet.mono) {
@@ -618,8 +728,8 @@ void audio_apply_levels(void)
 namespace {
 
 #ifdef RE1_DC_TRACE
-// The longest wait between two refills of the chip's stream buffers (93 ms of sound each: a
-// refill later than about half that plays old sound over again), and the waits over 40 ms.
+// The longest wait between two refills of the chip's stream buffers (each refill is STREAM_HALF_MS of
+// sound; a wait longer than that plays old sound over again), and the waits over 40 ms.
 volatile uint32_t s_pollGapMaxUs = 0, s_pollStalls = 0;
 #endif
 
@@ -631,7 +741,7 @@ void* PollThread(void*)
         if (lastPoll != 0) {
             const uint32_t gap = (uint32_t)(nowUs - lastPoll);
             if (gap / 1000 > dc_snd_wait_max_ms) dc_snd_wait_max_ms = gap / 1000;
-            if (gap > 93000) ++dc_snd_under;
+            if (gap > STREAM_HALF_MS * 1000u) ++dc_snd_under;
 #ifdef RE1_DC_TRACE
             if (gap > s_pollGapMaxUs) s_pollGapMaxUs = gap;
             if (gap > 40000) ++s_pollStalls;
@@ -786,7 +896,7 @@ void ParkFreeOldest(void)
     s_parkedBytes -= s_parked[oldest].bank.pcmBytes;
     free(s_parked[oldest].bank.pcm);
     if (s_parked[oldest].bank.sfx != SFXHND_INVALID) {
-        snd_sfx_unload(s_parked[oldest].bank.sfx);
+        ChipFree(s_parked[oldest].bank.sfx);
         s_chipBytes -= s_parked[oldest].bank.totalFrames * (uint32_t)(s_parked[oldest].bank.bytesPerSample * s_parked[oldest].bank.channels);
     }
     s_parked[oldest] = s_parked[--s_parkedCount];
@@ -826,7 +936,7 @@ void FreeBank(Bank& b)
             k.stamp = ++s_parkStamp;
             k.bank = b;
         } else {
-            snd_sfx_unload(b.sfx);
+            ChipFree(b.sfx);
             s_chipBytes -= b.totalFrames * (uint32_t)(b.bytesPerSample * b.channels);
         }
         memset(&b, 0, sizeof(b));
@@ -1186,7 +1296,7 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
         const uint32_t chanBytes = nb.totalFrames * (uint32_t)nb.bytesPerSample;
         const uint32_t padded = (chanBytes + 31) & ~31u;
         const bool mono = nb.channels == 1;
-        BYTE* planar = (BYTE*)malloc(padded * (uint32_t)nb.channels);
+        BYTE* planar = (BYTE*)memalign(32, padded * (uint32_t)nb.channels);   // copied to sound RAM 32 bytes at a time
         BYTE* raw = mono ? planar : (BYTE*)malloc(dataBytes);
         const uint32_t readBytes = mono ? chanBytes : dataBytes;
         if (raw != NULL && planar != NULL && fs_seek(fd, (off_t)nb.dataOffset, SEEK_SET) >= 0 &&
@@ -1242,14 +1352,18 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
             dbglog_set_level(DBG_CRITICAL);
             for (;;) {
                 mutex_lock(&s_lock);
-                nb.sfx = snd_sfx_load_raw_buf((char*)planar, padded * (uint32_t)nb.channels, (uint32_t)nb.sampleRate,
-                                              (uint16_t)(nb.bytesPerSample * 8), (uint16_t)nb.channels);
+                nb.sfx = ChipNew(padded, padded / (uint32_t)nb.bytesPerSample, nb.sampleRate, nb.bytesPerSample, nb.channels);
                 const bool more = nb.sfx == SFXHND_INVALID && ParkFreeChip();
                 mutex_unlock(&s_lock);
                 if (!more) break;
                 freed++;
             }
             dbglog_set_level(level);
+            // the copy itself without s_lock: the sound thread goes on mixing (CHIP_UPLOAD_CHUNK)
+            if (nb.sfx != SFXHND_INVALID) {
+                ChipUpload(nb.sfx->locl, planar, padded);
+                if (!mono) ChipUpload(nb.sfx->locr, planar + padded, padded);
+            }
 #ifdef RE1_DC_TRACE
             if (freed > 0 || nb.sfx == SFXHND_INVALID)
                 printf("[AUDIO] sound RAM full: %d parked sounds freed, %s\n", freed, nb.sfx != SFXHND_INVALID ? "it fits" : "still no room");
@@ -1321,7 +1435,7 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
 // Free what LoadWav took for a bank that found no slot.
 void DiscardBank(Bank& nb)
 {
-    if (nb.sfx != SFXHND_INVALID) { snd_sfx_unload(nb.sfx); return; }
+    if (nb.sfx != SFXHND_INVALID) { ChipFree(nb.sfx); return; }
     if (nb.window != NULL && nb.winBytes > WINDOW_MIN) {
         mutex_lock(&s_lock);
         s_winLong -= 2 * nb.winBytes;
@@ -1482,6 +1596,7 @@ void InitializeSoundSystem(void)
     // the channels the music stream will take: the two lowest free (snd_sfx_chn_alloc's order)
     const int dry0 = snd_sfx_chn_alloc();
     if (dry0 >= 0) snd_sfx_chn_free(dry0);
+    s_dryCh = dry0 >= 0 ? dry0 : 0;
     s_stream = snd_stream_alloc(StreamCallback, STREAM_BUFFER);
     if (s_stream == SND_STREAM_INVALID) {
         printf("[AUDIO] no sound stream\n");
@@ -1542,14 +1657,27 @@ void plat_audio_movie_reset(void)
     mutex_lock(&s_lock);
     s_movieRead = s_movieWrite = 0;
     s_movieHold = false;
+    s_movieMark = false;
+    s_movieHeardMs = 0;
     mutex_unlock(&s_lock);
 }
 
 void plat_audio_movie_hold(int on)
 {
     mutex_lock(&s_lock);
+    if (s_movieHold && on == 0) {       // let go: note when the first of it is heard
+        s_movieMark = true;
+        s_movieHeardMs = 0;
+    }
     s_movieHold = on != 0;
     mutex_unlock(&s_lock);
+}
+
+// When the movie's sound let go last will be heard (timer ms), 0 while it is not known yet (no
+// sound mixed since: a silent movie never gets one).
+uint32_t plat_audio_movie_heard_ms(void)
+{
+    return s_movieHeardMs;
 }
 
 void plat_audio_movie_fade_in(int ms)

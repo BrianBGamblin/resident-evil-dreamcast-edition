@@ -29,6 +29,9 @@ void plat_audio_movie_write(const int16_t* pcm, int frames, int channels);
 void plat_audio_movie_reset(void);
 void plat_audio_movie_fade_in(int ms);     // audio.cpp: the movie sound rises from silence
 void plat_audio_movie_hold(int on);        // audio.cpp: the movie sound waits (still taken in) while on
+uint32_t plat_audio_movie_heard_ms(void);  // audio.cpp: when the sound let go will be heard, 0 = not known yet
+// The sound mixer's lead: what it mixes now is heard up to this much later (its buffer on the chip).
+#define SOUND_LEAD_MS 372
 
 #define MOVIE_W   320
 #define MOVIE_H   240
@@ -65,6 +68,7 @@ struct Movie {
     uint32_t      dropped = 0;                 // pictures passed over to get back in step
     uint32_t      ticks = 0, tickGapMax = 0, lastTick = 0, upLate = 0, idleUs = 0;   // trace
     bool          clockStarted = false;        // startMs is set once the first record is in (see the tick)
+    DWORD         soundOut = 0;                // when the segment's sound was let go (| 1; 0 = still held)
     DWORD         leadInUntil = 0;             // the boot logo: black and silent until then (see the tick)
 };
 
@@ -74,6 +78,7 @@ kthread_t* s_worker = NULL;
 volatile bool s_workerStop = false;
 volatile bool s_ready = false;         // a decoded picture waits in s_pixels (the tick takes it)
 volatile uint32_t s_due = 0;           // the picture due now, from the tick
+volatile bool s_clockRunning = false;  // the pictures' clock has started (Pump reads further ahead)
 volatile uint32_t s_readyPic = 0;      // which picture s_pixels holds
 plm_frame_t* volatile s_held = NULL;   // decoded, not yet in s_pixels (the decoder's frame)
 uint32_t s_heldPic = 0;
@@ -186,7 +191,11 @@ bool QueueRead(void)
 void Pump(uint32_t due)
 {
     Movie& m = s_movie;
-    const uint32_t ahead = due + m.fps1000 / 2000 + 1;
+    // half a second past the mixer, which takes the sound in up to SOUND_LEAD_MS before the picture it
+    // goes with once the clock runs. Before that the sound is held (or the mixer is just starting on it),
+    // and the ring it waits in holds 743 ms: half a second, as before.
+    const uint32_t aheadMs = 500 + (s_clockRunning ? SOUND_LEAD_MS : 0);
+    const uint32_t ahead = due + (uint32_t)((uint64_t)m.fps1000 * aheadMs / 1000000) + 1;
     uint32_t limit = m.endPicture + 1 < m.pictures ? m.endPicture + 1 : m.pictures;
     while (m.nextRecord < ahead && m.nextRecord < limit) {
         if (!QueueRead()) break;
@@ -324,6 +333,8 @@ void StartSegment(uint32_t from, uint32_t to)
     m.endPicture = to < m.pictures ? to : m.pictures;
     m.startMs = plat_time_ms();
     m.clockStarted = false;
+    m.soundOut = 0;
+    s_clockRunning = false;
     m.active = true;
     m.endEvent = false;
 }
@@ -568,18 +579,33 @@ void plat_video_tick(void)
         // a second behind before the first picture and threw that second away (16 pictures,
         // in the slow-drive test). The sound waits for the clock too.
         if (!m.clockStarted) {
-            plat_audio_movie_hold(1);
-            if (!s_ready && (s_held != NULL || s_decoding || m.shown < m.endPicture)) { Draw(); return; }     // the decoder thread is on it
-            if (m.leadInUntil != 0) {
-                // the boot logo's lead-in: black until then. (Disc 11 read a second of records
-                // here, more sound than the mixer holds, and played it under the black: the
-                // music came in, broke off and came back - Brian: "the audio still stuttered".)
-                if ((int32_t)(plat_time_ms() - m.leadInUntil) < 0) { Draw(); return; }
-                m.leadInUntil = 0;
+            if (m.soundOut == 0) {
+                plat_audio_movie_hold(1);
+                if (!s_ready && (s_held != NULL || s_decoding || m.shown < m.endPicture)) { Draw(); return; }     // the decoder thread is on it
+                if (m.leadInUntil != 0) {
+                    // the boot logo's lead-in: black until then. (Disc 11 read a second of records
+                    // here, more sound than the mixer holds, and played it under the black: the
+                    // music came in, broke off and came back - Brian: "the audio still stuttered".)
+                    if ((int32_t)(plat_time_ms() - m.leadInUntil) < 0) { Draw(); return; }
+                    m.leadInUntil = 0;
+                }
+                m.soundOut = plat_time_ms() | 1;
+                plat_audio_movie_hold(0);
             }
-            m.startMs = plat_time_ms();
+            // The first picture waits for its sound to be heard: the mixer's lead (SOUND_LEAD_MS) put
+            // the sound behind the pictures by as much. No sound mixed by then (a silent movie): go.
+            const DWORD now = plat_time_ms();
+            const DWORD heard = plat_audio_movie_heard_ms();
+            if (heard == 0 ? now - m.soundOut < SOUND_LEAD_MS + 100 : (int32_t)(now - heard) < 0) { Draw(); return; }
+            m.startMs = heard != 0 ? heard : now;
+#ifdef RE1_DC_TRACE
+            printf("[VIDEO] first picture %lu ms after the sound was let go (%s)
+", (unsigned long)(m.startMs - (m.soundOut & ~1u)),
+                   heard != 0 ? "when it is heard" : "no sound by then");
+#endif
             m.clockStarted = true;
-            plat_audio_movie_hold(0);
+            s_clockRunning = true;
+            dc_subs_anchor(m.startMs - (uint32_t)((uint64_t)m.startPicture * 1000000 / m.fps1000));
         }
         // The picture due now goes up the moment it is due; the decoder thread has it ready
         // and starts on the next one as soon as it has gone up. Decoding a picture only once

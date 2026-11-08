@@ -92,6 +92,7 @@ void dc_subs_start(const char* clip);
 void dc_subs_start_at(const char* clip, int fromMs);   // a movie, from a point in it
 void dc_subs_draw_raw(void);   // inside the movie player's own scene (video.cpp)
 void dc_subs_stop(void);
+void dc_subs_anchor(uint32_t zeroMs);   // a movie's clock started: its time zero (timer ms)
 void dc_subs_draw(void);
 void dc_meter_text(int row, const char* line);
 // ATMOSPHERE (dc_atmos.cpp)
@@ -105,7 +106,7 @@ void dc_atmos_draw(void);              // after the models, before the game's te
 extern int dc_muzzle_long;             // a test script's second-long flash, to photograph
 // ROOM ECHO (dc_reverb.cpp): the sound chip's DSP
 void dc_reverb_init(int dry0, int dry1, int wet0);  // after the streams; dry0/1 = the music stream's channels, wet0/+1 the second's
-void dc_reverb_channel(int c, bool wet);   // a chip channel about to sound
+void dc_reverb_channel(int c, bool wet, bool stereo);   // a chip channel about to sound (stereo: one of a pair)
 void dc_reverb_kind(int kind);             // the room's kind (DC_REVERB_* in dc_reverb_prog.h)
 
 // Camera zoom for the cameo scenes (MarniDX_PVR.cpp): the picture magnified `zoom`

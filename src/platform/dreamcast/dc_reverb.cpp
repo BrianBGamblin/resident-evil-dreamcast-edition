@@ -63,6 +63,17 @@ void Send(int c, int level)
     Put(REG_CHAN(c, 0x20), (uint32_t)(level << 4));     // IMXL, ISEL 0
 }
 
+// Clear the ring in pieces: KOS's fill holds interrupts off and the sound streams' transfers
+// stopped for the whole of it, 64 KB over a console's slow G2 bus on every change of room kind
+// (audio.cpp CHIP_UPLOAD_CHUNK).
+void ClearRing(void)
+{
+    for (uint32_t done = 0; done < DC_REVERB_RING_BYTES; done += 4096) {
+        const uint32_t n = DC_REVERB_RING_BYTES - done < 4096 ? DC_REVERB_RING_BYTES - done : 4096;
+        spu_memset_sq(s_ring + done, RING_ZERO, n);
+    }
+}
+
 }  // namespace
 
 // After both sound streams are open. dry0/dry1: the music stream's channels; wet0, wet0 + 1 the
@@ -81,7 +92,7 @@ void dc_reverb_init(int dry0, int dry1, int wet0)
     // silent while it is set up: outputs off, a zero program
     Put(REG_EFSDL(0), 0);
     Put(REG_EFSDL(1), 0);
-    spu_memset_sq(s_ring, RING_ZERO, DC_REVERB_RING_BYTES);
+    ClearRing();
     Put(REG_RBP, (uint32_t)(DC_REVERB_RBL_CODE << 13) | (s_ring >> 11));
     for (int i = 0; i < 64; i++) Put(REG_MADRS(i), kReverbKinds[DC_REVERB_OFF].madrs[i]);
     for (int i = 0; i < 128; i++) Put(REG_COEF(i), kReverbKinds[DC_REVERB_OFF].coef[i]);
@@ -94,12 +105,15 @@ void dc_reverb_init(int dry0, int dry1, int wet0)
            (unsigned long)s_ring, dry0, dry1, wet0, wet0 + 1);
 }
 
-// A chip channel about to sound: wet = it is in the room (a menu's sounds are not).
-void dc_reverb_channel(int c, bool wet)
+// A chip channel about to sound: wet = it is in the room (a menu's sounds are not). The halves of a
+// stereo sound send as the stream's do: the same overflow as disc 13's stream, from a stereo sound
+// on the chip - the magnum's shot (s&w+1.wav, its middle at 0.78 of full scale) put 1.1x full scale
+// into the DSP's input on both halves at -3 dB, a crack through the echo on a console with ULTRA on.
+void dc_reverb_channel(int c, bool wet, bool stereo)
 {
     if (!s_ready || c < 0 || c > 63 || c == s_dryCh[0] || c == s_dryCh[1]) return;
     if (s_wetCh >= 0 && (c == s_wetCh || c == s_wetCh + 1)) return;
-    Send(c, wet ? SEND_LEVEL : 0);
+    Send(c, !wet ? 0 : stereo ? SEND_LEVEL_STREAM : SEND_LEVEL);
 }
 
 // The room's kind (DC_REVERB_*). The ring is cleared on a change, with the outputs off, so one
@@ -114,7 +128,7 @@ void dc_reverb_kind(int kind)
     Put(REG_EFSDL(1), 0);
     for (int i = 0; i < 128; i++) Put(REG_COEF(i), k.coef[i]);
     for (int i = 0; i < 64; i++) Put(REG_MADRS(i), k.madrs[i]);
-    spu_memset_sq(s_ring, RING_ZERO, DC_REVERB_RING_BYTES);
+    ClearRing();
     if (k.wet != 0) {
         Put(REG_EFSDL(0), (uint32_t)(k.wet << 8) | 0x1F);      // EFREG0 hard left
         Put(REG_EFSDL(1), (uint32_t)(k.wet << 8) | 0x0F);      // EFREG1 hard right
