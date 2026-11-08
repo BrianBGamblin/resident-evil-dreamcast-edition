@@ -176,10 +176,17 @@ int s_suspended = 0;
 
 // Movie sound: the video player (video.cpp) pushes the PCM that goes with each
 // picture into this ring; the mixer plays it out. Counters are in frames.
-#define MOVIE_FIFO_FRAMES 16384
+// 1.1 s. The player keeps up to 872 ms past the picture due read (video.cpp Pump) plus the picture
+// it is on (100 ms at 10 fps), and the mixer has taken only 186 ms of it at the low point of its
+// buffer on the chip: up to 786 ms waiting. At 743 ms the ring ran over and the sound skipped -
+// held at most 16035 of 16384 frames in the emulator; on a console the opening movie lost about
+// 40 ms in ten seconds in small skips, each a pop (Brian, disc 20, IMG_6770).
+#define MOVIE_FIFO_FRAMES 24576
 int16_t s_movie[MOVIE_FIFO_FRAMES * 2];
 uint32_t s_movieRead = 0, s_movieWrite = 0;
 uint32_t s_movieFade = 0, s_movieFadeLen = 0;   // movie sound rising from silence: frames done, frames in all
+uint32_t s_movieDropped = 0;                     // movie sound frames that did not fit in the ring
+uint32_t s_movieHigh = 0;                        // the most the ring held
 bool s_movieHold = false;                        // movie sound kept waiting until its first picture is up
 // When the movie's sound is let go (plat_audio_movie_hold(0)), the mixer notes when the chip will
 // play the first of it, and the pictures wait for that (video.cpp): the first stream's buffer is
@@ -1649,17 +1656,24 @@ void plat_audio_movie_write(const int16_t* pcm, int frames, int channels)
 {
     mutex_lock(&s_lock);
     for (int f = 0; f < frames; ++f) {
-        if (s_movieWrite - s_movieRead >= MOVIE_FIFO_FRAMES) break;
+        if (s_movieWrite - s_movieRead >= MOVIE_FIFO_FRAMES) { s_movieDropped += (uint32_t)(frames - f); break; }
         int16_t* m = s_movie + (s_movieWrite % MOVIE_FIFO_FRAMES) * 2;
         m[0] = pcm[f * channels];
         m[1] = pcm[f * channels + (channels > 1 ? 1 : 0)];
         s_movieWrite++;
     }
+    if (s_movieWrite - s_movieRead > s_movieHigh) s_movieHigh = s_movieWrite - s_movieRead;
     mutex_unlock(&s_lock);
 }
 
 void plat_audio_movie_reset(void)
 {
+    if (s_movieHigh != 0) {
+        printf("[AUDIO] movie sound: ring held at most %lu of %u frames, %lu frames did not fit and were lost\n",
+               (unsigned long)s_movieHigh, (unsigned)MOVIE_FIFO_FRAMES, (unsigned long)s_movieDropped);
+        s_movieDropped = 0;
+        s_movieHigh = 0;
+    }
     mutex_lock(&s_lock);
     s_movieRead = s_movieWrite = 0;
     s_movieHold = false;

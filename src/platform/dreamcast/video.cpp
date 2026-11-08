@@ -192,8 +192,8 @@ void Pump(uint32_t due)
 {
     Movie& m = s_movie;
     // half a second past the mixer, which takes the sound in up to SOUND_LEAD_MS before the picture it
-    // goes with once the clock runs. Before that the sound is held (or the mixer is just starting on it),
-    // and the ring it waits in holds 743 ms: half a second, as before.
+    // goes with once the clock runs. Before that the sound is held (or the mixer is just starting on it).
+    // The ring it waits in (audio.cpp MOVIE_FIFO_FRAMES) holds 1.1 s, room for all of it.
     const uint32_t aheadMs = 500 + (s_clockRunning ? SOUND_LEAD_MS : 0);
     const uint32_t ahead = due + (uint32_t)((uint64_t)m.fps1000 * aheadMs / 1000000) + 1;
     uint32_t limit = m.endPicture + 1 < m.pictures ? m.endPicture + 1 : m.pictures;
