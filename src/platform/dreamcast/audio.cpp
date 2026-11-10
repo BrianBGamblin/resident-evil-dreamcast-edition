@@ -581,6 +581,26 @@ void* StreamCallback(snd_stream_hnd_t hnd, int bytes, int* received)
                 (s_streamWet == SND_STREAM_INVALID || dryBank != wet)) MixBank(b, s_acc, frames);
         }
     }
+#ifdef RE1_DC_TRACE
+    if (!wet) {
+        // Trace: how fast the chip takes the first stream's sound, from its own play position. It is
+        // 22050 frames a second when the chip plays every sample of its buffer; KOS's stream looped
+        // one sample short and it read 22052.7 (kos_snd_stream.c).
+        static uint64_t s_rateT0 = 0, s_rateTotal = 0, s_ratePlayed0 = 0, s_rateNext = 0;
+        const uint32_t play = snd_get_pos((unsigned)s_dryCh) % STREAM_FRAMES;
+        const uint64_t nowUs = timer_us_gettime64();
+        const uint64_t played = s_rateTotal - (s_dryWritten + STREAM_FRAMES - play) % STREAM_FRAMES;
+        if (s_rateT0 == 0 && s_rateTotal >= 4 * STREAM_FRAMES) { s_rateT0 = nowUs; s_ratePlayed0 = played; s_rateNext = nowUs + 20000000; }
+        else if (s_rateT0 != 0 && nowUs >= s_rateNext && !s_traceReady) {
+            const double rate = (double)(played - s_ratePlayed0) * 1e6 / (double)(nowUs - s_rateT0);
+            sprintf(s_traceLine, "[RATE] the chip took %.2f frames a second of the music stream over %lu s",
+                    rate, (unsigned long)((nowUs - s_rateT0) / 1000000));
+            s_traceReady = true;
+            s_rateNext = nowUs + 20000000;
+        }
+        s_rateTotal += (uint64_t)frames;
+    }
+#endif
     if (!wet) s_dryWritten = (s_dryWritten + (uint32_t)frames) % STREAM_FRAMES;
     mutex_unlock(&s_lock);
 
