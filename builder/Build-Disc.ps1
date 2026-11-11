@@ -174,6 +174,10 @@ Step 'disc' 'Putting the disc image together' {
     New-Item -ItemType Directory -Force (Join-Path $work 'disc_out') | Out-Null
     $in = Join-Path $work 'disc_out\input.txt'
     if (Test-Path $in) { Remove-Item $in -Confirm:$false }       # a test script must never reach a real disc
+    # the game tree is copied afresh: a build made here before with other options leaves its own
+    # title picture and extras in the old copy (seen in testing: a title from an earlier build)
+    $stamp = Join-Path $work 'cd_root\.usa.stamp'
+    if (Test-Path $stamp) { Remove-Item $stamp -Confirm:$false }
     if ($dirCut) { $env:DC = '1' } else { $env:DC = '' }
     if ($NoMovies) { $env:NOMOVIES = '1'; $env:MOVIES = '' } else { $env:NOMOVIES = ''; $env:MOVIES = $script:movies }
     if ($sharp) { $env:NOHD = ''; $env:HDART = '../hdwork/out/HD' } else { $env:NOHD = '1' }
