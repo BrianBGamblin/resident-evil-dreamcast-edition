@@ -18,3 +18,4 @@ re1.lock
 # ninja's state when run from the repo root (dc\build.ps1)
 .ninja_log
 .ninja_deps
+__pycache__/

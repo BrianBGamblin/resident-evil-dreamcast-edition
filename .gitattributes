@@ -1,0 +1,7 @@
+# Shell scripts run inside the DreamSDK shell: they must keep Unix line endings on every PC.
+*.sh text eol=lf
+*.xc text eol=lf
+# Our own data: never touched.
+*.delta binary
+*.raw binary
+*.wav binary
