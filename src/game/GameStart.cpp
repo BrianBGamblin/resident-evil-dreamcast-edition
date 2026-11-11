@@ -706,6 +706,13 @@ void game_start(void)
 
     if (end_game_status == 1) {
         g_main_state_flags2 = g_main_state_flags2 & MSF2_RESET_KEEP_MASK;
+#ifdef RE1_DREAMCAST
+        // The room's picture stays hidden until the title has its own up: with the flags cleared
+        // above, the frame drawn while the title loads showed the room the player died in
+        // (Brian, disc 23: "a quick frame of the location in which we died"). The title sets and
+        // clears this bit itself as it loads.
+        g_main_state_flags = MSF_SCREEN_STANDALONE;
+#endif
         Task_chain((void*)title_state);
     }
 

@@ -131,6 +131,14 @@ extern volatile uint32_t dc_meter_mix_us;     // sound mixer, since the last fra
 // The meter's sound line (audio.cpp): breaks in streamed sound, the longest (ms); refill waits
 // long enough to empty the chip's buffer, the longest wait (ms)
 extern volatile uint32_t dc_snd_gaps, dc_snd_gap_max_ms, dc_snd_under, dc_snd_wait_max_ms;
+// Its third line: sound copied into sound RAM (bytes, the longest copy in ms), stored sounds thrown
+// out to make room, sounds that found none; and the stream refills' transfers (kos_snd_stream.c):
+// how many, how many took over 100 ms to land, the longest (ms)
+extern volatile uint32_t dc_snd_up_bytes, dc_snd_up_max_ms, dc_snd_evicted, dc_snd_no_room;
+extern "C" volatile unsigned kos_stream_dma_count, kos_stream_dma_slow, kos_stream_dma_max_ms;
+extern "C" void kos_stream_bus_lock(void);
+extern "C" void kos_stream_bus_unlock(void);
+extern int8_t dc_snd_careful;       // TOOLS > SOUND LOADING: 1 careful (the default), 0 as before; not saved
 
 // Where the program died (crash.cpp). kind: 0 nothing, 1 an exception, 2 the main loop
 // has stopped going round.

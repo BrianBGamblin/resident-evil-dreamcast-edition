@@ -128,6 +128,20 @@ static uint32_t *sep_buffer[2] = {NULL, NULL};
 
 static mutex_t stream_mutex = MUTEX_INITIALIZER;
 
+/* The meter's third line (MarniDX_PVR.cpp). How long each refill took to land in sound RAM, from
+   the start of its transfer to the end of it: the count of them, the ones over 100 ms and the
+   longest. A transfer is a few ms when the bus is its own; anything else that writes to the sound
+   chip suspends it meanwhile (g2_lock), and a refill that lands after the chip has come round to
+   that half of the buffer (186 ms) plays the old sound there again. Neither the sound thread's own
+   timing (the meter's DRY) nor an emulator shows it. */
+volatile unsigned kos_stream_dma_count = 0, kos_stream_dma_slow = 0, kos_stream_dma_max_ms = 0;
+static uint64_t dma_t0;
+
+/* For audio.cpp and dc_reverb.cpp: held for each piece of a copy into sound RAM, so the copy never
+   runs while a stream's transfer is on the bus, nor a transfer start in the middle of a piece. */
+void kos_stream_bus_lock(void) { mutex_lock(&stream_mutex); }
+void kos_stream_bus_unlock(void) { mutex_unlock(&stream_mutex); }
+
 static int max_channels = 0;
 static size_t max_buffer_size = 0;
 
@@ -687,6 +701,10 @@ static void stream_guard(strchan_t *stream, int side, const void *first) {
 /* The DMA will chain to this to start the second DMA. */
 static inline void dma_done(void *data) {
     strchan_t *stream = (strchan_t *)data;
+    const unsigned ms = (unsigned)((timer_us_gettime64() - dma_t0) / 1000);
+    kos_stream_dma_count++;
+    if(ms > 100) kos_stream_dma_slow++;
+    if(ms > kos_stream_dma_max_ms) kos_stream_dma_max_ms = ms;
     mutex_unlock_as_thread(&stream_mutex, stream->mutex_thd);
 }
 
@@ -705,6 +723,7 @@ static int snd_stream_transfer(strchan_t *stream, void *first_buf,
 
     dcache_purge_range((uintptr_t)first_buf, size);
     stream->mutex_thd = thd_current;
+    dma_t0 = timer_us_gettime64();
 
     if(stream->channels == 2) {
         dcache_purge_range((uintptr_t)sep_buffer[1], size);

@@ -225,7 +225,9 @@ const Option kSaturnOptions[] = {
 const Option kTools[] = {
     { "PERFORMANCE METER",       &g_dcSet.meter,   0,  1,   K_OFFON,
       "TIMING BARS AT THE TOP OF THE", "PICTURE" },
-    { "SPEED REPORT",            NULL,             0,  0,   K_REPORT,
+    { "CAREFUL SOUND LOADING",   &dc_snd_careful,  0,  1,   K_OFFON,
+      "NEW SOUNDS WAIT FOR THE MUSIC'S", "TURN (A TEST: OFF = AS BEFORE)" },
+    { "SPEED REPORT",           NULL,             0,  0,   K_REPORT,
       "20 SECONDS OF PLAY MEASURED, TO", "PHOTOGRAPH" },
     { "RESTORE DEFAULTS",        NULL,             0,  0,   K_DEFAULTS,
       "EVERY OPTION BACK AS IT CAME", "" },

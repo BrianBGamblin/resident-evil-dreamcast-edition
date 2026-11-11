@@ -70,7 +70,10 @@ void ClearRing(void)
 {
     for (uint32_t done = 0; done < DC_REVERB_RING_BYTES; done += 4096) {
         const uint32_t n = DC_REVERB_RING_BYTES - done < 4096 ? DC_REVERB_RING_BYTES - done : 4096;
+        const bool careful = dc_snd_careful != 0;      // each piece behind the streams' refills (audio.cpp ChipUpload)
+        if (careful) kos_stream_bus_lock();
         spu_memset_sq(s_ring + done, RING_ZERO, n);
+        if (careful) kos_stream_bus_unlock();
     }
 }
 

@@ -160,6 +160,15 @@ unsigned dc_audio_late_windows(void) { return s_lateWindows; }
 // streamed sound and the longest, and the sound thread's refills of the chip - the longest wait
 // between two, and how many waits were long enough for the chip to play out its buffer (STREAM_HALF_MS).
 volatile uint32_t dc_snd_gaps, dc_snd_gap_max_ms, dc_snd_under, dc_snd_wait_max_ms;
+// The meter's third line: bytes copied into sound RAM since the game started and the longest single
+// copy (ms); stored sounds thrown out of sound RAM to make room for a new one; sounds that found no
+// room there even so (they are mixed or streamed instead).
+volatile uint32_t dc_snd_up_bytes, dc_snd_up_max_ms, dc_snd_evicted, dc_snd_no_room;
+// TOOLS > SOUND LOADING (dcopt.cpp; not saved): 1 = a copy into sound RAM waits its turn behind the
+// streams' refills (ChipUpload), 0 = as discs up to 23 did it.
+int8_t dc_snd_careful = 1;
+extern "C" void kos_stream_bus_lock(void);
+extern "C" void kos_stream_bus_unlock(void);
 namespace {
 int s_lateBank = 0;             // the bank of the last late window (trace)
 uint32_t s_winLong = 0;         // bytes held by windows longer than WINDOW_MIN (WINDOW_BUDGET)
@@ -267,12 +276,23 @@ void ChipFree(ChipSample* s)
 
 // Copy into sound RAM a piece at a time (CHIP_UPLOAD_CHUNK); s_lock must NOT be held - the sound
 // thread mixes meanwhile. `src` is 32-byte aligned and `bytes` a multiple of 32.
+// Each piece waits its turn on the bus (dc_snd_careful): it is not begun while a stream's refill is
+// being transferred, and no refill begins in the middle of it. Without that every piece suspends a
+// transfer in flight for as long as the piece takes, and a run of them (one 200 KB sound, or a
+// room's thirty) could hold a refill off past the 186 ms the chip gives it.
 void ChipUpload(uint32_t dst, const BYTE* src, uint32_t bytes)
 {
+    const uint64_t t0 = timer_us_gettime64();
     for (uint32_t done = 0; done < bytes; done += CHIP_UPLOAD_CHUNK) {
         const uint32_t n = bytes - done < CHIP_UPLOAD_CHUNK ? bytes - done : CHIP_UPLOAD_CHUNK;
+        const bool careful = dc_snd_careful != 0;
+        if (careful) kos_stream_bus_lock();
         spu_memload_sq(dst + done, (void*)(src + done), n);
+        if (careful) kos_stream_bus_unlock();
     }
+    const uint32_t ms = (uint32_t)((timer_us_gettime64() - t0) / 1000);
+    dc_snd_up_bytes += bytes;
+    if (ms > dc_snd_up_max_ms) dc_snd_up_max_ms = ms;
 }
 
 // Start a chip sound on channel chn (and chn + 1 for stereo): what snd_sfx_play_ex sends.
@@ -1074,6 +1094,14 @@ void audio_trace_flush(void)
             printf("[POLL] longest refill wait %lu ms, %lu over 40 ms so far\n",
                    (unsigned long)(s_pollGapMaxUs / 1000), (unsigned long)s_pollStalls);
         s_pollGapMaxUs = 0;
+        static uint32_t s_busTraceMs = 0;
+        if (now - s_busTraceMs >= 10000) {
+            s_busTraceMs = now;
+            printf("[BUS] %u refills, %u over 100 ms, longest %u ms; %lu KB copied to sound RAM, longest copy %lu ms; %lu stored sounds thrown out, %lu found no room; careful %d\n",
+                   kos_stream_dma_count, kos_stream_dma_slow, kos_stream_dma_max_ms,
+                   (unsigned long)(dc_snd_up_bytes / 1024), (unsigned long)dc_snd_up_max_ms,
+                   (unsigned long)dc_snd_evicted, (unsigned long)dc_snd_no_room, (int)dc_snd_careful);
+        }
     }
     while (s_gapRead != s_gapWrite) {
         const Gap g = s_gaps[s_gapRead % 32];
@@ -1410,6 +1438,8 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                 freed++;
             }
             dbglog_set_level(level);
+            dc_snd_evicted += (uint32_t)freed;
+            if (nb.sfx == SFXHND_INVALID) dc_snd_no_room++;
             // the copy itself without s_lock: the sound thread goes on mixing (CHIP_UPLOAD_CHUNK)
             if (nb.sfx != SFXHND_INVALID) {
                 ChipUpload(nb.sfx->locl, planar, padded);

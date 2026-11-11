@@ -906,6 +906,14 @@ static void DrawMeter(MarniDX* dx)
              (unsigned long)dc_snd_gaps, (unsigned long)dc_snd_gap_max_ms,
              (unsigned long)dc_snd_under, (unsigned long)dc_snd_wait_max_ms);
     dc_meter_text(1, snd);
+    // Sound RAM, since the game started: XFER stream refills that took over 100 ms to land / the
+    // longest, in ms; UP sound copied in, in KB / the longest copy, in ms; EV stored sounds thrown
+    // out to make room / sounds that found none; C or F = SOUND LOADING careful or fast
+    snprintf(snd, sizeof(snd), "XFER %u/%u UP %lu/%lu EV %lu/%lu %c",
+             kos_stream_dma_slow, kos_stream_dma_max_ms,
+             (unsigned long)(dc_snd_up_bytes / 1024), (unsigned long)dc_snd_up_max_ms,
+             (unsigned long)dc_snd_evicted, (unsigned long)dc_snd_no_room, dc_snd_careful ? 'C' : 'F');
+    dc_meter_text(2, snd);
 }
 
 // Frame pacing (trace builds): the game draws every tick it runs, so an animation is only as
