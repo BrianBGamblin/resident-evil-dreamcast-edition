@@ -31,7 +31,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))                 # RE1-GODA
 SOUND = os.path.join(ROOT, "assets", "USA", "Sound")
-ORIG = os.path.join(os.path.expanduser("~"), "backups", "re1-goda", "sound_orig")
+ORIG = os.environ.get("RE1_SOUND_ORIG") or os.path.join(os.path.expanduser("~"), "backups", "re1-goda", "sound_orig")   # the builder keeps them in its own folder
 STAMP = os.path.join(ROOT, "cd_root", ".usa.stamp")
 SKIP = ("ft_swima", "ft_swimb", "ft_spa", "ft_spb")    # water: one long sound, not a step
 

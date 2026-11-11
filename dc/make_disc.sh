@@ -35,6 +35,14 @@ if [ -n "$DC" ]; then
 else
     rm -rf $R/DC $R/.dc.stamp
 fi
+# The subtitles (SUBTITLES in Dreamcast Options): ../subs/subtitles.txt, made by tools/subs_build.py.
+# Every time: a fresh copy of the USA tree above has none, and for weeks no disc carried them.
+S=../subs/subtitles.txt
+V=$(ls -d $R/USA/[Vv]oice 2>/dev/null | head -1)
+if [ -f $S ] && [ -n "$V" ]; then cp $S "$V/subs.txt"; fi
+# The Lost Brothers' files (../cameo/tools/install.py: models, voices, the note and its icon), on a
+# Director's Cut disc. Every time, for the same reason; it is safe to run again.
+if [ -n "$DC" ] && [ -f ../cameo/tools/install.py ]; then /mingw64/bin/python ../cameo/tools/install.py > /dev/null; fi
 # The Battle Game's 15 arena rooms, built from the campaign's own rooms (tools/make_battle_arenas.py):
 # the SATURN overlay a Saturn disc would otherwise supply
 rm -rf $R/SATURN
