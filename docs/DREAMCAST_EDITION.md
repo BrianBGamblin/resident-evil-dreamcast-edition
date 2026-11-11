@@ -25,7 +25,7 @@ memory card.
 - **VMU HEARTBEAT.** Your condition as a live trace on the memory card's own screen.
 - **VIBRATION.** The pack kicks with a shot and a hit.
 - **Sound that suits a TV.** Music fades between rooms where the PC cut it dead, separate
-  volumes for music, effects and dialogue, stereo or mono, and subtitles for every spoken line.
+  volumes for music, effects and dialogue, and stereo or mono.
 - **Made for real televisions.** VGA at 480p, or 480i and 240p on TV cables, a flicker filter,
   and picture position and size controls for sets that cut the edges off.
 - **Faster through the mansion.** The next room loads while its door opens, and you can end a
@@ -60,6 +60,9 @@ We would rather you know before you build it.
 - **One sound fault is still being chased.** In testing, a short crackle was heard once at the
   very first start of a session and never again in that session. If you hear it, the
   PERFORMANCE METER (Tools) has a sound line; a photo of it helps.
+- **Subtitles are not included.** The game can show every spoken line at the foot of the
+  picture, but the text is Capcom's script, so it is not ours to hand out. The option stays
+  empty unless you make the file yourself (`dc/root_tools/subs_transcribe.py`).
 - **Sharp pictures need a download** you make yourself (see below). Without it the game uses
   the original pictures.
 

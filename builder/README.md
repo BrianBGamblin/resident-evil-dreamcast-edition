@@ -56,7 +56,7 @@ from there.
 |---|---|---|
 | game | Copies the game's `USA` folder to a working folder | your GOG install |
 | dc | Extracts the Director's Cut content | your PlayStation disc |
-| extras | Cleans the clicks out of the footsteps, adds the ATMOSPHERE sounds, the Lost Brothers and the subtitles | this repository + your game |
+| extras | Cleans the clicks out of the footsteps, adds the ATMOSPHERE sounds and the Lost Brothers | this repository + your game |
 | title | Sets "DREAMCAST EDITION" on the title picture | your game |
 | movies | Converts the movies to the Dreamcast's format, 10 to 15 pictures a second | your game (and PlayStation disc) |
 | sharp | Makes every room, character and menu picture at twice the size | your HD pack download |

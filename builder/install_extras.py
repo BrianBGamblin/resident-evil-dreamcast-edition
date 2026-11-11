@@ -10,7 +10,8 @@ What it adds, all from builder/data and the game's own files:
   - the Lost Brothers: their voices (ours), and their models, the note and its page, rebuilt from
     the game's files and our deltas (delta.py); the note's icon as a 77th row of the Director's
     Cut item sheet;
-  - the subtitles (data/subs/subtitles.txt), where the folder is there.
+  - subtitles, only if you have made builder/data/subs/subtitles.txt yourself: the text is the
+    game's script, so none comes with this repository.
 """
 import os
 import shutil
@@ -84,7 +85,7 @@ def brothers(assets):
 def subtitles(assets):
     src = os.path.join(DATA, 'subs', 'subtitles.txt')
     if not os.path.exists(src):
-        print('subtitles: none in builder/data/subs (the SUBTITLES option will show nothing)')
+        print('subtitles: none (they are not part of this repository; the SUBTITLES option shows nothing)')
         return
     shutil.copyfile(src, os.path.join(delta.find_file(assets, 'USA/Voice'), 'subs.txt'))
     print('subtitles: installed')

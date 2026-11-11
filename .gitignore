@@ -20,3 +20,4 @@ re1.lock
 .ninja_deps
 __pycache__/
 dc/logs/
+builder/data/subs/
