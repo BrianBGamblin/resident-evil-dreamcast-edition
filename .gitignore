@@ -19,3 +19,4 @@ re1.lock
 .ninja_log
 .ninja_deps
 __pycache__/
+dc/logs/
