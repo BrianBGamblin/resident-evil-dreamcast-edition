@@ -363,7 +363,84 @@ void ReportScreen(void)
     s_prevButtons = now;
 }
 
+// The port's own credits, after the game's (EndingScreen.cpp): a page at a time, each fading in
+// and out; A or START turns the page early. The last page is the Lost Brothers' ending.
+struct CreditLine { uint32_t color; const char* text; };
+struct CreditPage { uint32_t ms; CreditLine lines[6]; };
+const CreditPage kCredits[] = {
+    { 6000, { { COL_TITLE,  "RESIDENT EVIL" },
+              { COL_SELECT, "DREAMCAST EDITION" } } },
+    { 7000, { { COL_DIM,    "PORTED TO THE DREAMCAST BY" },
+              { COL_SELECT, "BRIAN GAMBLIN" },
+              { COL_SELECT, "CLAUDE" } } },
+    { 7000, { { COL_DIM,    "BUILT ON THE PC DECOMPILATION BY" },
+              { COL_SELECT, "EDUARDO CRUELLS" } } },
+    { 7000, { { COL_DIM,    "THE LOST BROTHERS" },
+              { COL_SELECT, "BRIAN GAMBLIN" },
+              { COL_SELECT, "KYLE GAMBLIN" } } },
+    { 8000, { { COL_DIM,    "SHARP PICTURES FROM THE WORK OF" },
+              { COL_SELECT, "RESIDENT EVIL SEAMLESS HD PROJECT" },
+              { COL_SELECT, "TEAMX" },
+              { COL_DIM,    "AND REAL-ESRGAN" } } },
+    { 8000, { { COL_DIM,    "MADE POSSIBLE BY" },
+              { COL_SELECT, "KALLISTIOS" },
+              { COL_SELECT, "DREAMSDK" },
+              { COL_SELECT, "FLYCAST" } } },
+    { 7000, { { COL_DIM,    "THE ORIGINAL GAME" },
+              { COL_SELECT, "CAPCOM, 1996" },
+              { COL_DIM,    "THANK YOU FOR PLAYING" } } },
+    { 12000, { { COL_SELECT, "THE LOST BROTHERS FOUND EACH OTHER" },
+               { COL_SELECT, "AND RETURNED TO RACCOON CITY" },
+               { COL_SELECT, "TO START A METAL BAND CALLED" },
+               { COL_TITLE,  "TITANS EVE" } } },
+};
+const uint32_t CREDIT_FADE_MS = 700;
+int s_creditPage = -1;          // the page showing, -1 = the credits are not up
+uint32_t s_creditAt = 0;        // when it came up
+
+void CreditsScreen(void)
+{
+    MarniDX* dx = Marni_DX();
+    dx->Clear(0.0f, 0.0f, 0.0f, 1.0f);
+    const CreditPage& p = kCredits[s_creditPage];
+    const uint32_t now = (uint32_t)timer_ms_gettime64();
+    uint32_t t = now - s_creditAt;
+    uint32_t level = 255;       // the page's brightness: up over CREDIT_FADE_MS, down over the last of its time
+    if (t < CREDIT_FADE_MS) level = t * 255 / CREDIT_FADE_MS;
+    else if (t + CREDIT_FADE_MS > p.ms) level = t >= p.ms ? 0 : (p.ms - t) * 255 / CREDIT_FADE_MS;
+    int count = 0;
+    while (count < 6 && p.lines[count].text != NULL) count++;
+    for (int i = 0; i < count; i++) {
+        const uint32_t c = p.lines[i].color;
+        const uint32_t faded = 0xFF000000u | ((((c >> 16) & 255) * level / 255) << 16) |
+                               ((((c >> 8) & 255) * level / 255) << 8) | ((c & 255) * level / 255);
+        Text(320 - (int)strlen(p.lines[i].text) * 8, 240 - count * 16 + i * 32, faded, p.lines[i].text);
+    }
+    dx->Present();
+
+    const uint32_t buttons = Buttons();
+    if (((buttons & ~s_prevButtons) & (CONT_A | CONT_START)) && t >= CREDIT_FADE_MS && t + CREDIT_FADE_MS < p.ms) {
+        s_creditAt = now - (p.ms - CREDIT_FADE_MS);     // turn the page: straight to its fade-out
+        t = p.ms - CREDIT_FADE_MS;
+    }
+    s_prevButtons = buttons;
+    if (t >= p.ms) {
+        s_creditAt = now;
+        if (++s_creditPage >= COUNT(kCredits)) s_creditPage = -1;
+        printf("[DCOPT] credits page %d\n", s_creditPage);
+    }
+}
+
 }  // namespace
+
+// The game's ending is over (EndingScreen.cpp): the port's credits, on the next frames.
+void dc_port_credits(void)
+{
+    s_creditPage = 0;
+    s_creditAt = (uint32_t)timer_ms_gettime64();
+    s_prevButtons = 0xFFFFFFFFu;
+    printf("[DCOPT] credits page 0\n");
+}
 
 void dcopt_apply(void)
 {
@@ -550,7 +627,7 @@ bool dcopt_active(void)
         s_prevButtons = 0xFFFFFFFFu;   // nothing counts as newly pressed on the first frame
     }
     s_requested = false;
-    return s_open || s_report == REPORT_SHOWING;
+    return s_open || s_report == REPORT_SHOWING || s_creditPage >= 0;
 }
 
 // The Saturn section lists only the parts this disc carries, so it never looks unfinished; with
@@ -566,6 +643,7 @@ int SaturnShown(int* shown)
 void dcopt_frame(void)
 {
     if (s_report == REPORT_SHOWING) { ReportScreen(); return; }
+    if (s_creditPage >= 0) { CreditsScreen(); return; }
 
     uint32_t now = Buttons();
     uint32_t pressed = now & ~s_prevButtons;

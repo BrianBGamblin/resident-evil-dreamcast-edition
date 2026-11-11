@@ -182,7 +182,9 @@ void dc_storm_tick(uint32_t now)
     const int thunderUp = quietUp + (open == 1 ? 300 : 0);
     if (s_thunderAt != 0 && (int32_t)(now - s_thunderAt) >= 0) {
         s_thunderAt = 0;
-        if (s_bank == 0) Play(s_thunderKind, s_thunderVol + thunderUp, s_thunderPan);
+        // not over a line or a scene that began after the flash: the storm was already kept out of
+        // those, but a strike's thunder follows it by up to 1.75 s and was played whatever had started
+        if (s_bank == 0 && Quiet()) Play(s_thunderKind, s_thunderVol + thunderUp, s_thunderPan);
     }
     if (s_next == 0) {
         s_next = now + (uint32_t)Rand(20000, 40000);       // the first a little while after ULTRA comes on

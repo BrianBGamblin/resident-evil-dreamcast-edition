@@ -58,6 +58,7 @@ int dc_saturn_have_battle(void);
 void dc_saturn_apply(void);
 // EndingScreen.cpp: an ending has been seen - the Battle Game opens (saved on the memory card).
 void dc_saturn_battle_open(void);
+void dc_port_credits(void);     // the port's own credits after the game's ending (dcopt.cpp)
 // TitleScreen.cpp: BATTLE GAME was chosen on the page; 1 once, then 0.
 int dc_saturn_battle_take(void);
 // TitleScreen.cpp: 1 while the title's menu (NEW GAME / LOAD GAME / DREAMCAST OPTIONS) is up.

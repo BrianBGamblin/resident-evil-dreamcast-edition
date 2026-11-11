@@ -1165,5 +1165,9 @@ void ending_state(void)
     g_loadSaveStateFlag = 0;
     g_blockF9Flag = 0;
     g_dwClearCount++;
+#ifdef RE1_DREAMCAST
+    dc_port_credits();          // the port's own credits, then the title (dcopt.cpp)
+    Task_sleep(1);
+#endif
     Task_chain((void*)title_state);
 }
