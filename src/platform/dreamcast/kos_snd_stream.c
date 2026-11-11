@@ -16,7 +16,9 @@
    1. The stream's channels looped one sample short (loopend = length - 1): the chip skipped the
       last sample of its buffer every time round - at 22 kHz and a 16 KB buffer one sample gone
       every 371 ms (every 186 ms up to disc 18), a small tick each time, in an emulator and on a
-      console alike. Fixed in KOS in May 2026 (bfed14ab).
+      console alike. Fixed in KOS in May 2026 (bfed14ab) with loopend = length - but a console's
+      chip then reads the sample after the buffer once a turn (an emulator does not): disc 22's
+      steady click from the right speaker. So a guard sample is kept there (stream_guard).
    2. The 16-bit stereo split put the right samples in the left channel's buffer and the left in
       the right's: every streamed sound came out with its sides swapped (the sounds on the chip
       were right). Fixed in KOS in July 2026 (37b3886d); here the split is the C one always. */
@@ -117,6 +119,11 @@ typedef struct strchan {
 static strchan_t streams[SND_STREAM_MAX];
 
 /* Separation buffers (for stereo) */
+#ifdef RE1_DC_TRACE
+unsigned kos_stream_guard_checks = 0, kos_stream_guard_bad = 0;
+#endif
+
+#define STREAM_GUARD_BYTES 32   /* after each side's buffer: the guard sample, DMA-aligned */
 static uint32_t *sep_buffer[2] = {NULL, NULL};
 
 static mutex_t stream_mutex = MUTEX_INITIALIZER;
@@ -416,13 +423,14 @@ snd_stream_hnd_t snd_stream_alloc(snd_stream_callback_t cb, int bufsize) {
     TAILQ_INIT(&streams[hnd].filters);
 
     /* Allocate stream buffers */
-    streams[hnd].spu_ram_sch[0] = snd_mem_malloc(streams[hnd].buffer_size * max_channels);
+    /* 32 bytes more a side: the guard sample after each side's buffer (stream_guard) */
+    streams[hnd].spu_ram_sch[0] = snd_mem_malloc((streams[hnd].buffer_size + STREAM_GUARD_BYTES) * max_channels);
 
     /* And channels */
     streams[hnd].ch[0] = snd_sfx_chn_alloc();
 
     if(max_channels == 2) {
-        streams[hnd].spu_ram_sch[1] = streams[hnd].spu_ram_sch[0] + streams[hnd].buffer_size;
+        streams[hnd].spu_ram_sch[1] = streams[hnd].spu_ram_sch[0] + streams[hnd].buffer_size + STREAM_GUARD_BYTES;
         streams[hnd].ch[1] = snd_sfx_chn_alloc();
     }
 
@@ -652,6 +660,30 @@ void snd_stream_stop(snd_stream_hnd_t hnd) {
     }
 }
 
+/* The chip reads the sample AT the loop end address too, and takes it for the loop's first one
+   (Sega's AICA manual, "Notes on loop processing": the data at LSA and at LEA must have the same
+   value). With loopend = length that sample is the one after the buffer, so a copy of the
+   buffer's first sample is kept there. Without it the chip read whatever follows in sound RAM
+   once a turn: the left side read the right side's first sample, the right side read another
+   sound's data - disc 22's steady click from the right speaker. Called with the buffer's first
+   bytes whenever a fill starts at offset 0; stream_mutex held or no transfer of ours running. */
+static void stream_guard(strchan_t *stream, int side, const void *first) {
+    uint32_t w = 0;
+
+    if(stream->bitsize == 16) {
+        const uint16_t v = *(const uint16_t *)first;
+        w = (uint32_t)v | ((uint32_t)v << 16);
+    }
+    else if(stream->bitsize == 8) {
+        const uint8_t v = *(const uint8_t *)first;
+        w = v * 0x01010101u;
+    }
+    else {
+        return;     /* ADPCM loops one short instead (snd_stream_start_type) */
+    }
+    spu_memload(stream->spu_ram_sch[side] + stream->buffer_size, &w, 4);
+}
+
 /* The DMA will chain to this to start the second DMA. */
 static inline void dma_done(void *data) {
     strchan_t *stream = (strchan_t *)data;
@@ -716,6 +748,20 @@ static size_t snd_stream_fill(snd_stream_hnd_t hnd, uint32_t offset, size_t size
     /* The stream has been initted but not allocated. */
     assert(chans != 0);
 
+#ifdef RE1_DC_TRACE
+    /* Trace: half a buffer before the chip turns, is the guard sample in sound RAM the buffer's
+       first sample? Read back from the chip's memory, each side. */
+    if(offset != 0 && stream->bitsize == 16) {
+        int c;
+        for(c = 0; c < chans; c++) {
+            const uint16_t a = g2_read_16(SPU_RAM_UNCACHED_BASE | stream->spu_ram_sch[c]);
+            const uint16_t b = g2_read_16(SPU_RAM_UNCACHED_BASE | (stream->spu_ram_sch[c] + stream->buffer_size));
+            kos_stream_guard_checks++;
+            if(a != b) kos_stream_guard_bad++;
+        }
+    }
+#endif
+
     if(stream->req_data) {
         got_bytes = stream->req_data(hnd,
             (left | SPU_RAM_UNCACHED_BASE),
@@ -733,13 +779,19 @@ static size_t snd_stream_fill(snd_stream_hnd_t hnd, uint32_t offset, size_t size
         /* sep_buffer isn't allocated if all streams are mono
            or direct streams are used. */
         if(sep_buffer[0] == NULL) {
+            const uint32_t zero = 0;
             spu_memset_sq(left, 0, needed_bytes);
+            if(offset == 0) stream_guard(stream, 0, &zero);
         }
         else {
             mutex_lock(&stream_mutex);
             memset(sep_buffer[0], 0, needed_bytes / chans);
             if(chans == 2) {
                 memset(sep_buffer[1], 0, needed_bytes / chans);
+            }
+            if(offset == 0) {
+                stream_guard(stream, 0, sep_buffer[0]);
+                if(chans == 2) stream_guard(stream, 1, sep_buffer[1]);
             }
             snd_stream_transfer(stream, sep_buffer[0], offset, needed_bytes / chans);
         }
@@ -758,6 +810,7 @@ static size_t snd_stream_fill(snd_stream_hnd_t hnd, uint32_t offset, size_t size
         }
         if(!__is_aligned(data, 32) && sep_buffer[0] == NULL) {
             spu_memload_sq(left, data, got_bytes);
+            if(offset == 0) stream_guard(stream, 0, data);
             return got_bytes;
         }
         mutex_lock(&stream_mutex);
@@ -766,6 +819,7 @@ static size_t snd_stream_fill(snd_stream_hnd_t hnd, uint32_t offset, size_t size
             memcpy(sep_buffer[0], data, got_bytes);
             data = sep_buffer[0];
         }
+        if(offset == 0) stream_guard(stream, 0, data);
         if(snd_stream_transfer(stream, data, offset, got_bytes) < 0) {
             return 0;
         }
@@ -789,6 +843,10 @@ static size_t snd_stream_fill(snd_stream_hnd_t hnd, uint32_t offset, size_t size
         snd_adpcm_split(data, sep_buffer[0], sep_buffer[1], got_bytes);
     }
 
+    if(offset == 0) {
+        stream_guard(stream, 0, sep_buffer[0]);
+        stream_guard(stream, 1, sep_buffer[1]);
+    }
     if(snd_stream_transfer(stream, sep_buffer[0], offset, got_bytes / chans) < 0) {
         return 0;
     }

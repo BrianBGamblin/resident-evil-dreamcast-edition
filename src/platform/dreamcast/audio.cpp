@@ -220,6 +220,11 @@ uint64_t s_chipPool = 0;        // the channels set aside for chip banks
 int8_t s_chipOwner[64];         // the bank on each channel, 0 = free
 uint32_t s_chipBytes = 0;       // sound RAM held by chip banks and parked ones
 
+#ifdef RE1_DC_TRACE
+extern "C" unsigned kos_stream_guard_checks, kos_stream_guard_bad;
+unsigned s_chipGuardChecks = 0, s_chipGuardBad = 0;
+#endif
+
 void ChipCommand(int chn, uint32_t what, int vol, int pan)
 {
     AICA_CMDSTR_CHANNEL(tmp, cmd, chan);
@@ -271,7 +276,14 @@ void ChipUpload(uint32_t dst, const BYTE* src, uint32_t bytes)
 }
 
 // Start a chip sound on channel chn (and chn + 1 for stereo): what snd_sfx_play_ex sends.
-void ChipPlay(int chn, const ChipSample* s, int vol, int pan, bool loop, uint32_t loopend)
+// The chip reads the sample AT the loop end address as well, and in a loop takes it for the
+// loop's first one (Sega's AICA manual: "loop processing is premised on data corresponding to LSA
+// and LEA having the same value"). So a looping sound ends at the guard sample after its last one,
+// a copy of its first (LoadWav), and a sound played once ends at its own last sample. Before, a
+// loop read a zero there (or the next sound in sound RAM when its size was a multiple of 32) in
+// place of its first sample every turn, and every sound played once read the first sample of
+// whatever followed it in sound RAM as it ended. An emulator wraps for itself and hid both.
+void ChipPlay(int chn, const ChipSample* s, int vol, int pan, bool loop)
 {
     AICA_CMDSTR_CHANNEL(tmp, cmd, chan);
     uint32_t size = s->len;
@@ -286,7 +298,7 @@ void ChipPlay(int chn, const ChipSample* s, int vol, int pan, bool loop, uint32_
     chan->length = size;
     chan->loop = loop ? 1 : 0;
     chan->loopstart = 0;
-    chan->loopend = loopend ? loopend : size;
+    chan->loopend = loop ? size : (size > 1 ? size - 1 : 1);
     chan->freq = s->rate;
     chan->vol = (uint32)vol;
     if (!s->stereo) {
@@ -362,9 +374,17 @@ void ChipStart(Bank& b, int bank)
     for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) s_chipOwner[c + k] = (int8_t)bank;
     b.chn = c;
     for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) dc_reverb_channel(c + k, !b.dry, IsStereo(b));
-    // a loop turns at its last sample, not after the zeros that pad it to 32 bytes (a tick on every
-    // turn, up to 15 samples of silence: ULTRA's wind, the game's own ambient loops)
-    ChipPlay(c, b.sfx, b.chipVol, b.chipPan, b.loop, b.loop ? b.totalFrames : 0);
+#ifdef RE1_DC_TRACE
+    // Trace: is the guard sample in sound RAM (after the last sample) the sound's first one?
+    for (int k = 0; k < (IsStereo(b) ? 2 : 1); k++) {
+        const uint32_t at = SPU_RAM_UNCACHED_BASE | (k == 0 ? b.sfx->locl : b.sfx->locr);
+        const uint32_t end = at + b.sfx->len * (uint32_t)b.bytesPerSample;
+        const bool same = b.bytesPerSample == 2 ? g2_read_16(at) == g2_read_16(end) : g2_read_8(at) == g2_read_8(end);
+        s_chipGuardChecks++;
+        if (!same) s_chipGuardBad++;
+    }
+#endif
+    ChipPlay(c, b.sfx, b.chipVol, b.chipPan, b.loop);
     if (IsStereo(b) && g_dcSet.mono) ChipLevels(b);
     b.endMs = (uint32_t)timer_ms_gettime64() + (uint32_t)((uint64_t)b.totalFrames * 1000 / (uint32_t)b.sampleRate) + 20;
 }
@@ -534,7 +554,7 @@ void MixBank(Bank& b, int32_t* out, int frames)
 // The AICA stream asks for `bytes` of interleaved stereo S16. Two streams: the first carries the
 // music and the movie sound, the second every other mixed bank (the long dialogue, the long sound
 // effects), whose channels send into the room's echo; the music is not in the room.
-char s_traceLine[160];
+char s_traceLine[256];
 volatile bool s_traceReady = false;
 
 void* StreamCallback(snd_stream_hnd_t hnd, int bytes, int* received)
@@ -593,8 +613,9 @@ void* StreamCallback(snd_stream_hnd_t hnd, int bytes, int* received)
         if (s_rateT0 == 0 && s_rateTotal >= 4 * STREAM_FRAMES) { s_rateT0 = nowUs; s_ratePlayed0 = played; s_rateNext = nowUs + 20000000; }
         else if (s_rateT0 != 0 && nowUs >= s_rateNext && !s_traceReady) {
             const double rate = (double)(played - s_ratePlayed0) * 1e6 / (double)(nowUs - s_rateT0);
-            sprintf(s_traceLine, "[RATE] the chip took %.2f frames a second of the music stream over %lu s",
-                    rate, (unsigned long)((nowUs - s_rateT0) / 1000000));
+            sprintf(s_traceLine, "[RATE] the chip took %.2f frames a second of the music stream over %lu s; guard samples wrong: streams %u of %u, chip sounds %u of %u",
+                    rate, (unsigned long)((nowUs - s_rateT0) / 1000000),
+                    kos_stream_guard_bad, kos_stream_guard_checks, s_chipGuardBad, s_chipGuardChecks);
             s_traceReady = true;
             s_rateNext = nowUs + 20000000;
         }
@@ -1321,7 +1342,8 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
     // four times that for a moment, at any time in a room.
     if (nb.kind != 1 && nb.totalFrames > 0 && nb.totalFrames <= CHIP_FRAMES_MAX && s_chipPool != 0) {
         const uint32_t chanBytes = nb.totalFrames * (uint32_t)nb.bytesPerSample;
-        const uint32_t padded = (chanBytes + 31) & ~31u;
+        // one sample more than the sound: the guard sample a loop ends at (see ChipPlay)
+        const uint32_t padded = (chanBytes + (uint32_t)nb.bytesPerSample + 31) & ~31u;
         const bool mono = nb.channels == 1;
         BYTE* planar = (BYTE*)memalign(32, padded * (uint32_t)nb.channels);   // copied to sound RAM 32 bytes at a time
         BYTE* raw = mono ? planar : (BYTE*)malloc(dataBytes);
@@ -1369,6 +1391,8 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
                     }
                     smp[n - 1] = (int16_t)((((1352 * x1 - 164 * x2) >> 10) * k) >> 12);
                 }
+                // the guard sample: a copy of the first, after the last
+                memcpy(out + chanBytes, out, (size_t)nb.bytesPerSample);
             }
             // Sound RAM full: the oldest parked sounds are freed until it fits. KOS reports each
             // failed try on the serial line past stdout's lock, racing the game's own lines,
@@ -1379,7 +1403,7 @@ bool LoadWav(const char* norm, uint32_t hash, Bank& nb, uint32_t* dataBytesOut)
             dbglog_set_level(DBG_CRITICAL);
             for (;;) {
                 mutex_lock(&s_lock);
-                nb.sfx = ChipNew(padded, padded / (uint32_t)nb.bytesPerSample, nb.sampleRate, nb.bytesPerSample, nb.channels);
+                nb.sfx = ChipNew(padded, nb.totalFrames, nb.sampleRate, nb.bytesPerSample, nb.channels);
                 const bool more = nb.sfx == SFXHND_INVALID && ParkFreeChip();
                 mutex_unlock(&s_lock);
                 if (!more) break;
