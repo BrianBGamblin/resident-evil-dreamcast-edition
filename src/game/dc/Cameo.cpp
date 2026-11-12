@@ -1300,6 +1300,10 @@ void cameo_after_player(void)
 // Brian's note goes into a pocket as if his scene had played.
 void cameo_script(int v)
 {
+    if (v >= 0x10000) {                 // a test of the status screen: item (v >> 8) & 0xFF, quantity v & 0xFF
+        give_item((unsigned char)((v >> 8) & 0xFF), (unsigned char)(v & 0xFF));
+        return;
+    }
     g_CameoProgress = (unsigned char)(v & 0xFF);
 #ifdef RE1_DREAMCAST
     g_dcSet.brothers = 1;               // a test of the scenes wants the scenario on

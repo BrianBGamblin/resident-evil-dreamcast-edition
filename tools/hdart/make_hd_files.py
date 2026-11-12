@@ -27,6 +27,11 @@ from make_hd_art import TABLE, bleed, place, to_size  # noqa: E402
 
 FOLDERS = ('Data/', 'Item_m2/')
 SKIP = {'DATA/TITLE'}
+# Parts kept as the game draws them, each texel doubled (x, y, w, h in the game's texels). STATUS:
+# the item counts and the unlimited sign. The pack redraws the digits a little to the right of the
+# game's and fills the page around them with bands of colour, so a digit cut to the game's own
+# shape took its left column from a band: a brown line through a handgun's "15".
+OWN = {'DATA/STATUS': [(0x80, 0, 0x18, 80), (0xC0, 0, 8, 80), (152, 112, 10, 8)]}
 
 
 def game_texture(path):
@@ -100,8 +105,12 @@ def main():
             continue
         sharp = to_size(np.asarray(best[2]), tw_ * 2, th_ * 2)
         alpha = bool(clear.any())
+        a2 = np.asarray(Image.fromarray((~clear).astype(np.uint8) * 255).resize((tw_ * 2, th_ * 2), Image.BILINEAR), np.float32) >= 128
+        for x, y, w, h in OWN.get(asset.upper(), ()):
+            part = (slice(y * 2, (y + h) * 2), slice(x * 2, (x + w) * 2))
+            sharp[part] = rgb[y:y + h, x:x + w].repeat(2, 0).repeat(2, 1)
+            a2[part] = ~clear[y:y + h, x:x + w].repeat(2, 0).repeat(2, 1)
         if alpha:
-            a2 = np.asarray(Image.fromarray((~clear).astype(np.uint8) * 255).resize((tw_ * 2, th_ * 2), Image.BILINEAR), np.float32) >= 128
             img = bleed(np.concatenate([sharp, a2[..., None] * 255.0], -1))
         else:
             img = sharp
