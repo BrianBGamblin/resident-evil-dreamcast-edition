@@ -188,6 +188,7 @@
     <ClCompile Include="src\game\dc\Items.cpp" />
     <ClCompile Include="src\game\dc\ItemModels.cpp" />
     <ClCompile Include="src\game\dc\EntityModels.cpp" />
+    <ClCompile Include="src\game\dc\Cameo.cpp" />
     <ClCompile Include="src\game\dc\ArrangeStages.cpp" />
     <ClCompile Include="src\game\dc\ArrangeSoundRows.cpp" />
     <ClCompile Include="src\game\saturn\SaturnBattle.cpp" />

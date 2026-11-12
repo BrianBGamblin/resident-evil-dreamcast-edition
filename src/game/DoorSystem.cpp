@@ -1123,7 +1123,11 @@ static void DoorComposeChain(ScaMatrixData* node, MATRIX* out)
     CompMatrix(&g_RoomCameraData, &node->worldMatrix, out);
 }
 
+#ifdef RE1_DREAMCAST
 int dc_door_skip_allowed(void);     // platform/dreamcast/dcopt.cpp (Dreamcast Options, SPEED UP DOORS)
+#else
+static int dc_door_skip_allowed(void) { return 1; }   // the PC game always lets a door be skipped
+#endif
 
 // Port-added: set by room_transition_load while it builds the destination room.
 static volatile int g_dcRoomLoadInFlight = 0;
