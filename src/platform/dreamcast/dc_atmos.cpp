@@ -56,7 +56,7 @@ const Look kLooks[AREA_COUNT] = {
     /* GUARD   */ { 4, 0.66f, F_WIRE,  P_NONE,    0, { 1.00f, 0.92f, 0.82f }, 0.62f },
     /* ATTIC   */ { 2, 0.66f, F_WIRE,  P_NONE,    0, { 1.00f, 0.93f, 0.84f }, 0.60f },
     /* PLANT   */ { 3, 0.66f, F_WIRE,  P_NONE,    0, { 0.90f, 1.00f, 0.84f }, 0.64f },
-    /* OUTDOOR */ { 2, 0.60f, F_NONE,  P_MIST,    9, { 0.86f, 0.94f, 1.00f }, 0.70f },
+    /* OUTDOOR */ { 2, 0.60f, F_NONE,  P_MIST,    6, { 0.86f, 0.94f, 1.00f }, 0.70f },
     /* CAVE    */ { 1, 0.70f, F_BULB,  P_HAZE,    6, { 0.96f, 0.98f, 0.84f }, 0.56f },
     /* UNDER   */ { 3, 0.45f, F_FLUOR, P_HAZE,    4, { 0.92f, 0.98f, 0.94f }, 0.68f },
     /* LAB     */ { 4, 0.40f, F_FLUOR, P_NONE,    0, { 0.90f, 0.96f, 1.00f }, 0.72f },
@@ -1079,7 +1079,7 @@ static void AtmosDraw(void)
                 float a;
                 if (s_partsKind == P_MIST) {
                     for (int k = 0; k < 3; k++) col[k] = fminf(1.0f, c[k] * 2.0f + 0.30f + (k == 2 ? 0.06f : 0.0f));
-                    a = (0.17f + 0.05f * sinf(t * 0.4f + p.phase)) * fade;
+                    a = (0.21f + 0.05f * sinf(t * 0.4f + p.phase)) * fade;
                 } else {
                     for (int k = 0; k < 3; k++) col[k] = fminf(1.0f, c[k] * 1.8f + 0.18f);
                     a = (0.085f + 0.03f * sinf(t * 0.3f + p.phase)) * fade;
