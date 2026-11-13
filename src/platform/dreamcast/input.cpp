@@ -16,6 +16,7 @@
 #include "marni/MarniXInput.h"
 #include "platform/dreamcast/dc_settings.h"
 
+int g_dcScriptJill = 0;     // input script "JILL 1": CharacterSelectionScreen.cpp starts the game as Jill
 static const int kStickDeadzone = 40;   // of +-127
 
 static bool s_padPresent = false;
@@ -131,6 +132,10 @@ static DWORD ScriptMask(void)
                     }
                     if (sscanf(line, "%f VMEAT %d", &at, &value) == 2) {        // take KB of video memory away (test the shortage paths)
                         if (s_healthCount < 48) s_healths[s_healthCount++] = { (DWORD)(at * 1000.0f), 100000 + value, false };
+                        continue;
+                    }
+                    if (sscanf(line, "%f JILL %d", &at, &value) == 2) {         // the character select picks Jill whatever is shown
+                        g_dcScriptJill = value;
                         continue;
                     }
                     if (sscanf(line, "%f METER %d", &at, &value) == 2) {        // PERFORMANCE METER, from the start

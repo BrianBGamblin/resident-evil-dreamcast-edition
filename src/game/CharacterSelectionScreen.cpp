@@ -696,6 +696,9 @@ sub_5:
         case 6:
 case_6:
             // Set selected player and transition to game.
+#ifdef RE1_DREAMCAST
+            { extern int g_dcScriptJill; if (g_dcScriptJill) g_selSelected = 1; }   // a test script asks for Jill
+#endif
             g_SelectedCharactedId = g_selSelected;
             if (g_selSelected != 0) {
                 g_main_state_flags |= MSF_CHAR_VARIANT;

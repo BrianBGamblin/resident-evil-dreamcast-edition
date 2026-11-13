@@ -139,6 +139,8 @@ void dc_save_icon(uint16_t pal[16], uint8_t icon[512]);
 bool dc_save_eyecatch(uint8_t* out);
 void dc_save_description(char* out, int size);
 static FILE* s_saveFile = NULL;   // a save the game has open for writing
+static int s_cardErr;             // the last plat_card_write: vmufs_write's answer (-7 = no room)
+static int s_cardFree;            // ... and the card's free blocks when it failed
 static char  s_saveName[32];
 
 // Write `size` bytes to the card as file `name`, with a VMU header. Returns
@@ -170,12 +172,28 @@ int plat_card_write(const char* name, const char* description, const void* data,
     pkg.data_len = size;
     pkg.data = (const uint8_t*)data;
 
-    uint8_t* out = NULL;
-    int outSize = 0;
+    // A write that fails for want of room is tried once more without the eyecatch (4 blocks
+    // less); one that fails for any other reason (the card busy with its screen or the rumble
+    // pack on the same cable) is tried again as it is. A failed write leaves the old file whole.
     int written = -1;
-    if (vmu_pkg_build(&pkg, &out, &outSize) == 0) {
-        if (vmufs_write(card, name, out, outSize, VMUFS_OVERWRITE) == 0) written = outSize;
+    s_cardErr = 0;
+    for (int attempt = 0; attempt < 4 && written < 0; attempt++) {
+        uint8_t* out = NULL;
+        int outSize = 0;
+        if (vmu_pkg_build(&pkg, &out, &outSize) != 0) { s_cardErr = -100; break; }
+        s_cardErr = vmufs_write(card, name, out, outSize, VMUFS_OVERWRITE);
         free(out);
+        if (s_cardErr == 0) { written = outSize; break; }
+        s_cardFree = vmufs_free_blocks(card);
+        printf("[VMU] %s: write failed (%d), %d blocks free, %d wanted\n", name, s_cardErr,
+               s_cardFree, (outSize + 511) / 512);
+        if (s_cardErr == -7) {
+            if (pkg.eyecatch_type == VMUPKG_EC_NONE) break;
+            pkg.eyecatch_type = VMUPKG_EC_NONE;
+            pkg.eyecatch_data = NULL;
+        } else {
+            thd_sleep(150);
+        }
     }
     return written;
 }
@@ -215,7 +233,11 @@ static void CardStore(const char* name)
     // The game has already said the save went well (it wrote the RAM disk). Without
     // this the player finds out at the next power-on.
     if (written < 0) {
-        dc_notice("NOT SAVED TO A MEMORY CARD", SaveCard() ? "THE CARD MAY BE FULL" : "NO MEMORY CARD FOUND");
+        char why[40];
+        if (SaveCard() == NULL) snprintf(why, sizeof(why), "NO MEMORY CARD FOUND");
+        else if (s_cardErr == -7) snprintf(why, sizeof(why), "THE CARD IS FULL: %d BLOCKS FREE", s_cardFree);
+        else snprintf(why, sizeof(why), "THE CARD DID NOT ANSWER (%d)", s_cardErr);
+        dc_notice("NOT SAVED TO A MEMORY CARD", why);
     }
     printf("[VMU] %s -> card: %d bytes of save, %d written%s\n", name, (int)size, written,
            SaveCard() ? "" : " (no memory card)");
