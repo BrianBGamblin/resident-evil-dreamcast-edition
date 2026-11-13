@@ -607,9 +607,33 @@ inline uint32_t Argb(float a, float r, float g, float b)
     return (c(a) << 24) | (c(r) << 16) | (c(g) << 8) | c(b);
 }
 
+// The soft blob (s_glowTex) drawn as an eight-sided shape, not a square. The blob is round and
+// its outer ring is empty: stored with 16 levels of alpha, nothing is left of it past 0.84 of
+// its radius. A console's chip still blends every pixel of the square, corners and ring and
+// all, and outdoors nine mist patches of 340 to 540 pixels across lay three and a half screens
+// of that over the picture (Brian's video: 20 frames a second with the work done in 25 ms).
+// The octagon around 0.86 of the radius shows the same blob on 61% of the pixels.
+void Blob(float x, float y, float hw, float hh, float a, const float* col, MarniBlend blend)
+{
+    static const float kx[8] = {  0.8601f,  0.3563f, -0.3563f, -0.8601f, -0.8601f, -0.3563f,  0.3563f,  0.8601f };
+    static const float ky[8] = {  0.3563f,  0.8601f,  0.8601f,  0.3563f, -0.3563f, -0.8601f, -0.8601f, -0.3563f };
+    float v[18][8];
+    for (int t = 0; t < 6; t++) {
+        const int c[3] = { 0, t + 1, t + 2 };
+        for (int k = 0; k < 3; k++) {
+            float* o = v[t * 3 + k];
+            o[0] = x + kx[c[k]] * hw; o[1] = y + ky[c[k]] * hh;
+            o[2] = 0.5f + 0.5f * kx[c[k]]; o[3] = 0.5f + 0.5f * ky[c[k]];
+            o[4] = col[0]; o[5] = col[1]; o[6] = col[2]; o[7] = a;
+        }
+    }
+    Marni_DX()->DrawTriangles(&v[0][0], 6, s_glowTex, MARNI_SAMPLER_LINEAR, blend);
+}
+
 void Dot(float x, float y, float r, float a, const float* col, MarniBlend blend)
 {
     if (a <= 0.004f) return;
+    if (r >= 24.0f) { Blob(x, y, r, r, a, col, blend); return; }
     Marni_DX()->DrawSprite(x - r, y - r, 2.0f * r, 2.0f * r, 0.0f, 0.0f, 1.0f, 1.0f,
                            Argb(a, col[0], col[1], col[2]), s_glowTex, MARNI_SAMPLER_LINEAR, blend);
 }
@@ -1060,8 +1084,7 @@ static void AtmosDraw(void)
                     for (int k = 0; k < 3; k++) col[k] = fminf(1.0f, c[k] * 1.8f + 0.18f);
                     a = (0.085f + 0.03f * sinf(t * 0.3f + p.phase)) * fade;
                 }
-                Marni_DX()->DrawSprite(p.x - p.size, p.y - p.size * 0.6f, 2.0f * p.size, 1.2f * p.size, 0.0f, 0.0f, 1.0f, 1.0f,
-                                       Argb(a, col[0], col[1], col[2]), s_glowTex, MARNI_SAMPLER_LINEAR, MARNI_BLEND_ALPHA);
+                Blob(p.x, p.y, p.size, p.size * 0.6f, a, col, MARNI_BLEND_ALPHA);
             }
         }
         // moths at the lamps outside and in the guardhouse
