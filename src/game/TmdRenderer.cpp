@@ -538,6 +538,11 @@ void FlushTmdObjects(void)
         // no Z, so without this the far side of each limb paints over its own
         // near side and the model renders as a dark shell.
         int collected = 0;
+#ifdef RE1_DREAMCAST
+        enum { TMD_TWIN_MAX = 128 };
+        static float s_twinVerts[TMD_TWIN_MAX * TMD_TRI_FLOATS];   // one object's opaque copies
+        int twinCount = 0;
+#endif
 
         for (int i = 0; i < queued; i++) {
             TmdDrawEntry* e = &g_tmdQueue[i];
@@ -796,6 +801,7 @@ void FlushTmdObjects(void)
                 }
             }
             float* depthNdc = sx + vtxCount * 3;    // the depth-buffer value, once a vertex
+            const bool unlitTint = e->slot != NULL || objScaleR != 0.0f || objScaleG != 0.0f || objScaleB != 0.0f;
 
             for (int v = 0; v < vtxCount; v++) {
                 const float* vtx = vbuf + v * 11;
@@ -838,11 +844,10 @@ void FlushTmdObjects(void)
                     // draw black. Only a complex-pool entry (slot == NULL)
                     // keeps the zero fallback - its objData+0x5C is the
                     // trail's UV words, not a colour.
-                    float tr = *(float*)(e->objData + 0x5C);
-                    float tg = *(float*)(e->objData + 0x60);
-                    float tb = *(float*)(e->objData + 0x64);
-                    if (e->slot != NULL || tr != 0.0f || tg != 0.0f || tb != 0.0f) {
-                        cr[v] = tr; cg[v] = tg; cb[v] = tb;
+                    // (the three colour floats and the test are read once for the object,
+                    // above the loop: unlitTint, objScaleR/G/B)
+                    if (unlitTint) {
+                        cr[v] = objScaleR; cg[v] = objScaleG; cb[v] = objScaleB;
                     } else {
                         cr[v] = vtx[6]; cg[v] = vtx[7]; cb[v] = vtx[8];
                     }
@@ -1022,6 +1027,27 @@ void FlushTmdObjects(void)
                     // reaches later, and the interior of a case this size is
                     // exactly where a mis-ordered triangle would then punch a
                     // hole instead of just painting in the wrong order.
+#ifdef RE1_DREAMCAST
+                    // Dreamcast: the opaque copy does not go through the sort. Sorted, it sat
+                    // between every two blended triangles with a texture of its own, so each
+                    // triangle of the study's aquarium became a draw of its own (608 of them,
+                    // 42 ms of work a frame on a console). Here depth is a real per-pixel test,
+                    // so the copies are drawn together as solid, depth-writing triangles and the
+                    // blended ones after them: where a blended triangle lies over its own
+                    // copy's solid texels it lays the same colour on them, and behind another
+                    // part's solid texels it fails the depth test, as it should.
+                    if (knockTex != MARNI_NULL_HANDLE) {
+                        if (twinCount >= TMD_TWIN_MAX) {
+                            Marni_DX()->DrawTriangles3D(s_twinVerts, twinCount, knockTex,
+                                                        MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA, true);
+                            twinCount = 0;
+                        }
+                        float* k = s_twinVerts + twinCount * TMD_TRI_FLOATS;
+                        memcpy(k, t3->v, sizeof(t3->v));
+                        for (int v = 0; v < 3; v++) k[v * TMD_VERT_FLOATS + 9] = 1.0f;
+                        twinCount++;
+                    }
+#else
                     if (knockTex != MARNI_NULL_HANDLE &&
                         collected < TMD_MAX_TRIS_COLLECT) {
                         TmdTri* k3 = &g_tmdTris[collected];
@@ -1035,8 +1061,16 @@ void FlushTmdObjects(void)
                         g_tmdTriOrder[collected] = collected;
                         collected++;
                     }
+#endif
                 }
             }
+#ifdef RE1_DREAMCAST
+            if (twinCount > 0) {
+                Marni_DX()->DrawTriangles3D(s_twinVerts, twinCount, knockTex,
+                                            MARNI_SAMPLER_POINT, MARNI_BLEND_ALPHA, true);
+                twinCount = 0;
+            }
+#endif
 #ifdef RE1_DREAMCAST
             if (direct && directTris > 0) {
                 Marni_DX()->DrawIndexedTris3D(sx, sy, vzArr, cr, cg, cb, vbuf + 9, 11, vtxCount,
@@ -1068,6 +1102,27 @@ void FlushTmdObjects(void)
         // wash first, opaque over the top, punched texels keeping the wash. The
         // collection index is the last resort, so the whole order is
         // deterministic frame to frame.
+#ifdef RE1_DC_TRACE
+        {   // what the frame's models cost: objects queued, triangles sorted one by one, masks met
+            static int s_n = 0, s_maxC = 0, s_maxQ = 0, s_alphaObj = 0;
+            int alphaObj = 0;
+            int vAll = 0, vAlpha = 0, pAlpha = 0;
+            for (int i = 0; i < queued; i++) {
+                if (g_tmdQueue[i].elem == NULL) continue;
+                const CMarniViewport2* el = (const CMarniViewport2*)g_tmdQueue[i].elem;
+                const float w = *(float*)(g_tmdQueue[i].objData + 0x68);
+                vAll += (int)el->m_vertexCount;
+                if (w != 0.0f) { alphaObj++; vAlpha += (int)el->m_vertexCount; pAlpha += (int)el->m_listCount; }
+            }
+            if (s_n == 45) printf("[TMD] vertices: %d in all, %d in the see-through objects (%d primitives there)\n", vAll, vAlpha, pAlpha);
+            if (collected > s_maxC) { s_maxC = collected; s_alphaObj = alphaObj; }
+            if (queued > s_maxQ) s_maxQ = queued;
+            if (++s_n >= 90) {
+                printf("[TMD] %d objects queued, %d triangles through the sort (%d see-through objects), %d masks\n", s_maxQ, s_maxC, s_alphaObj, maskCount);
+                s_n = s_maxC = s_maxQ = s_alphaObj = 0;
+            }
+        }
+#endif
         std::sort(g_tmdTriOrder, g_tmdTriOrder + collected, [](int a, int b) {
             const TmdTri& ta = g_tmdTris[a];
             const TmdTri& tb = g_tmdTris[b];
