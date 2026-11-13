@@ -82,6 +82,87 @@ static inline float TmdDepthNdc(float vz)
     return d;
 }
 
+#ifdef RE1_DREAMCAST
+// Dreamcast: a model that has not moved keeps its projected vertices.
+// The study's aquarium is 4116 vertices that neither move nor change view from one frame
+// to the next, and each was transformed, divided and clamped again every frame. An object
+// of 200 vertices or more whose matrix and projection are the same as on the frame before
+// has its screen position, depth and clip flag kept (17 bytes a vertex, 160 KB at most in
+// all) and copied back until something about it changes. Colours are not kept: the light
+// on a still object may change (ATMOSPHERE's lamps flicker).
+#ifdef RE1_DC_TRACE
+static int s_tmdKept = 0;       // vertices taken from the kept copies this frame (the [TMD] trace)
+#endif
+struct TmdXfKey { const float* vbuf; int count; float m[16]; float par[6]; float first[3], last[3]; };
+struct TmdXfEntry { TmdXfKey key; float* data; int bytes; };
+static TmdXfEntry s_xf[8];
+static TmdXfKey   s_xfSeen[16];
+static int s_xfNext = 0, s_xfSeenNext = 0, s_xfBytes = 0;
+#define TMD_XF_MIN_VERTS 200
+#define TMD_XF_MAX_BYTES (160 * 1024)
+
+static void TmdXfKeyOf(TmdXfKey* k, const float* vbuf, int count, const float* M, const float* par)
+{
+    k->vbuf = vbuf; k->count = count;
+    memcpy(k->m, M, sizeof(k->m));
+    memcpy(k->par, par, sizeof(k->par));
+    memcpy(k->first, vbuf, sizeof(k->first));
+    memcpy(k->last, vbuf + (count - 1) * 11, sizeof(k->last));
+}
+
+static inline bool TmdXfSame(const TmdXfKey* a, const TmdXfKey* b)
+{
+    return a->vbuf == b->vbuf && a->count == b->count &&
+           memcmp(a->m, b->m, sizeof(a->m)) == 0 && memcmp(a->par, b->par, sizeof(a->par)) == 0 &&
+           memcmp(a->first, b->first, sizeof(a->first)) == 0 && memcmp(a->last, b->last, sizeof(a->last)) == 0;
+}
+
+// The kept vertices copied to xf (4 floats a vertex: x, y, view depth, buffer depth) and clip.
+static bool TmdXfGet(const TmdXfKey* k, float* xf, char* clip)
+{
+    for (int i = 0; i < 8; i++) {
+        if (s_xf[i].data == NULL || !TmdXfSame(&s_xf[i].key, k)) continue;
+        memcpy(xf, s_xf[i].data, sizeof(float) * 4 * (size_t)k->count);
+        memcpy(clip, s_xf[i].data + 4 * k->count, (size_t)k->count);
+        return true;
+    }
+    return false;
+}
+
+// Called with what a frame worked out. Kept only the second frame in a row it is the same.
+static void TmdXfPut(const TmdXfKey* k, const float* xf, const char* clip)
+{
+    for (int i = 0; i < 16; i++) {
+        if (!TmdXfSame(&s_xfSeen[i], k)) continue;
+        const int bytes = (int)(sizeof(float) * 4 * (size_t)k->count) + ((k->count + 3) & ~3);
+        // the same buffer under an older matrix goes first, then the oldest until there is room
+        for (int j = 0; j < 8; j++) {
+            if (s_xf[j].data != NULL && s_xf[j].key.vbuf == k->vbuf) {
+                free(s_xf[j].data); s_xfBytes -= s_xf[j].bytes; s_xf[j].data = NULL;
+            }
+        }
+        for (int tries = 0; tries < 8 && (s_xf[s_xfNext].data != NULL || s_xfBytes + bytes > TMD_XF_MAX_BYTES); tries++) {
+            if (s_xf[s_xfNext].data != NULL) {
+                free(s_xf[s_xfNext].data); s_xfBytes -= s_xf[s_xfNext].bytes; s_xf[s_xfNext].data = NULL;
+                if (s_xfBytes + bytes <= TMD_XF_MAX_BYTES) break;
+            }
+            s_xfNext = (s_xfNext + 1) % 8;
+        }
+        if (s_xf[s_xfNext].data != NULL || s_xfBytes + bytes > TMD_XF_MAX_BYTES) return;
+        float* d = (float*)malloc((size_t)bytes);
+        if (d == NULL) return;
+        memcpy(d, xf, sizeof(float) * 4 * (size_t)k->count);
+        memcpy(d + 4 * k->count, clip, (size_t)k->count);
+        s_xf[s_xfNext].key = *k; s_xf[s_xfNext].data = d; s_xf[s_xfNext].bytes = bytes;
+        s_xfBytes += bytes;
+        s_xfNext = (s_xfNext + 1) % 8;
+        return;
+    }
+    s_xfSeen[s_xfSeenNext] = *k;
+    s_xfSeenNext = (s_xfSeenNext + 1) % 16;
+}
+#endif
+
 // Shared with the fade-poly (ground shadow / blood pool) path in
 // SpriteRenderer.cpp: its type-12 quads carry the same per-corner view-space
 // Z and must land on the SAME [0,1] ramp the model triangles write, or the
@@ -803,24 +884,37 @@ void FlushTmdObjects(void)
             float* depthNdc = sx + vtxCount * 3;    // the depth-buffer value, once a vertex
             const bool unlitTint = e->slot != NULL || objScaleR != 0.0f || objScaleG != 0.0f || objScaleB != 0.0f;
 
+            bool haveXf = false;
+#ifdef RE1_DREAMCAST
+            // a still object's projected vertices, kept from the frame before (TmdXfGet)
+            TmdXfKey xfKey;
+            const bool xfBig = vtxCount >= TMD_XF_MIN_VERTS;
+            if (xfBig) {
+                const float par[6] = { fg, cx, cy, scaleX, scaleY, nearZ };
+                TmdXfKeyOf(&xfKey, vbuf, vtxCount, M, par);
+                haveXf = TmdXfGet(&xfKey, sx, clipped);     // sx, sy, vzArr, depthNdc lie in a row
+            }
+#endif
             for (int v = 0; v < vtxCount; v++) {
                 const float* vtx = vbuf + v * 11;
-                float x = vtx[0], y = vtx[1], z = vtx[2];
-                float vx = M[0] * x + M[4] * y + M[8]  * z + M[12];
-                float vy = M[1] * x + M[5] * y + M[9]  * z + M[13];
-                float vz = M[2] * x + M[6] * y + M[10] * z + M[14];
+                if (!haveXf) {
+                    float x = vtx[0], y = vtx[1], z = vtx[2];
+                    float vx = M[0] * x + M[4] * y + M[8]  * z + M[12];
+                    float vy = M[1] * x + M[5] * y + M[9]  * z + M[13];
+                    float vz = M[2] * x + M[6] * y + M[10] * z + M[14];
 
-                vzArr[v] = vz;
-                depthNdc[v] = TmdDepthNdc(vz);
-                if (vz < nearZ) {
-                    clipped[v] = 1;
-                    sx[v] = sy[v] = 0.0f;
-                }
-                else {
-                    clipped[v] = 0;
-                    float iz = fg / vz;
-                    sx[v] = cx + vx * iz * scaleX;
-                    sy[v] = cy - vy * iz * scaleY;
+                    vzArr[v] = vz;
+                    depthNdc[v] = TmdDepthNdc(vz);
+                    if (vz < nearZ) {
+                        clipped[v] = 1;
+                        sx[v] = sy[v] = 0.0f;
+                    }
+                    else {
+                        clipped[v] = 0;
+                        float iz = fg / vz;
+                        sx[v] = cx + vx * iz * scaleX;
+                        sy[v] = cy - vy * iz * scaleY;
+                    }
                 }
 
                 if (unlit) {
@@ -887,6 +981,12 @@ void FlushTmdObjects(void)
                 }
             }
 
+#ifdef RE1_DREAMCAST
+            if (xfBig && !haveXf) TmdXfPut(&xfKey, sx, clipped);
+#ifdef RE1_DC_TRACE
+            if (haveXf) s_tmdKept += vtxCount;
+#endif
+#endif
 #ifdef RE1_DREAMCAST
             // Dreamcast: a solid object's triangles go to the display list by index
             // (MarniDX::DrawIndexedTris3D) and never enter the sort pool. Only a
@@ -1114,7 +1214,8 @@ void FlushTmdObjects(void)
                 vAll += (int)el->m_vertexCount;
                 if (w != 0.0f) { alphaObj++; vAlpha += (int)el->m_vertexCount; pAlpha += (int)el->m_listCount; }
             }
-            if (s_n == 45) printf("[TMD] vertices: %d in all, %d in the see-through objects (%d primitives there)\n", vAll, vAlpha, pAlpha);
+            if (s_n == 45) printf("[TMD] vertices: %d in all, %d in the see-through objects (%d primitives there); %d kept from the frame before\n", vAll, vAlpha, pAlpha, s_tmdKept);
+            s_tmdKept = 0;
             if (collected > s_maxC) { s_maxC = collected; s_alphaObj = alphaObj; }
             if (queued > s_maxQ) s_maxQ = queued;
             if (++s_n >= 90) {
