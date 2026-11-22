@@ -68,6 +68,8 @@ T=../title_out/title.pix
 if [ -f $T ]; then
     if [ -n "$DC" ]; then cp $T $R/DC/Data/title.pix; else cp $T $R/USA/Data/TITLE.PIX; fi
 fi
+# The Gamblin Games card shown after the Capcom logo (tools/make_gg_logo.py; our own art)
+cp dc/gglogo.bin $R/gglogo.bin
 # The movies, converted by dc/make_movies.py (run it once; ../movies_out). They keep their .avi
 # names. NOMOVIES=1 leaves them off (a smaller, faster test disc). MOVIES=<folder> picks another
 # converted set (go.ps1 -Movies ../movies_smooth).

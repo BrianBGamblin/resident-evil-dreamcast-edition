@@ -30,6 +30,9 @@ void plat_audio_movie_reset(void);
 void plat_audio_movie_fade_in(int ms);     // audio.cpp: the movie sound rises from silence
 void plat_audio_movie_hold(int on);        // audio.cpp: the movie sound waits (still taken in) while on
 uint32_t plat_audio_movie_heard_ms(void);  // audio.cpp: when the sound let go will be heard, 0 = not known yet
+static char s_moviePath[128];   // the movie playing, for its subtitles
+uint32_t plat_script_cont_buttons(void);   // input.cpp: a test script's presses as CONT_* buttons
+void plat_input_poll(void);                // input.cpp: the pads and the test script, once a frame
 // The sound mixer's lead: what it mixes now is heard up to this much later (its buffer on the chip).
 #define SOUND_LEAD_MS 372
 
@@ -273,10 +276,101 @@ void Draw(void)
     pvr_scene_finish();
 }
 
+// The Gamblin Games card, after the Capcom logo and before the title movie (Brian, 11/22: "after
+// the capcom screen I would like to do one screen of Gamblin Games logo"). /cd/gglogo.bin
+// (tools/make_gg_logo.py): 'GGL1', width, height, RGB565 rows; the middle of a 640x480 picture.
+// Up from black, held, back to black, no sound; A or START, newly pressed, ends it early. The
+// game waits here: nothing else is on screen between the two movies. No file = no card.
+void LogoCard(void)
+{
+    const uint32_t FADE_MS = 500, HOLD_MS = 2500, TEX = 512, CHUNK = 16;    // rows read at a time
+    file_t f = fs_open("/cd/gglogo.bin", O_RDONLY);
+    if (f == FILEHND_INVALID) return;
+    uint16_t head[4] = { 0, 0, 0, 0 };
+    pvr_ptr_t tex = NULL;
+    uint16_t* rows = (uint16_t*)memalign(32, TEX * 2 * CHUNK);
+    const bool good = fs_read(f, head, 8) == 8 && memcmp(head, "GGL1", 4) == 0 && head[2] == TEX &&
+                      head[3] > 0 && head[3] <= TEX;
+    if (good && rows != NULL) tex = pvr_mem_malloc(TEX * TEX * 2);
+    if (tex == NULL) { free(rows); fs_close(f); return; }
+    const uint32_t h = head[3];
+    for (uint32_t y = 0; y < TEX; y += CHUNK) {             // the rows below the card are black
+        const uint32_t want = y < h ? ((h - y < CHUNK ? h - y : CHUNK) * TEX * 2) : 0;
+        memset(rows, 0, TEX * 2 * CHUNK);
+        if (want != 0 && fs_read(f, rows, want) != (ssize_t)want) memset(rows, 0, TEX * 2 * CHUNK);
+        pvr_txr_load(rows, (pvr_ptr_t)((uint8_t*)tex + y * TEX * 2), TEX * 2 * CHUNK);
+    }
+    free(rows);
+    fs_close(f);
+
+    pvr_poly_cxt_t cxt;
+    pvr_poly_hdr_t hdr;
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED, TEX, TEX, tex, PVR_FILTER_BILINEAR);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    pvr_poly_compile(&hdr, &cxt);
+    const float x0 = 320.0f - TEX / 2, y0 = 240.0f - h / 2, v1 = (float)h / TEX;
+    pvr_vertex_t v[4];
+    memset(v, 0, sizeof(v));
+    for (int i = 0; i < 4; i++) { v[i].flags = PVR_CMD_VERTEX; v[i].z = 1.0f; }
+    v[0].x = x0;       v[0].y = y0 + h; v[0].u = 0.0f; v[0].v = v1;
+    v[1].x = x0;       v[1].y = y0;     v[1].u = 0.0f; v[1].v = 0.0f;
+    v[2].x = x0 + TEX; v[2].y = y0 + h; v[2].u = 1.0f; v[2].v = v1;
+    v[3].x = x0 + TEX; v[3].y = y0;     v[3].u = 1.0f; v[3].v = 0.0f;
+    v[3].flags = PVR_CMD_VERTEX_EOL;
+    for (int i = 0; i < 4; i++) dc_picture_xform(&v[i].x, &v[i].y);
+
+    printf("[VIDEO] the Gamblin Games card: 512x%lu\n", (unsigned long)h);
+    const uint32_t total = FADE_MS + HOLD_MS + FADE_MS;
+    uint32_t start = plat_time_ms();
+    uint32_t prev = 0xFFFFFFFFu;        // a button still down from skipping the Capcom logo is not a press
+    for (;;) {
+        uint32_t t = plat_time_ms() - start;
+        if (t >= total) break;
+        plat_input_poll();
+        maple_device_t* dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+        cont_state_t* st = dev ? (cont_state_t*)maple_dev_status(dev) : NULL;
+        const uint32_t now = (st ? st->buttons : 0) | plat_script_cont_buttons();
+        if (((now & ~prev) & (CONT_A | CONT_START)) && t < FADE_MS + HOLD_MS) {
+            // straight to the fade-out, from the brightness it has now
+            const uint32_t level = t < FADE_MS ? t : FADE_MS;
+            start = plat_time_ms() - (total - level);
+            t = total - level;
+        }
+        prev = now;
+        uint32_t level = 255;
+        if (t < FADE_MS) level = t * 255 / FADE_MS;
+        else if (t > FADE_MS + HOLD_MS) level = (total - t) * 255 / FADE_MS;
+        for (int i = 0; i < 4; i++) v[i].argb = 0xFF000000u | (level << 16) | (level << 8) | level;
+
+        pvr_wait_ready();
+        pvr_set_bg_color(0.0f, 0.0f, 0.0f);
+        pvr_scene_begin();
+        pvr_list_begin(PVR_LIST_OP_POLY);
+        pvr_prim(&hdr, sizeof(hdr));
+        pvr_prim(v, sizeof(v));
+        pvr_list_finish();
+        pvr_list_begin(PVR_LIST_TR_POLY);
+        pvr_list_finish();
+        pvr_scene_finish();
+    }
+    pvr_wait_ready();                   // the last picture drawn is black: nothing is still reading the texture
+    pvr_scene_begin();
+    pvr_list_begin(PVR_LIST_OP_POLY);
+    pvr_list_finish();
+    pvr_list_begin(PVR_LIST_TR_POLY);
+    pvr_list_finish();
+    pvr_scene_finish();
+    pvr_wait_ready();
+    pvr_mem_free(tex);
+}
+
 void CloseMovie(void)
 {
     WorkerStop();
     Movie& m = s_movie;
+    const char* closing = strrchr(s_moviePath, '/');
+    closing = closing ? closing + 1 : s_moviePath;
+    const bool wasCompanyLogo = m.fd != FILEHND_INVALID && strcasecmp(closing, "capcom.avi") == 0;
     if (m.decoded > 0) {
         const unsigned long each = (unsigned long)(m.decodeUs / m.decoded);
         const unsigned long show = (unsigned long)(m.showed ? m.showUs / m.showed : 0);
@@ -302,6 +396,7 @@ void CloseMovie(void)
     if (m.fd != FILEHND_INVALID) fs_close(m.fd);
     m = Movie();
     plat_audio_movie_reset();
+    if (wasCompanyLogo) LogoCard();
 }
 
 // Start playing at picture `from`, up to `to`. Pictures before `from` are
@@ -472,7 +567,6 @@ plm_frame_t* DecodeNext(uint32_t due)
 
 void plat_video_set_overlay_callback(PlatVideoOverlayCallback) {}
 
-static char s_moviePath[128];   // the movie playing, for its subtitles
 
 BOOL plat_video_init(void) { return TRUE; }
 
