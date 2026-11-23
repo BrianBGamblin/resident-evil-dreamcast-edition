@@ -57,8 +57,9 @@ We would rather you know before you build it.
 - **Tested on one console.** A North American Dreamcast, on a Sony PVM and over VGA. Other
   regions and setups should work and have not been tried.
 - **Not yet played start to finish on a console.** See "How far it has been tested" below.
-- **One sound fault is still being chased.** In testing, a short crackle was heard once at the
-  very first start of a session and never again in that session. If you hear it, the
+- **One sound report is unexplained.** In testing, a short crackle was heard at the very first
+  start of a session and never again in that session. The test console has since shown a sound
+  fault of its own on a cold start, so this may not be the disc at all. If you hear it, the
   PERFORMANCE METER (Tools) has a sound line; a photo of it helps.
 - **Subtitles are not included.** The game can show every spoken line at the foot of the
   picture, but the text is Capcom's script, so it is not ours to hand out. The option stays
@@ -77,7 +78,7 @@ Dreamcast.** Here is what has been done, and what has not.
   with both characters, watching memory, loading and sound.
 - The endings, the results screen, the save after the ending, the credits and the Battle Game
   have each been run through on the emulator.
-- Twenty-five test discs have been burned and played on a real console over two months, mostly
+- Twenty-seven test discs have been burned and played on a real console over two months, mostly
   in the first hours of the game: the mansion, its cutscenes, saving, dying and starting again.
 
 **Not done**
@@ -115,14 +116,16 @@ You supply the game. This project ships no Capcom data and no artwork from anyon
 | You have | You get |
 |---|---|
 | The GOG release of Resident Evil (1997 PC version) | The full game with every Dreamcast feature, the Saturn enemies, the Battle Game and the Lost Brothers |
-| ...and your own PlayStation *Director's Cut* disc | Director's Cut content and the PlayStation movies and music |
+| ...and your own PlayStation *Director's Cut Dual Shock Ver.* disc (SLUS-00747) | Director's Cut content, and cleaner pictures in eleven of the movies |
 | ...and the Resident Evil Seamless HD Project pack (your own download) | SHARP PICTURES |
 | ...and your own Sega Saturn disc | Saturn music and outfits (untested) |
 
-On your PC: DreamSDK, Python, and either a CD-R burner or an optical drive emulator such as
-GDEMU.
+On your PC: DreamSDK, Python, ffmpeg, and either a CD-R burner or an optical drive emulator such
+as GDEMU.
 
-*The builder script is not written yet. This section will become its instructions.*
+One script does the whole build: **[builder/README.md](../builder/README.md)** has the steps.
+The game alone takes about ten minutes plus the movies; with the Director's Cut content and
+SHARP PICTURES it took an hour on our PC.
 
 ## Credits
 
@@ -131,7 +134,7 @@ This disc exists because of a lot of people's work. Thank you to all of them.
 - **Eduardo Cruells**, for the PC decompilation this port is built on, its Director's Cut and
   Saturn research, and the asset tools. Without his project there is no port.
   `ecruells/resident-evil-pc-decomp`
-- **Brian Gamblin and Claude**, the Dreamcast port.
+- **Brian Gamblin (Gamblin Games) and Claude**, the Dreamcast port.
 - **Brian Gamblin and Kyle Gamblin**, the Lost Brothers.
 - **Resident Evil Seamless HD Project** and **TeamX** (Resident Evil HD mod), whose work
   SHARP PICTURES is made from. **Real-ESRGAN** filled in the rooms their pack does not cover.

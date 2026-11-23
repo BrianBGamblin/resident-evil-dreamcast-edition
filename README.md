@@ -1,3 +1,16 @@
+# Resident Evil: Dreamcast Edition
+
+This repository is a fork of Eduardo Cruells' Resident Evil PC decompilation with a port to the
+Sega Dreamcast added. It holds source code and build scripts only: you make the disc from your
+own copy of the game.
+
+- **[What the Dreamcast Edition is](docs/DREAMCAST_EDITION.md)**: features, what is not in it, how far it has been tested, credits.
+- **[How to build the disc](builder/README.md)**: one script, from your GOG copy of the game.
+
+Everything below is the decompilation project's own page.
+
+---
+
 # Resident Evil 1 for PC Decompilation
 
 ## Introduction
