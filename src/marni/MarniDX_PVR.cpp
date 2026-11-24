@@ -572,6 +572,8 @@ static void TraceTileBins(MarniDX::Impl* p)
 {
     static unsigned short s_bin[LIST_COUNT][40 * 15];
     static int s_frame = 0, s_worstTile = 0, s_worstBlocks = 0, s_worstBytes = 0;
+    static float s_area[LIST_COUNT];    // the pixels each list covered this frame
+    memset(s_area, 0, sizeof(s_area));
     const int tw = dc_fsaa ? 40 : 20, th = 15;
     memset(s_bin, 0, sizeof(s_bin));
     for (int n = 0; n < p->segCount; ++n) {
@@ -587,6 +589,12 @@ static void TraceTileBins(MarniDX::Impl* p)
             }
             int tx0 = (int)x0 >> 5, tx1 = (int)x1 >> 5, ty0 = (int)y0 >> 5, ty1 = (int)y1 >> 5;
             if (tx1 < 0 || ty1 < 0 || tx0 >= tw || ty0 >= th) continue;
+            {   // the part of it on the screen, by its box
+                const float bw = x1 - x0, bh = y1 - y0;
+                const float cw = fminf(x1, 640.0f) - fmaxf(x0, 0.0f), ch = fminf(y1, 480.0f) - fmaxf(y0, 0.0f);
+                const float in = (bw > 0.0f && bh > 0.0f && cw > 0.0f && ch > 0.0f) ? (cw * ch) / (bw * bh) : 0.0f;
+                s_area[seg.list] += in * 0.5f * fabsf((v[i + 1].x - v[i].x) * (v[i + 2].y - v[i].y) - (v[i + 2].x - v[i].x) * (v[i + 1].y - v[i].y));
+            }
             if (tx0 < 0) tx0 = 0;
             if (ty0 < 0) ty0 = 0;
             if (tx1 >= tw) tx1 = tw - 1;
@@ -610,6 +618,10 @@ static void TraceTileBins(MarniDX::Impl* p)
     if (++s_frame >= 90) {
         printf("[BINS] fullest tile %d triangles (a bin holds 31), spare blocks needed %d, vertex data %d bytes\n",
                s_worstTile, s_worstBlocks, s_worstBytes);
+        // what the chip has to fill, in screens: the see-through list is the dear one
+        printf("[FILL]");
+        for (int l = 0; l < LIST_COUNT; ++l) printf(" list %d: %d.%02d screens", l, (int)(s_area[l] / 307200.0f), (int)(s_area[l] / 3072.0f) % 100);
+        putchar('\n');
         s_frame = s_worstTile = s_worstBlocks = s_worstBytes = 0;
     }
 }

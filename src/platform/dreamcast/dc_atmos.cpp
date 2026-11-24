@@ -666,19 +666,38 @@ void DrawBeam(const Beam& b, float a)
 
 void DrawWater(float t)
 {
-    // two layers of the net drifting different ways, in whole tiles shifted across
+    // ONE layer of the net, drifting, its tile corners swaying so the lines bend, and brighter
+    // and fainter in slow patches so the eye does not find the tiles.
+    // (It was two flat layers crossing: two whole screens of see-through pixels. Outdoors, on
+    // top of the mist, the tint and the pool's own surface, that was 4.7 screens at the water
+    // gate and a real console's chip fell to 20 pictures a second: the [FILL] trace line.)
     static const float kCol[3] = { 0.75f, 0.95f, 1.0f };
-    for (int layer = 0; layer < 2; layer++) {
-        const float sz = layer == 0 ? 160.0f : 208.0f;
-        float ox = fmodf(t * (layer == 0 ? 9.0f : -6.0f), sz), oy = fmodf(t * (layer == 0 ? 4.0f : 7.0f), sz);
-        if (ox > 0.0f) ox -= sz;
-        if (oy > 0.0f) oy -= sz;
-        const float a = 0.06f + 0.02f * sinf(t * 0.7f + layer * 2.0f);
-        for (float y = oy; y < 480.0f; y += sz)
-            for (float x = ox; x < 640.0f; x += sz)
-                Marni_DX()->DrawSprite(x, y, sz, sz, 0.0f, 0.0f, 1.0f, 1.0f, Argb(a, kCol[0], kCol[1], kCol[2]),
-                                       s_waterTex, MARNI_SAMPLER_LINEAR, MARNI_BLEND_ADD_ALPHA);
-    }
+    const float sz = 200.0f;
+    float ox = fmodf(t * 9.0f, sz), oy = fmodf(t * 4.0f, sz);
+    if (ox > 0.0f) ox -= sz;
+    if (oy > 0.0f) oy -= sz;
+    const float a = 0.13f + 0.03f * sinf(t * 0.7f);
+    static float v[20 * 6][8];
+    int n = 0;
+    for (float y = oy; y < 480.0f && n < 20 * 6; y += sz)
+        for (float x = ox; x < 640.0f && n < 20 * 6; x += sz) {
+            float c[4][3];
+            for (int k = 0; k < 4; k++) {
+                const float px = x + (k & 1) * sz, py = y + (k >> 1) * sz;
+                c[k][0] = px + 26.0f * sinf(t * 0.9f + py * 0.013f) + 10.0f * sinf(t * 1.7f + px * 0.019f);
+                c[k][1] = py + 22.0f * sinf(t * 0.7f + px * 0.011f) + 9.0f * sinf(t * 1.3f + py * 0.017f);
+                c[k][2] = a * (0.62f + 0.38f * sinf(t * 0.5f + px * 0.0061f - py * 0.0047f) + 0.30f * sinf(t * 0.8f - px * 0.0033f + py * 0.0079f));
+                if (c[k][2] < 0.0f) c[k][2] = 0.0f;
+            }
+            static const int kOrder[6] = { 0, 1, 2, 2, 1, 3 };
+            for (int k = 0; k < 6; k++, n++) {
+                const int q = kOrder[k];
+                v[n][0] = c[q][0]; v[n][1] = c[q][1];
+                v[n][2] = (float)(q & 1); v[n][3] = (float)(q >> 1);
+                v[n][4] = kCol[0]; v[n][5] = kCol[1]; v[n][6] = kCol[2]; v[n][7] = c[q][2];
+            }
+        }
+    Marni_DX()->DrawTriangles(&v[0][0], n / 3, s_waterTex, MARNI_SAMPLER_LINEAR, MARNI_BLEND_ADD_ALPHA);
 }
 
 float s_flashX = 0.0f, s_flashY = 0.0f, s_flashK = 0.0f;
@@ -1084,6 +1103,9 @@ static void AtmosDraw(void)
                     for (int k = 0; k < 3; k++) col[k] = fminf(1.0f, c[k] * 1.8f + 0.18f);
                     a = (0.085f + 0.03f * sinf(t * 0.3f + p.phase)) * fade;
                 }
+                // where water throws its light the mist stays out: the shimmer is that view's air,
+                // and the two together are more see-through pixels than the chip draws in time
+                if (s_water && s_partsKind == P_MIST) continue;
                 Blob(p.x, p.y, p.size, p.size * 0.6f, a, col, MARNI_BLEND_ALPHA);
             }
         }
