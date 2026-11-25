@@ -361,13 +361,11 @@ float Bolt(uint32_t now)
 }
 
 // ---- water: where it throws its light on the walls ----------------------------------------
+// Only the study: Brian, 11/24, on seeing it at the pool - the net is ours, not the game's, and
+// he wants it nowhere but by the fish tank (it was also at the water gate, the falls, the
+// fountain's pool and the guardhouse's water tank).
 const struct { uint8_t stage, room; uint16_t cams; } kWater[] = {
     { 1, 0x0A, 0xFFFF },        // the study's aquarium
-    { 2, 0x01, 0xFFFF },        // the water gate
-    { 2, 0x02, 0xFFFF },        // the falls
-    { 2, 0x05, (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) },   // the fountain's pool
-    { 3, 0x0D, 0xFFFF },        // the water tank
-    { 3, 0x0E, 0xFFFF },
 };
 bool s_water = false;
 
