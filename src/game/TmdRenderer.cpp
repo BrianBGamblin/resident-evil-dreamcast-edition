@@ -83,6 +83,25 @@ static inline float TmdDepthNdc(float vz)
 }
 
 #ifdef RE1_DREAMCAST
+// Dreamcast: the SH4's matrix unit. ftrv multiplies four floats by the 4x4 matrix held in the
+// second register bank (XMTRX) in one instruction, where the C loop spent nine multiplies and
+// nine adds; the vertex transform and the lighting's dot products both go through it (the
+// guardhouse spider room: two Web Spinners' legs, 8169 vertices a frame).
+#include <dc/matrix.h>
+#ifdef RE1_DC_TRACE
+#include <arch/timer.h>
+uint32_t g_tmdVertUs = 0;
+#endif
+static inline void TmdFtrv(float x, float y, float z, float w, float* o)
+{
+    register float r0 __asm__("fr8") = x;
+    register float r1 __asm__("fr9") = y;
+    register float r2 __asm__("fr10") = z;
+    register float r3 __asm__("fr11") = w;
+    __asm__ __volatile__("ftrv xmtrx, fv8"
+                         :"+f"(r0), "+f"(r1), "+f"(r2), "+f"(r3));
+    o[0] = r0; o[1] = r1; o[2] = r2; o[3] = r3;
+}
 // Dreamcast: a model that has not moved keeps its projected vertices.
 // The study's aquarium is 4116 vertices that neither move nor change view from one frame
 // to the next, and each was transformed, divided and clamped again every frame. An object
@@ -516,8 +535,12 @@ void FlushTmdObjects(void)
     // One depth unit from the key was too little for the console's chip: the slabs
     // between the keys are also pushed apart (DcMaskSlab, SpriteRenderer.cpp).
     DcMaskSlabs_Refresh();
+    // (the last slab is kept: a model's triangles mostly lie in one, and the search per
+    // triangle was 5% of the guardhouse spider room's frame)
+    float slabLo = 0.0f, slabHi = 0.0f, slabSc = 1.0f, slabKeyLo = 1.0f, slabKeyHi = 0.0f;
     auto maskInterval = [&](float mean, float* lo, float* hi, float* scale) {
-        DcMaskSlab(mean, 0, lo, hi, scale);
+        DcMaskSlabCached(mean, &slabLo, &slabHi, &slabSc, &slabKeyLo, &slabKeyHi);
+        *lo = slabLo; *hi = slabHi; *scale = slabSc;
     };
 #endif
 
@@ -894,10 +917,84 @@ void FlushTmdObjects(void)
                 TmdXfKeyOf(&xfKey, vbuf, vtxCount, M, par);
                 haveXf = TmdXfGet(&xfKey, sx, clipped);     // sx, sy, vzArr, depthNdc lie in a row
             }
+            // the transform and the lighting through the matrix unit, one pass each (one matrix
+            // is loaded at a time); the loop below then only finishes what is left
+            bool litDone = false;
+            bool xfDone = haveXf;
+            {
+                // in runs of 64 vertices, so the lighting pass finds them still in the cache
+                static float s_xm[16] __attribute__((aligned(32)));
+                static float s_lm[16] __attribute__((aligned(32)));
+                const bool doXf = !xfDone;
+                const bool doLit = !unlit && litCount <= 4;
+                float lc[4][3] = { { 0.0f } };
+                if (doXf) memcpy(s_xm, M, sizeof(s_xm));
+                if (doLit) {
+                    // row li of the matrix = light li's direction: one ftrv gives all four dots
+                    memset(s_lm, 0, sizeof(s_lm));
+                    for (int li = 0; li < litCount; li++)
+                        for (int c = 0; c < 3; c++) { s_lm[c * 4 + li] = litDir[li][c]; lc[li][c] = litCol[li][c]; }
+                }
+                const float fgx = fg * scaleX, fgy = fg * scaleY;
+#ifdef RE1_DC_TRACE
+                const uint64_t tv0 = timer_us_gettime64();
 #endif
-            for (int v = 0; v < vtxCount; v++) {
+                for (int base = 0; base < vtxCount && (doXf || doLit); base += 64) {
+                    const int end = base + 64 < vtxCount ? base + 64 : vtxCount;
+                    if (doXf) {
+                        mat_load((matrix_t*)s_xm);
+                        for (int v = base; v < end; v++) {
+                            const float* vtx = vbuf + v * 11;
+                            __builtin_prefetch(vtx + 44);
+                            float o[4];
+                            TmdFtrv(vtx[0], vtx[1], vtx[2], 1.0f, o);
+                            const float vz = o[2];
+                            vzArr[v] = vz;
+                            depthNdc[v] = TmdDepthNdc(vz);
+                            if (vz < nearZ) {
+                                clipped[v] = 1;
+                                sx[v] = sy[v] = 0.0f;
+                            }
+                            else {
+                                clipped[v] = 0;
+                                const float iz = 1.0f / vz;
+                                sx[v] = cx + o[0] * iz * fgx;
+                                sy[v] = cy - o[1] * iz * fgy;
+                            }
+                        }
+                    }
+                    if (doLit) {
+                        mat_load((matrix_t*)s_lm);
+                        for (int v = base; v < end; v++) {
+                            const float* vtx = vbuf + v * 11;
+                            const float* n = vtx + 3;
+                            if (n[0] == 0.0f && n[1] == 0.0f && n[2] == 0.0f) n = flatN;
+                            float d[4];
+                            TmdFtrv(n[0], n[1], n[2], 0.0f, d);
+                            float lr = ambR, lg = ambG, lb = ambB;
+                            for (int li = 0; li < 4; li++) {
+                                const float k = d[li] > 0.0f ? d[li] : 0.0f;
+                                lr += k * lc[li][0]; lg += k * lc[li][1]; lb += k * lc[li][2];
+                            }
+                            cr[v] = ((lr > 1.0f) ? 1.0f : lr) * vtx[6] * objScaleR;
+                            cg[v] = ((lg > 1.0f) ? 1.0f : lg) * vtx[7] * objScaleG;
+                            cb[v] = ((lb > 1.0f) ? 1.0f : lb) * vtx[8] * objScaleB;
+                        }
+                    }
+                }
+#ifdef RE1_DC_TRACE
+                g_tmdVertUs += (uint32_t)(timer_us_gettime64() - tv0);
+#endif
+                if (doXf) xfDone = true;
+                if (doLit) litDone = true;
+            }
+#else
+            const bool litDone = false;
+            const bool xfDone = haveXf;
+#endif
+            for (int v = 0; v < vtxCount && !(xfDone && litDone); v++) {
                 const float* vtx = vbuf + v * 11;
-                if (!haveXf) {
+                if (!xfDone) {
                     float x = vtx[0], y = vtx[1], z = vtx[2];
                     float vx = M[0] * x + M[4] * y + M[8]  * z + M[12];
                     float vy = M[1] * x + M[5] * y + M[9]  * z + M[13];
@@ -946,7 +1043,7 @@ void FlushTmdObjects(void)
                         cr[v] = vtx[6]; cg[v] = vtx[7]; cb[v] = vtx[8];
                     }
                 }
-                else {
+                else if (!litDone) {
                     // Lighting: vertices without a normal (flat prims) reuse
                     // the first vertex's normal.
                     const float* n = vtx + 3;
@@ -1214,7 +1311,7 @@ void FlushTmdObjects(void)
                 vAll += (int)el->m_vertexCount;
                 if (w != 0.0f) { alphaObj++; vAlpha += (int)el->m_vertexCount; pAlpha += (int)el->m_listCount; }
             }
-            if (s_n == 45) printf("[TMD] vertices: %d in all, %d in the see-through objects (%d primitives there); %d kept from the frame before\n", vAll, vAlpha, pAlpha, s_tmdKept);
+            if (s_n == 45) printf("[TMD] vertices: %d in all, %d in the see-through objects (%d primitives there); %d kept from the frame before\n", vAll, vAlpha, pAlpha, s_tmdKept);
             s_tmdKept = 0;
             if (collected > s_maxC) { s_maxC = collected; s_alphaObj = alphaObj; }
             if (queued > s_maxQ) s_maxQ = queued;

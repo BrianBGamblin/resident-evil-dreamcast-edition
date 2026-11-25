@@ -479,6 +479,24 @@ void DcMaskSlab(float mean, int equalIsNearer, float* lo, float* hi, float* scal
     *scale = s_slabPow[s_slabCount - a];
 }
 
+// The same for a run of triangles (TmdRenderer.cpp): the keys around the slab are handed
+// back too, and a mean still inside them gives the same answer without the search.
+void DcMaskSlabCached(float mean, float* lo, float* hi, float* scale, float* keyLo, float* keyHi)
+{
+    if (mean >= *keyLo && mean < *keyHi) return;
+    int a = 0, b = s_slabCount;
+    while (a < b) {
+        const int mid = (a + b) / 2;
+        if ((float)s_slabKeys[mid] > mean) a = mid + 1; else b = mid;
+    }
+    *keyHi = (a > 0) ? (float)s_slabKeys[a - 1] : 1e30f;
+    *keyLo = (a < s_slabCount) ? (float)s_slabKeys[a] : -1e30f;
+    *hi = (a > 0) ? (float)s_slabKeys[a - 1] - 1.0f : 1e30f;
+    *lo = (a < s_slabCount) ? (float)s_slabKeys[a] + 1.0f : 0.0f;
+    if (*lo > *hi) *lo = *hi = ((float)s_slabKeys[a - 1] + (float)s_slabKeys[a]) * 0.5f;
+    *scale = s_slabPow[s_slabCount - a];
+}
+
 // The depth a mask with this key is drawn at: the middle of its gap.
 float DcMaskDepth(unsigned int key)
 {
