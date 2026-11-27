@@ -3,7 +3,6 @@
 #include "../Globals.h"
 #ifdef RE1_DREAMCAST
 #include "../platform/dreamcast/dc_settings.h"
-#include <arch/timer.h>
 #endif
 #include "../platform/platform.h"
 #include "../DebugPrint.h"
@@ -573,22 +572,7 @@ void FrameRateGovernor(void)
             CollisionDebug_Draw();
 
             // Render queued 3D TMD objects (entities, options-menu character)
-#if defined(RE1_DREAMCAST) && defined(RE1_DC_TRACE)
-            {   // what the models cost a frame, and how much of it the vertex passes ([TMDTIME])
-                extern uint32_t g_tmdVertUs;
-                static uint32_t s_sum = 0, s_vert = 0, s_frames = 0;
-                const uint64_t t0 = timer_us_gettime64();
-                FlushTmdObjects();
-                s_sum += (uint32_t)(timer_us_gettime64() - t0);
-                s_vert += g_tmdVertUs; g_tmdVertUs = 0;
-                if (++s_frames >= 60) {
-                    printf("[TMDTIME] models %lu us a frame, %lu of it the vertex passes\n", (unsigned long)(s_sum / s_frames), (unsigned long)(s_vert / s_frames));
-                    s_sum = s_vert = s_frames = 0;
-                }
-            }
-#else
             FlushTmdObjects();
-#endif
 #ifdef RE1_DREAMCAST
             dc_atmos_draw();    // ATMOSPHERE: over the room and its people, under the text and fades
 #endif

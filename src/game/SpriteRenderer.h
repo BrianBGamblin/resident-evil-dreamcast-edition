@@ -221,7 +221,6 @@ int  SpriteQueue_CollectMaskDepths(unsigned int* out, int maxOut);
 // The room masks' depth slabs (SpriteRenderer.cpp)
 void  DcMaskSlabs_Refresh(void);
 void  DcMaskSlab(float mean, int equalIsNearer, float* lo, float* hi, float* scale);
-void  DcMaskSlabCached(float mean, float* lo, float* hi, float* scale, float* keyLo, float* keyHi);
 float DcMaskDepth(unsigned int key);
 #endif
 
