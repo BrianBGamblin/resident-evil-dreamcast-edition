@@ -7,6 +7,24 @@ own copy of the game.
 - **[What the Dreamcast Edition is](docs/DREAMCAST_EDITION.md)**: features, what is not in it, how far it has been tested, credits.
 - **[How to build the disc](builder/README.md)**: one script, from your GOG copy of the game.
 
+## Whose work this is built on
+
+The Dreamcast Edition is a port. The hard part was done by other people, and it would not exist
+without them.
+
+- **Eduardo Cruells** wrote the decompilation: the whole 1997 game rebuilt as readable source
+  code, function by function, together with the Director's Cut and Saturn research and the asset
+  tools. Every room, enemy and cutscene on the Dreamcast disc runs on his code. Without his
+  project there is no port.
+  **[github.com/ecruells/resident-evil-pc-decomp](https://github.com/ecruells/resident-evil-pc-decomp)**
+- **The Resident Evil Seamless HD Project team**, and **TeamX**, whose Resident Evil HD mod
+  their pack is built on, made the artwork behind SHARP PICTURES: years of work on every
+  background, mask, character and menu. None of it is in this repository; you download their
+  pack from them. **[reshdp.com](https://www.reshdp.com)**
+
+Please go to their pages, use their work, and thank them. The
+[full credits](docs/DREAMCAST_EDITION.md#credits) name everyone else this disc depends on.
+
 Everything below is the decompilation project's own page.
 
 ---

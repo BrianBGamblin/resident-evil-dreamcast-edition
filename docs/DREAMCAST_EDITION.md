@@ -8,6 +8,12 @@ game you already own.
 
 If you have a Dreamcast and you like Resident Evil, this is the version made for you.
 
+**This port stands on other people's work.** The game code is
+[Eduardo Cruells' PC decompilation](https://github.com/ecruells/resident-evil-pc-decomp), and
+SHARP PICTURES is made from the artwork of the
+[Resident Evil Seamless HD Project](https://www.reshdp.com) and TeamX. They did the hard part.
+The [credits](#credits) say exactly what each of them gave.
+
 ## Why you would want this one
 
 **It is the whole game, on the console it never came out on.** Every room, enemy, cutscene,
@@ -131,13 +137,23 @@ SHARP PICTURES it took an hour on our PC.
 
 This disc exists because of a lot of people's work. Thank you to all of them.
 
-- **Eduardo Cruells**, for the PC decompilation this port is built on, its Director's Cut and
-  Saturn research, and the asset tools. Without his project there is no port.
-  `ecruells/resident-evil-pc-decomp`
+### The work this port is built on
+
+- **Eduardo Cruells**, for the PC decompilation. He rebuilt the whole 1997 game as readable
+  source code, function by function, then added the Director's Cut and Saturn content, the
+  research that documents them, and the asset tools this build uses. Every room, enemy and
+  cutscene on this disc runs on his code. Without his project there is no port.
+  [github.com/ecruells/resident-evil-pc-decomp](https://github.com/ecruells/resident-evil-pc-decomp)
+- **The Resident Evil Seamless HD Project team** and **TeamX** (Resident Evil HD mod), for the
+  artwork SHARP PICTURES is made from: every background, mask, character and menu they redrew.
+  Their pack is not in this repository; you download it from them.
+  [reshdp.com](https://www.reshdp.com)
+
+### The port and everything else
+
 - **Brian Gamblin (Gamblin Games) and Claude**, the Dreamcast port.
 - **Brian Gamblin and Kyle Gamblin**, the Lost Brothers.
-- **Resident Evil Seamless HD Project** and **TeamX** (Resident Evil HD mod), whose work
-  SHARP PICTURES is made from. **Real-ESRGAN** filled in the rooms their pack does not cover.
+- **Real-ESRGAN**, which filled in the rooms the HD pack does not cover.
 - **KallistiOS** and **DreamSDK**, the tools every Dreamcast homebrew stands on, and
   **Flycast**, where every build ran before it ever touched a disc.
 - **The freesound.org contributors** whose public-domain recordings became the storm and the

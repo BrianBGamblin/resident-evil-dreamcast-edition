@@ -6,6 +6,11 @@
 game. Nothing of Capcom's, and no one else's artwork, is in this repository: every step works on
 your files, on your PC.
 
+The game code is [Eduardo Cruells' decompilation](https://github.com/ecruells/resident-evil-pc-decomp),
+and SHARP PICTURES comes from the [Resident Evil Seamless HD Project](https://www.reshdp.com)
+and TeamX. This script only puts their work, and your game, on a Dreamcast disc.
+[Full credits](../docs/DREAMCAST_EDITION.md#credits).
+
 ## What you need
 
 **The game.** The GOG release of Resident Evil (the 1997 PC version), installed.
