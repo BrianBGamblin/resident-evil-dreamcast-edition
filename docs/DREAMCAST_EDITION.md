@@ -150,8 +150,9 @@ This disc exists because of a lot of people's work. Thank you to all of them.
   house: TRP, billgrip, hifijohn, mikala_oidua, audible-edge, Borgory, Takkyi, nicotep, Kinoton,
   poots, kyles, peridactyloptrix, Funky_Audio, dudehg, Rudmer_Rotteveel, qubodup and craigsmith.
   The full list with every recording is in `docs/atmos_sounds_sources.txt`.
-- **simplewebp**, **stb_vorbis** and **stb_truetype**, compiled in; see
-  `THIRD_PARTY_NOTICES.txt`.
+- **pl_mpeg** by Dominic Szablewski, which plays every movie on the disc, and **simplewebp**,
+  **stb_vorbis** and **stb_truetype**, compiled in; see `THIRD_PARTY_NOTICES.txt`.
+- **ffmpeg** and **RIFE**, which the builder uses to convert and smooth the movies.
 - **Capcom**, for the game. 1996.
 
 *The Lost Brothers found each other and returned to Raccoon City to start a metal band called

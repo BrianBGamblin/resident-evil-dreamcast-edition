@@ -63,3 +63,12 @@ is compiled into src/game/HdText.cpp. It draws the game's text in the HD
 fonts (HD/<USA|JPN>/Data/TITLEFNT.TTF and FONTUS.TTF / FONT.TTF,
 docs/HD_TEXTURES.md "HD fonts"). It is dual-licensed; the licence text is at
 the end of that file.
+
+
+pl_mpeg (MIT)
+=============
+
+The MPEG1 video and MP2 audio decoder, src/third_party/pl_mpeg.h (Dominic
+Szablewski, https://phoboslab.org), is compiled into the Dreamcast build
+(src/platform/dreamcast/plm_impl.c) and plays the movies. The licence text is
+at the end of that file.
