@@ -83,8 +83,7 @@ A lot of play and testing has gone into this, on the emulator and on a real Drea
 - Hours of play by hand on a real console, as Jill and as Chris: the mansion, the courtyard,
   the guardhouse and beyond, with the cutscenes, saving, loading, dying and starting again.
 
-It is out now for the community to enjoy. If something does go wrong on your console, tell us
-and we will fix it.
+It is now in the hands of the community. Feel free to comment.
 
 ## Found a problem? Please tell us
 
