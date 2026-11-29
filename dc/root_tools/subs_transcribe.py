@@ -1,6 +1,6 @@
 r"""subs_transcribe.py - first draft of the subtitles: every voice clip transcribed by Whisper.
 
-  C:\Users\Brian G\tools\whisper\venv\Scripts\python.exe tools\subs_transcribe.py <dir> <out.jsonl> [model]
+  python tools\subs_transcribe.py <dir> <out.jsonl> [model]
 
 <dir> is the voice folder (*.wav) or the PC movie folder (*.avi: their sound track).
 
