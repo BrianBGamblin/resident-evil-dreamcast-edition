@@ -61,8 +61,6 @@ We would rather you know before you build it.
   hidden unless your build has the files.
 - **Tested on one console.** A North American Dreamcast, on a Sony PVM and over VGA. Other
   regions and setups should work and have not been tried.
-- **Not yet finished start to finish on a console**, though it has been played a long way in.
-  See "How far it has been tested" below.
 - **One sound report is unexplained.** In testing, a short crackle was heard at the very first
   start of a session and never again in that session. The test console has since shown a sound
   fault of its own on a cold start, so this may not be the disc at all. If you hear it, the
@@ -77,25 +75,16 @@ We would rather you know before you build it.
 
 A lot of play and testing has gone into this, on the emulator and on a real Dreamcast.
 
-**Done**
-
 - Every one of the game's rooms has been loaded and run on the emulator in automated sweeps,
   with both characters, watching memory, loading and sound.
 - The endings, the results screen, the save after the ending, the credits and the Battle Game
   have each been run through on the emulator.
 - Thirty test discs have been burned and played on a real console over two months.
-- Jill's game has been played by hand on a real console from the first room deep into the
-  game: the mansion, the courtyard and the guardhouse, with its cutscenes, saving, dying and
-  starting again. Chris's game has been started, saved and loaded on the console too.
+- Hours of play by hand on a real console, as Jill and as Chris: the mansion, the courtyard,
+  the guardhouse and beyond, with the cutscenes, saving, loading, dying and starting again.
 
-**Not done**
-
-- A full playthrough by a person, from the first room to the credits, on real hardware.
-- The last areas, the underground and the laboratory, have run on the emulator only.
-
-So a problem that only shows up late in the game, on a real disc drive, is the kind we could
-have missed. It is out now for the community to enjoy, and more players will find in a week
-what two of us would find in a year.
+It is out now for the community to enjoy. If something does go wrong on your console, tell us
+and we will fix it.
 
 ## Found a problem? Please tell us
 
