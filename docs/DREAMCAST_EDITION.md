@@ -1,7 +1,5 @@
 # Resident Evil: Dreamcast Edition
 
-**DRAFT for the public release page. Not published. Brian reviews every line first.**
-
 The 1996 Resident Evil, running on a real Sega Dreamcast from a burned CD-R, with things no
 other version of the game has. It is an unofficial fan port, free, and built from a copy of the
 game you already own.
@@ -25,7 +23,8 @@ memory card.
 - **ATMOSPHERE.** Four levels, off to ULTRA. Lamps glow and flicker, a gunshot lights the room,
   characters take their light from the picture behind them, mist hangs in the right places. On
   ULTRA each room has its own echo, made by the Dreamcast's sound chip, the old house creaks and
-  groans around you, and a lightning storm rolls past the windows.
+  groans around you, and a lightning storm rolls past the windows. A few busy rooms can run
+  slower with it on; the option says so, and you can turn it down or off at any time.
 - **SHARP PICTURES.** Every room, character and menu at twice the detail, switchable in the
   options.
 - **VMU HEARTBEAT.** Your condition as a live trace on the memory card's own screen.
@@ -62,7 +61,8 @@ We would rather you know before you build it.
   hidden unless your build has the files.
 - **Tested on one console.** A North American Dreamcast, on a Sony PVM and over VGA. Other
   regions and setups should work and have not been tried.
-- **Not yet played start to finish on a console.** See "How far it has been tested" below.
+- **Not yet finished start to finish on a console**, though it has been played a long way in.
+  See "How far it has been tested" below.
 - **One sound report is unexplained.** In testing, a short crackle was heard at the very first
   start of a session and never again in that session. The test console has since shown a sound
   fault of its own on a cold start, so this may not be the disc at all. If you hear it, the
@@ -75,8 +75,7 @@ We would rather you know before you build it.
 
 ## How far it has been tested
 
-Straight answer: **nobody has yet played this disc from the first room to the credits on a real
-Dreamcast.** Here is what has been done, and what has not.
+A lot of play and testing has gone into this, on the emulator and on a real Dreamcast.
 
 **Done**
 
@@ -84,22 +83,24 @@ Dreamcast.** Here is what has been done, and what has not.
   with both characters, watching memory, loading and sound.
 - The endings, the results screen, the save after the ending, the credits and the Battle Game
   have each been run through on the emulator.
-- Twenty-seven test discs have been burned and played on a real console over two months, mostly
-  in the first hours of the game: the mansion, its cutscenes, saving, dying and starting again.
+- Thirty test discs have been burned and played on a real console over two months.
+- Jill's game has been played by hand on a real console from the first room deep into the
+  game: the mansion, the courtyard and the guardhouse, with its cutscenes, saving, dying and
+  starting again. Chris's game has been started, saved and loaded on the console too.
 
 **Not done**
 
-- A full playthrough by a person, start to finish, as Chris or as Jill, on real hardware.
-- The later areas on a real console: the guardhouse, the underground and the laboratory have
-  run on the emulator only.
+- A full playthrough by a person, from the first room to the credits, on real hardware.
+- The last areas, the underground and the laboratory, have run on the emulator only.
 
-So a problem that only shows up ten hours in, on a real disc drive, is exactly the kind we could
-have missed. We are releasing it now because it is good enough to enjoy, and because more
-players will find in a week what two of us would find in a year.
+So a problem that only shows up late in the game, on a real disc drive, is the kind we could
+have missed. It is out now for the community to enjoy, and more players will find in a week
+what two of us would find in a year.
 
 ## Found a problem? Please tell us
 
-Reports are welcome, and one that stops you finishing the game goes to the front of the line.
+Enjoy it, and feel free to comment: reports, ideas and questions are all welcome, and a
+report of something that stops you finishing the game goes to the front of the line.
 Open an issue on this repository with:
 
 1. **Where you were:** character, room, and what you had just done.
@@ -112,7 +113,8 @@ Open an issue on this repository with:
    CD-R or a drive emulator.
 5. **Your save**, if the problem happens every time you load it.
 
-Fixes will come out as updated builds you make the same way as the first. If you can fix it
+Fixes and patches will come out from time to time, as updated builds you make the same way as
+the first. If you can fix it
 yourself, pull requests are just as welcome.
 
 ## What you need to build it

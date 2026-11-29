@@ -764,6 +764,7 @@ void dcopt_frame(void)
     }
     Text(72, 324, COL_TEXT, l1);
     Text(72, 344, COL_TEXT, l2);
+    if (o.kind == K_ATMOS) Text(72, 364, COL_DIM, "A FEW ROOMS MAY RUN SLOWER");
     Text(48, 384, COL_DIM, "LEFT/RIGHT CHANGE");
     Text(48, 404, COL_DIM, "B BACK   START CLOSE");
     dx->Present();

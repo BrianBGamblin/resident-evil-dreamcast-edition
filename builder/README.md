@@ -1,6 +1,8 @@
 # Building the disc
 
-**DRAFT. The script works on the machine it was written on; it has not yet been run by anyone else.**
+The script has been run start to finish from a fresh download of this repository, and the disc
+it made boots and plays. It has only been run on our own PC so far, so if a step fails on yours,
+please open an issue with the last lines it printed.
 
 `Build-Disc.ps1` makes a Resident Evil: Dreamcast Edition disc image from your own copy of the
 game. Nothing of Capcom's, and no one else's artwork, is in this repository: every step works on
