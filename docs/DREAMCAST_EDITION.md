@@ -87,7 +87,7 @@ It is now in the hands of the community. Feel free to comment.
 
 ## Found a problem? Please tell us
 
-Enjoy it, and feel free to comment: reports, ideas and questions are all welcome, and a
+Reports, ideas and questions are all welcome, and a
 report of something that stops you finishing the game goes to the front of the line.
 Open an issue on this repository with:
 
