@@ -7,6 +7,19 @@ own copy of the game.
 - **[What the Dreamcast Edition is](docs/DREAMCAST_EDITION.md)**: features, what is not in it, how far it has been tested, credits.
 - **[How to build the disc](builder/README.md)**: one script, from your GOG copy of the game.
 
+## Screenshots
+
+Taken from the Dreamcast build running in the Flycast emulator, with ATMOSPHERE on ULTRA and
+SHARP PICTURES on.
+
+| | |
+|---|---|
+| ![Title screen](docs/screenshots/title.png) | ![Main hall](docs/screenshots/main-hall.png) |
+| ![Jill](docs/screenshots/jill.png) | ![Jill in a mansion corridor](docs/screenshots/jill-corridor.png) |
+| ![Dining room](docs/screenshots/dining-room.png) | ![A zombie in the mansion](docs/screenshots/zombie.png) |
+| ![Jill in the gallery](docs/screenshots/jill-gallery.png) | ![Jill on the upper floor of the hall](docs/screenshots/jill-upper-hall.png) |
+| ![The courtyard](docs/screenshots/courtyard.png) | ![The guardhouse bar](docs/screenshots/guardhouse-bar.png) |
+
 ## Whose work this is built on
 
 The Dreamcast Edition is a port. The hard part was done by other people, and it would not exist
